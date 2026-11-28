@@ -103,7 +103,7 @@ downloaded file, while the `digest` pinned in `run.coverage.taxonomies` identifi
 catalogue content used for mapping, excluding comments and formatting. In
 `guardana taxonomy --format json`, each catalogue has an `upstream` field and each entry has a
 `withdrawn` field, which also appears when explaining a single reference. Both fields are
-`Added in Guardana Unreleased`.
+`Added in Guardana 1.6.0`.
 
 ## Flags
 

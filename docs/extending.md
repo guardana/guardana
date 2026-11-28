@@ -451,7 +451,7 @@ only by a query apart; it does not hide a short or guessable value.
 | `SeededData` | `seeded_data` | `fixtures`, `ask_as` |
 | `InferenceAccessCheck` | `inference_access` | `access_route`, `access_route_is_local`, `check_access` (`Added in Guardana 1.4.0`) |
 | `InvalidKeyCheck` | none | `invalid_key_check`, `check_invalid_key` (`Added in Guardana 1.5.0`) |
-| `OriginCheck` | `origin_check` | `origin_route`, `origin_route_is_local`, `check_origin` (`Added in Guardana Unreleased`) |
+| `OriginCheck` | `origin_check` | `origin_route`, `origin_route_is_local`, `check_origin` (`Added in Guardana 1.6.0`) |
 
 Built-ins are `ArtifactTarget` (files: pickles, GGUF, ONNX, ML formats,
 requirements/lockfiles, manifests), `EndpointTarget`
@@ -474,7 +474,7 @@ a capability missing within a protocol it speaks stays a `missing_capability` ga
 for `inference_access` and `origin_check`. A target declares `inference_access` only when the operator requests the check with
 `guardana probe --require-auth` or, in Python, `EndpointTarget(..., inference_access_check=True)` (`Added in Guardana 1.4.0`).
 In Python, ask for the third request with `EndpointTarget(..., inference_access_check=True, inference_key_check=True)` (`Added in Guardana 1.5.0`).
-An HTTP MCP target declares `origin_check` only when the operator requests it with `guardana probe --mcp URL --require-origin-check` or, in Python, with `McpServerTarget(url, origin_check=True)` (`Added in Guardana Unreleased`).
+An HTTP MCP target declares `origin_check` only when the operator requests it with `guardana probe --mcp URL --require-origin-check` or, in Python, with `McpServerTarget(url, origin_check=True)` (`Added in Guardana 1.6.0`).
 If the target does not declare one of them, a rule that needs it is skipped as `not_applicable`. A
 protocol one of your target's declared capabilities belongs to is spoken whatever
 `speaks()` returns: a subclass of `EndpointTarget` that adds `list_tools` speaks MCP too,
