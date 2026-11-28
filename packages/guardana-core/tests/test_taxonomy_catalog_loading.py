@@ -10,7 +10,7 @@ cause. Mapping is mandatory for a rule; a half-loaded catalogue breaks all of th
 from pathlib import Path
 
 import pytest
-from guardana.core.taxonomy import Relation, TaxonomyError, TaxonomyRef
+from guardana.core.taxonomy import Relation, TaxonomyError, TaxonomyRef, UpstreamFile
 from guardana.core.taxonomy._catalog import Correspondence, load_catalog, load_catalogs
 
 _MINIMAL = """\
@@ -119,6 +119,77 @@ def test_an_unreadable_file_is_refused_with_its_name(tmp_path: Path) -> None:
 
     with pytest.raises(TaxonomyError, match="cannot read taxonomy catalogue"):
         load_catalog(path)
+
+
+_SHA256 = "e35c866d6a8758643a81c0bb78b83516d96d60eb4f0a7044379ea9e4d500d3ce"
+_UPSTREAM = (
+    "upstream:\n"
+    "  file: https://example.invalid/acme-1.yaml\n"
+    f'  sha256: "{_SHA256}"\n'
+    '  format: "2.0"\n'
+)
+
+
+def test_a_catalogue_records_the_file_it_was_transcribed_from(tmp_path: Path) -> None:
+    catalog = load_catalog(_write(tmp_path, _UPSTREAM + _MINIMAL))
+
+    assert catalog.upstream == UpstreamFile(
+        file="https://example.invalid/acme-1.yaml", sha256=_SHA256, format="2.0"
+    )
+    assert load_catalog(_write(tmp_path, _MINIMAL, "plain.yaml")).upstream is None
+
+
+def test_the_upstream_file_is_part_of_the_digest(tmp_path: Path) -> None:
+    # The digest is what a run pins, so a catalogue re-transcribed from another file
+    # must not pass for the one a saved run was mapped against.
+    other = _UPSTREAM.replace(_SHA256, "a" * 64)
+
+    first = load_catalog(_write(tmp_path, _UPSTREAM + _MINIMAL, "a.yaml"))
+    second = load_catalog(_write(tmp_path, other + _MINIMAL, "b.yaml"))
+
+    assert first.digest != second.digest
+
+
+@pytest.mark.parametrize(
+    ("upstream", "message"),
+    [
+        pytest.param(_UPSTREAM.replace(_SHA256, _SHA256.upper()), "64 lowercase", id="uppercase"),
+        pytest.param(_UPSTREAM.replace(_SHA256, _SHA256[:63]), "64 lowercase", id="short"),
+        pytest.param(_UPSTREAM.replace(_SHA256, "z" * 64), "64 lowercase", id="not hex"),
+        pytest.param(_UPSTREAM + "  url: x\n", "unknown upstream", id="unknown key"),
+        pytest.param('upstream: "a file"\n', "'upstream' must be a mapping", id="not a mapping"),
+        pytest.param(_UPSTREAM.replace('"2.0"', "2.0"), "quote it|non-empty string", id="unquoted"),
+        pytest.param(
+            _UPSTREAM.replace("  file: https://example.invalid/acme-1.yaml\n", ""),
+            "'file'",
+            id="no file",
+        ),
+        pytest.param(_UPSTREAM.replace(f'  sha256: "{_SHA256}"\n', ""), "'sha256'", id="no sha256"),
+        pytest.param(_UPSTREAM.replace(f'"{_SHA256}"', "1" * 64), "quoted", id="digits only"),
+        pytest.param(_UPSTREAM.replace('  format: "2.0"\n', ""), "'format'", id="no format"),
+    ],
+)
+def test_provenance_this_build_cannot_read_exactly_is_refused(
+    tmp_path: Path, upstream: str, message: str
+) -> None:
+    with pytest.raises(TaxonomyError, match=message):
+        load_catalog(_write(tmp_path, upstream + _MINIMAL))
+
+
+def test_a_withdrawn_entry_stays_a_reference_and_says_when(tmp_path: Path) -> None:
+    text = _MINIMAL + '    withdrawn: "2026.10"\n'
+
+    catalog = load_catalog(_write(tmp_path, text))
+
+    assert [ref.reference for ref in catalog.refs] == ["ACME-1:1"]
+    assert catalog.withdrawn == {"ACME-1:1": "2026.10"}
+    assert load_catalog(_write(tmp_path, _MINIMAL, "plain.yaml")).withdrawn == {}
+
+
+def test_an_unquoted_withdrawal_release_is_refused(tmp_path: Path) -> None:
+    # `2026.10` unquoted is the float 2026.1 in YAML, which names a different release.
+    with pytest.raises(TaxonomyError, match=r"read it as the number 2026\.1, so quote it exactly"):
+        load_catalog(_write(tmp_path, _MINIMAL + "    withdrawn: 2026.10\n"))
 
 
 def test_a_relation_reads_the_same_from_both_sides() -> None:

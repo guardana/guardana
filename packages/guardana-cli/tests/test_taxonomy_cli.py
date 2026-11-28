@@ -155,9 +155,60 @@ def test_the_catalogue_listing_is_machine_readable() -> None:
     catalogues = {entry["framework"]: entry for entry in json.loads(result.output)}
 
     assert catalogues["MITRE-ATLAS"]["edition"] is None
-    assert catalogues["MITRE-ATLAS"]["version"] == "5.6.0"
+    assert catalogues["MITRE-ATLAS"]["version"] == "2026.11"
+    assert catalogues["MITRE-ATLAS"]["upstream"] == {
+        "file": "https://raw.githubusercontent.com/mitre-atlas/atlas-data/v2026.11/dist/v6/ATLAS-2026.11.yaml",
+        "sha256": "e35c866d6a8758643a81c0bb78b83516d96d60eb4f0a7044379ea9e4d500d3ce",
+        "format": "6.2.0",
+    }
+    withdrawn = {
+        entry["reference"]: entry["withdrawn"]
+        for entry in catalogues["MITRE-ATLAS"]["entries"]
+        if entry["withdrawn"] is not None
+    }
+    assert withdrawn == {"AML.T0056": "2026.10", "AML.T0057": "2026.10", "AML.T0104": "2026.07"}
     assert catalogues["OWASP-LLM-2026"]["edition"] == "2026"
+    assert catalogues["OWASP-LLM-2026"]["upstream"] is None
     assert len(catalogues["OWASP-LLM-2026"]["entries"]) == 10
+
+
+def test_a_withdrawn_reference_still_resolves_and_names_its_successor() -> None:
+    result = runner.invoke(app, ["taxonomy", "AML.T0056"])
+
+    assert result.exit_code == 0, result.output
+    assert "Extract LLM System Prompt" in result.output
+    assert "withdrawn: MITRE-ATLAS 2026.10 no longer lists this entry" in result.output
+    assert "AML.T0085.003 Data from AI Services: System Instructions (broader)" in result.output
+
+
+def test_a_listed_reference_is_not_called_withdrawn() -> None:
+    result = runner.invoke(app, ["taxonomy", "AML.T0085.003"])
+
+    assert result.exit_code == 0, result.output
+    assert "withdrawn" not in result.output
+    assert "AML.T0056 Extract LLM System Prompt (narrower)" in result.output
+
+
+def test_the_json_form_says_when_an_entry_was_withdrawn() -> None:
+    withdrawn = json.loads(runner.invoke(app, ["taxonomy", "AML.T0104", "--format", "json"]).output)
+    listed = json.loads(runner.invoke(app, ["taxonomy", "AML.T0051", "--format", "json"]).output)
+
+    assert withdrawn["withdrawn"] == "2026.07"
+    assert [(c["reference"], c["relation"]) for c in withdrawn["corresponds_to"]] == [
+        ("AML.T0115.002", "broader")
+    ]
+    assert listed["withdrawn"] is None
+
+
+def test_the_listing_marks_withdrawn_entries_and_the_file_they_came_from() -> None:
+    result = runner.invoke(app, ["taxonomy"])
+
+    assert result.exit_code == 0, result.output
+    assert "Publish Poisoned AI Agent Tool  (withdrawn in 2026.07)" in result.output
+    assert (
+        "(format 6.2.0, sha256 e35c866d6a8758643a81c0bb78b83516d96d60eb4f0a7044379ea9e4d500d3ce)"
+        in (result.output)
+    )
 
 
 @pytest.fixture
@@ -208,7 +259,14 @@ def test_a_package_registered_reference_carries_no_catalogue_digest(
     }
 
     assert listing["ACME-CONTROLS-1"]["digest"] is None
+    assert listing["ACME-CONTROLS-1"]["upstream"] is None
     assert listing["ACME-CONTROLS-1"]["entries"] == [
-        {"reference": "ACME-14", "id": "ACME-14", "rank": None, "title": "Model change control"}
+        {
+            "reference": "ACME-14",
+            "id": "ACME-14",
+            "rank": None,
+            "title": "Model change control",
+            "withdrawn": None,
+        }
     ]
     assert listing["OWASP-LLM-2026"]["digest"] is not None

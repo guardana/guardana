@@ -295,6 +295,27 @@ is Misinformation. The crosswalk is data with an explicit relation on every pair
 categories as well as re-ranking them, so most pairs are not equivalences.</p>
 <p><code>--format json</code> prints the same thing for a script, with <code>scheme</code>, <code>edition</code> and
 <code>framework</code> as separate fields.</p>
+<h2 id="when-a-framework-withdraws-an-entry">When a framework withdraws an entry</h2>
+<p>If an old report names <code>AML.T0056</code>, <code>guardana taxonomy AML.T0056</code> still resolves it. MITRE ATLAS
+stopped listing the entry in release 2026.10, and Guardana keeps it in the catalogue so saved
+evidence and baselines can still refer to it.</p>
+<p>The command shows the withdrawal release and names the successor. <code>AML.T0085.003</code> is broader,
+covering instructions that configure a model or an agent, including LLM system prompts.</p>
+<pre><code class="language-text">AML.T0056  Extract LLM System Prompt
+  framework: MITRE-ATLAS
+  withdrawn: MITRE-ATLAS 2026.10 no longer lists this entry; evidence that names it still resolves
+  corresponds to:
+    AML.T0085.003 Data from AI Services: System Instructions (broader) — moved here in ATLAS 2026.10 and covers instructions configuring a model or an agent, including LLM system prompts
+</code></pre>
+<p>When a catalogue records its upstream file, <code>guardana taxonomy</code> lists
+<code>file &lt;url&gt; (format &lt;format&gt;, sha256 &lt;sha256&gt;)</code>, with the format recorded separately because it
+identifies the publisher's data format while the release identifies the published content.
+The upstream SHA-256 identifies the publisher's file bytes and can be checked against the
+downloaded file, while the <code>digest</code> pinned in <code>run.coverage.taxonomies</code> identifies the parsed
+catalogue content used for mapping, excluding comments and formatting. In
+<code>guardana taxonomy --format json</code>, each catalogue has an <code>upstream</code> field and each entry has a
+<code>withdrawn</code> field, which also appears when explaining a single reference. Both fields are
+<code>Added in Guardana Unreleased</code>.</p>
 <h2 id="flags">Flags</h2>
 <p><code>taxonomy</code> discovers plugins the same way <code>scan</code>/<code>probe</code> do — a company's own
 catalogue arrives through the <code>guardana.taxonomies</code> entry point — so it takes the
