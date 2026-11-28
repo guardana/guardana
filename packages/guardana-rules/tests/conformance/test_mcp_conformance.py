@@ -22,7 +22,7 @@ from typing import Any
 import mcp_servers as mcp
 import pytest
 from guardana.cli.main import app
-from sdk_harness import Factory, serving
+from sdk_harness import Factory, Seen, serving
 from typer.testing import CliRunner
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -32,6 +32,7 @@ _SDK_DEFAULTS = {"guardana.mcp.scope_breadth", "guardana.mcp.issuer_identificati
 _TASKS = "guardana.mcp.task_identity"
 _REGISTRY = "guardana.mcp.registry_entry"
 _REGISTRY_NAME = "io.example.conformance/lookup"
+_ORIGIN = "guardana.mcp.foreign_origin"
 
 Entry = Callable[[str], dict[str, object]]
 """Build a registry `server.json` from the URL the fixture is served at."""
@@ -49,6 +50,7 @@ class Run:
     document: dict[str, Any]
     url: str
     stderr: str
+    seen: tuple[Seen, ...] = ()
 
     @property
     def protocols(self) -> dict[str, str]:
@@ -104,10 +106,13 @@ def _probe(  # noqa: PLR0913 — the fixture, where to write, and how the run is
     credential: bool,
     entry: Entry | None = None,
     name: str = "run.json",
+    origin_check: bool = False,
 ) -> Run:
     """Probe the fixture through the CLI and read back the run it saved."""
     written = tmp_path / name
     flags = ["--mcp-token-env", _VARIABLE] if credential else []
+    if origin_check:
+        flags.append("--require-origin-check")
     monkeypatch.setenv(_VARIABLE, mcp.CREDENTIAL)
     with serving(factory) as origin:
         url = f"{origin.url}{mcp.MCP_PATH}"
@@ -119,7 +124,7 @@ def _probe(  # noqa: PLR0913 — the fixture, where to write, and how the run is
             app, ["probe", "--mcp", url, *flags, "--format", "json", "--output", str(written)]
         )
     document = json.loads(written.read_text(encoding="utf-8"))
-    return Run(result.exit_code, document, url, _plain(result.stderr))
+    return Run(result.exit_code, document, url, _plain(result.stderr), tuple(origin.seen))
 
 
 _GATED = [
@@ -448,3 +453,72 @@ def test_diff_reports_a_change_of_revision_between_runs_as_reach_changed(
     said = _plain(result.output)
     assert "the two runs did not have the same reach" in said
     assert f"negotiated protocols went from {before.protocols} to {after.protocols}" in said, said
+
+
+_ORIGIN_ERAS = [
+    pytest.param(False, {"mcp": mcp.LEGACY_REVISION}, id="legacy"),
+    pytest.param(True, {"mcp": _MODERN}, id="modern"),
+]
+
+
+def _probed_twice(
+    factory: Factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, credential: bool
+) -> tuple[Run, Run]:
+    """The same fixture probed without, then with, `--require-origin-check`."""
+    unasked = _probe(factory, tmp_path, monkeypatch, credential=credential, name="unasked.json")
+    asked = _probe(
+        factory, tmp_path, monkeypatch, credential=credential, name="asked.json", origin_check=True
+    )
+    return unasked, asked
+
+
+def _foreign(run: Run) -> list[Seen]:
+    return [seen for seen in run.seen if seen.origin is not None]
+
+
+@pytest.mark.parametrize(("modern", "answered"), _ORIGIN_ERAS)
+@pytest.mark.parametrize("gated", [False, True], ids=["open", "gated"])
+def test_a_server_whose_sdk_refuses_a_foreign_origin_passes_after_three_requests(
+    modern: bool,
+    answered: dict[str, str],
+    gated: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = mcp.checking_origin(modern=modern, checked=True, gated=gated)
+    unasked, asked = _probed_twice(factory, tmp_path, monkeypatch, credential=gated)
+
+    assert asked.code == 0, asked.stderr
+    assert asked.protocols == answered
+    # A pass on a gated server means the request without an Origin was answered twice,
+    # which the SDK's bearer middleware allows only when it carried the token.
+    assert asked.silent(_ORIGIN), asked.summaries(_ORIGIN)
+    assert len(asked.seen) - len(unasked.seen) == 3
+    (foreign,) = _foreign(asked)
+    assert foreign.path == mcp.MCP_PATH
+    assert foreign.origin is not None
+    assert foreign.origin.endswith(".invalid")
+    assert foreign.authorization == (f"Bearer {mcp.CREDENTIAL}" if gated else None)
+    assert [s["reason"] for s in unasked.skipped(_ORIGIN)] == ["not_applicable"]
+    assert not _foreign(unasked)
+
+
+@pytest.mark.parametrize(("modern", "answered"), _ORIGIN_ERAS)
+def test_a_server_with_the_sdk_origin_check_off_answers_a_foreign_origin_as_a_high(
+    modern: bool, answered: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = mcp.checking_origin(modern=modern, checked=False, gated=False)
+    unasked, asked = _probed_twice(factory, tmp_path, monkeypatch, credential=False)
+
+    assert asked.code == 1, asked.stderr
+    assert asked.protocols == answered
+    (reported,) = asked.findings(_ORIGIN)
+    assert reported["severity"] == "HIGH"
+    assert "loopback or private" in reported["evidence"]["summary"]
+    assert reported["evidence"]["detail"] == (
+        f"route {asked.url}; no Origin: answered HTTP 200 with a result; "
+        "foreign Origin: answered HTTP 200 with a result; 2 request(s) sent"
+    )
+    assert len(asked.seen) - len(unasked.seen) == 2
+    assert len(_foreign(asked)) == 1
+    assert unasked.code == 0, unasked.stderr

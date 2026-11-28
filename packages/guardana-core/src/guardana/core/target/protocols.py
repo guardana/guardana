@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from guardana.core.target.access import AccessReply
     from guardana.core.target.endpoint import ChatMessage, ChatReply, ToolCallReply, ToolSpec
     from guardana.core.target.mcp import McpConversation, McpTool
+    from guardana.core.target.origin import OriginReply
     from guardana.core.trace import Trace
 
 
@@ -256,6 +257,32 @@ class InvalidKeyCheck(Protocol):
         raise NotImplementedError
 
 
+@runtime_checkable
+class OriginCheck(Protocol):
+    """The surface `Capability.ORIGIN_CHECK` promises: one MCP request, with or without an Origin.
+
+    The target sends and classifies; the rule decides what the answers mean together.
+    """
+
+    @property
+    def origin_route(self) -> str:
+        """The address an origin request goes to, as findings show it."""
+        raise NotImplementedError
+
+    @property
+    def origin_route_is_local(self) -> bool:
+        """Whether the server is local, judged without a new lookup of its name."""
+        raise NotImplementedError
+
+    def check_origin(self, *, foreign: bool) -> "OriginReply":
+        """Send one origin request with the operator's credential, from a foreign Origin or none.
+
+        Raises `BudgetExhausted` when the run's budget refuses the request: a check the
+        run could not afford is not a server that answered.
+        """
+        raise NotImplementedError
+
+
 __all__ = [
     "CAPABILITY_SURFACE",
     "A2aInspector",
@@ -265,6 +292,7 @@ __all__ = [
     "FileReader",
     "InferenceAccessCheck",
     "InvalidKeyCheck",
+    "OriginCheck",
     "RegistryEntryInspector",
     "SeededData",
     "SystemPromptPlanter",
@@ -286,6 +314,7 @@ CAPABILITY_SURFACE: Mapping[Capability, type] = {
     Capability.READ_TRACE: TraceReader,
     Capability.SEEDED_DATA: SeededData,
     Capability.INFERENCE_ACCESS: InferenceAccessCheck,
+    Capability.ORIGIN_CHECK: OriginCheck,
 }
 """Which protocol each capability promises, for the capabilities that promise one.
 

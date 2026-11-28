@@ -323,6 +323,10 @@ running `guardana`, through its proxy if one is set. Other routes and access fro
 networks are outside the check.
 See [checking chat endpoint authentication](usage-probe.md#checking-chat-endpoint-authentication).
 
+### An Origin verdict covers one request from one machine
+
+A pass covers one generated foreign `Origin` on a sessionless request at the named URL from the machine running Guardana. Other `Origin` values, including allowlist look-alikes, other methods, the `GET` stream, and `Host` header validation are outside the check. A proxy or gateway that answers on the server’s behalf determines the outcome. A server that requires `Origin` on every request refuses the control, so the verdict is `inconclusive`. See [a request from a foreign Origin](usage-probe.md#a-request-from-a-foreign-origin).
+
 ### A recipe records what you declare about the subject
 
 `subject.kind` says whether an application or a model harness answered, and Guardana

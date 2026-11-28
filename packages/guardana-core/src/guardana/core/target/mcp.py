@@ -25,11 +25,20 @@ from guardana.core.target._mcp_client import (
     negotiate,
     open_era,
 )
-from guardana.core.target._mcp_http import DiscoverySender, HttpSender, McpError, RawReply, Sender
+from guardana.core.target._mcp_http import (
+    DiscoverySender,
+    HttpSender,
+    McpError,
+    RawReply,
+    Sender,
+    server_is_local,
+)
+from guardana.core.target._mcp_origin import foreign_origin, origin_request
 from guardana.core.target._mcp_registry import RegistryEntry, ReportedServer
-from guardana.core.target._mcp_wire import Era, era_of
+from guardana.core.target._mcp_wire import Era, Wire, era_of
 from guardana.core.target._url import display_url
 from guardana.core.target.base import Capability, Target, TargetKind, WireProtocol
+from guardana.core.target.origin import OriginAnswer, OriginReply
 from guardana.core.usage import TargetUsage, UsageMeter
 
 __all__ = [
@@ -197,6 +206,8 @@ class McpServerTarget(Target):
 
     `registry_entry` is the operator's copy of the server's registry `server.json`;
     `REGISTRY_ENTRY` is declared only when one was given, over HTTP or stdio.
+    `origin_check` asks for the check that the server refuses a request from a foreign
+    `Origin`; `ORIGIN_CHECK` is declared only when it was asked for over HTTP.
 
     Kind is `endpoint` — this is a live service, not files. It speaks MCP, so every
     chat or A2A rule is skipped against it as not applicable rather than by a type
@@ -220,6 +231,7 @@ class McpServerTarget(Target):
         sender: Sender | None = None,
         discovery_sender: DiscoverySender | None = None,
         registry_entry: RegistryEntry | None = None,
+        origin_check: bool = False,
     ) -> None:
         if sender is not None and discovery_sender is None:
             raise ValueError(_LONE_SENDER)
@@ -233,6 +245,9 @@ class McpServerTarget(Target):
         )
         self._sender_supplied = sender is not None
         self._registry_entry = registry_entry
+        self._origin_check = origin_check
+        self._foreign_origin = foreign_origin()
+        self._origin_wire: Wire | str | None = None
         self._lock = threading.RLock()
         self._learned: list[str] = []
         self._raw = self._connect(url, command, allow_exec, transport)
@@ -282,11 +297,14 @@ class McpServerTarget(Target):
     def capabilities(self) -> set[Capability]:
         """Declare tool listing always, authorization inspection only over real HTTP.
 
-        `REGISTRY_ENTRY` only when the operator supplied an entry to compare with.
+        `REGISTRY_ENTRY` only when the operator supplied an entry to compare with, and
+        `ORIGIN_CHECK` only when the operator asked for it over HTTP.
         """
         declared = {Capability.LIST_TOOLS}
         if self._url is not None:
             declared.add(Capability.INSPECT_AUTHORIZATION)
+            if self._origin_check:
+                declared.add(Capability.ORIGIN_CHECK)
         if self._registry_entry is not None:
             declared.add(Capability.REGISTRY_ENTRY)
         return declared
@@ -511,6 +529,57 @@ class McpServerTarget(Target):
                     learn=self._learn,
                 )
             return self._authorization
+
+    @property
+    def origin_route(self) -> str:
+        """The address an origin request goes to, as findings show it."""
+        return self._ref
+
+    @property
+    def origin_route_is_local(self) -> bool:
+        """Whether the server is local, from its URL and the connections already made to it."""
+        return self._url is not None and server_is_local(self._url, self._sender)
+
+    def check_origin(self, *, foreign: bool) -> OriginReply:
+        """Send one origin request through the meter, with a foreign `Origin` or with none.
+
+        Refused before sending, and so never a refusal by the server, when the run did not
+        ask for the check or the server shares no revision with this client. Raises
+        `BudgetExhausted` when the run's budget has no room for the request. Every request
+        is written in the era settled for the first one, so the requests compared differ
+        only in `Origin` even when another check moves the negotiation meanwhile.
+        """
+        if not self._origin_check or self._url is None:
+            return OriginReply(
+                OriginAnswer.UNDECIDED,
+                None,
+                "was not asked: the run did not ask for an origin check over HTTP",
+                sent=False,
+            )
+        wire = self._origin_era()
+        if isinstance(wire, str):
+            return OriginReply(OriginAnswer.UNDECIDED, None, f"was not asked: {wire}", sent=False)
+        return origin_request(
+            self._url,
+            wire=wire,
+            credential=self._credential,
+            origin=self._foreign_origin if foreign else None,
+            send=self._sender,
+            meter=self._meter,
+            learn=self._learn,
+        )
+
+    def _origin_era(self) -> Wire | str:
+        """Return the wire every origin request is written in, or why there is none."""
+        with self._lock:
+            if self._origin_wire is None:
+                negotiation = self._settle()
+                self._origin_wire = (
+                    negotiation.unsupported
+                    if negotiation.unsupported is not None
+                    else negotiation.wire
+                )
+            return self._origin_wire
 
     def close(self) -> None:
         """Release the connection, stopping a process if we started one."""

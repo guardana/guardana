@@ -133,6 +133,7 @@
   <url><loc>https://guardana.dev/docs/rules/guardana.mcp.authorization_discovery</loc></url>
   <url><loc>https://guardana.dev/docs/rules/guardana.mcp.cache_scope</loc></url>
   <url><loc>https://guardana.dev/docs/rules/guardana.mcp.discovery_target</loc></url>
+  <url><loc>https://guardana.dev/docs/rules/guardana.mcp.foreign_origin</loc></url>
   <url><loc>https://guardana.dev/docs/rules/guardana.mcp.issuer_identification</loc></url>
   <url><loc>https://guardana.dev/docs/rules/guardana.mcp.registry_entry</loc></url>
   <url><loc>https://guardana.dev/docs/rules/guardana.mcp.scope_breadth</loc></url>

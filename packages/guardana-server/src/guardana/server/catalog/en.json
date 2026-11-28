@@ -57,6 +57,10 @@
       "name": "MCP server points its client somewhere it must not go",
       "description": "An authorization discovery address resolved to the cloud metadata endpoint, to the network running the scan, or used a scheme a client must reject. Guardana refuses to fetch it, and the refusal is the finding."
     },
+    "guardana.mcp.foreign_origin": {
+      "name": "MCP server answers a request from a foreign Origin",
+      "description": "The named HTTP MCP server returned a result for a request with a foreign `Origin` on the reserved `.invalid` domain, so a web page could reach it through DNS rebinding. With `--require-origin-check`, Guardana sends the foreign `Origin` request only after the same request without `Origin` returns a result."
+    },
     "guardana.mcp.issuer_identification": {
       "name": "MCP authorization server cannot be identified in its own response",
       "description": "The authorization server's metadata does not advertise `authorization_response_iss_parameter_supported`, so a client redeeming an authorization code cannot tell that the response came from the issuer it started the flow with. RFC 9207 `iss` is the only defence the protocol offers against an authorization-server mix-up."

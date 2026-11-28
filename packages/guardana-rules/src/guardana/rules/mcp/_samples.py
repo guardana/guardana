@@ -85,6 +85,10 @@ def protected_server(**behaviour: object) -> ScriptedMcpServer:
     return _server(PROTECTED, {**surface, **behaviour})
 
 
+ANSWERED_BEFORE_REFUSING = 2
+"""The negotiation's one request and the origin check's control, answered before a 403."""
+
+
 def unspoken_server() -> ScriptedMcpServer:
     """Build a server offering only `UNSPOKEN_REVISION`, so no observation can be made of it."""
     return open_server(protocol_versions=(UNSPOKEN_REVISION,))
@@ -95,6 +99,7 @@ def target(
     *,
     credential: str | None = None,
     registry_entry: RegistryEntry | None = None,
+    origin_check: bool = False,
 ) -> McpServerTarget:
     """Build a target that reaches `server` and nothing else."""
     return McpServerTarget(
@@ -103,6 +108,7 @@ def target(
         sender=server,
         discovery_sender=server,
         registry_entry=registry_entry,
+        origin_check=origin_check,
     )
 
 

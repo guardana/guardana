@@ -107,6 +107,12 @@ def test_require_auth_adds_exactly_the_rules_the_page_sends_to_it() -> None:
     assert named == _planned(*asked) - _planned(*_CHAT)
 
 
+def test_require_origin_check_adds_exactly_the_rules_the_page_sends_to_it() -> None:
+    asked = (*_MCP, "--require-origin-check")
+    named = _named("probe --mcp URL --require-origin-check", asked)
+    assert named == _planned(*asked) - _planned(*_MCP)
+
+
 class _EndpointReadingATrace(Rule):
     meta = RuleMeta(
         "guardana.demo.endpoint_reading_a_trace",

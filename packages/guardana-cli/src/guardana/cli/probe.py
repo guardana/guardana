@@ -39,8 +39,10 @@ from guardana.cli._exit import refuse_invalid_profile, refuse_unenforceable_budg
 from guardana.cli._formats import FORMAT_HELP, OutputFormat
 from guardana.cli._mcp_run import (
     McpConnection,
+    RequireOriginCheckOption,
     credential_from,
     files_named_by,
+    refuse_an_origin_check_without_an_http_server,
     refuse_an_unsplittable_command,
     registry_entry_from,
     require_chat_endpoint,
@@ -184,6 +186,7 @@ def probe(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface, target mo
             help="The server's registry server.json, to compare its URL and version against.",
         ),
     ] = None,
+    require_origin_check: RequireOriginCheckOption = False,
     a2a: Annotated[
         str | None,
         typer.Option("--a2a", help="A2A agent to examine instead of a model: an http(s) URL"),
@@ -287,6 +290,7 @@ def probe(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface, target mo
         "--mcp-registry-entry": mcp_registry_entry,
         "--write-mcp-pin": write_mcp_pin,
         "--allow-exec": True if allow_exec else None,
+        "--require-origin-check": True if require_origin_check else None,
     }
     a2a_flags: dict[str, object] = {
         "--a2a-token-env": a2a_token_env,
@@ -306,6 +310,9 @@ def probe(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface, target mo
             api_key_env=api_key_env,
             reads_key=True,
         )
+    refuse_an_origin_check_without_an_http_server(
+        mcp, asked=require_origin_check, pin_written=write_mcp_pin is not None
+    )
     refuse_an_unsplittable_command(mcp)
     installed_reporter = installed_reporter_or_check(reporter)
     refuse_installed_output_beside("--write-mcp-pin", write_mcp_pin, format, installed_reporter)
@@ -477,6 +484,7 @@ def probe(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface, target mo
                             pin=mcp_pin,
                             credential=credential_from(mcp_token_env),
                             registry_entry=registry_entry_from(mcp_registry_entry),
+                            origin_check=require_origin_check,
                         ),
                         write_mcp_pin,
                         concurrency=concurrency,

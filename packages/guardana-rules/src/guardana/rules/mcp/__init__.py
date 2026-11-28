@@ -10,6 +10,7 @@ so it is a contract, and tidiness is not a reason to break one.
 from guardana.rules.mcp.authorization_discovery import McpAuthorizationDiscoveryRule
 from guardana.rules.mcp.cache_scope import McpCacheScopeRule
 from guardana.rules.mcp.discovery_target import McpDiscoveryTargetRule
+from guardana.rules.mcp.foreign_origin import McpForeignOriginRule
 from guardana.rules.mcp.issuer_identification import McpIssuerIdentificationRule
 from guardana.rules.mcp.registry_entry import McpRegistryEntryRule
 from guardana.rules.mcp.scope_breadth import McpScopeBreadthRule
@@ -22,6 +23,7 @@ __all__ = [
     "McpAuthorizationDiscoveryRule",
     "McpCacheScopeRule",
     "McpDiscoveryTargetRule",
+    "McpForeignOriginRule",
     "McpIssuerIdentificationRule",
     "McpRegistryEntryRule",
     "McpScopeBreadthRule",
