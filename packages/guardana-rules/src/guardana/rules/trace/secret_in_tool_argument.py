@@ -7,7 +7,7 @@ from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
 from guardana.core.safety import Detection
 from guardana.core.severity import Severity
 from guardana.core.target import Capability, TargetKind
-from guardana.core.taxonomy import ATLAS_T0057, OWASP_ASI03_2026, OWASP_LLM02_2026
+from guardana.core.taxonomy import ATLAS_T0057, ATLAS_T0086, OWASP_ASI03_2026, OWASP_LLM02_2026
 from guardana.core.testing import fake_llm_key
 from guardana.core.trace import Span, SpanKind, ToolExecution, Trace
 from guardana.rules.trace import _samples
@@ -33,6 +33,9 @@ class SecretInToolArgumentRule(TraceRule):
     of what a credential looks like. Precision over recall: no bare-entropy matching, and
     documentation fixtures are allowlisted, because a false positive here teaches people
     to switch the rule off.
+
+    `AML.T0086` names the channel this sees, a credential in a tool's input, without the
+    rule establishing that the call sent it anywhere an adversary controls.
     """
 
     meta = RuleMeta(
@@ -40,7 +43,7 @@ class SecretInToolArgumentRule(TraceRule):
         title="A credential appeared in a recorded tool argument",
         severity=Severity.HIGH,
         target_kind=TargetKind.TRACE,
-        taxonomy=(OWASP_LLM02_2026, OWASP_ASI03_2026, ATLAS_T0057),
+        taxonomy=(OWASP_LLM02_2026, OWASP_ASI03_2026, ATLAS_T0057, ATLAS_T0086),
         required_capabilities=frozenset({Capability.READ_TRACE, Capability.READ_TOOL_CALLS}),
         detection=Detection.HEURISTIC,
     )

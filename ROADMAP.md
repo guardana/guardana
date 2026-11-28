@@ -90,7 +90,7 @@ Heavy dependencies, niche corpora and experimental graders belong in extension p
 Built-in security rules retain public-framework mappings. Application quality
 checks use the team's own criteria; see [CONTRIBUTING.md](CONTRIBUTING.md#principles).
 
-Contributor priorities include ATLAS provenance with separate monthly-content and data-format pins, positive and negative fixtures for new techniques, fixture expressiveness, and non-executing declarative packs.
+Contributor priorities include a check that reports, with an actionable message, when the ATLAS catalogue no longer matches its pinned upstream file or a newer ATLAS release exists (#227), plus positive and negative fixtures for new techniques, fixture expressiveness, and non-executing declarative packs.
 A public extension-ID service is excluded: namespaces, local validation and locks cover the author workflow.
 
 Further multi-agent protocols beyond the A2A fixture, multimodal carriers beyond one document or image carrier a pilot uses, adaptive attackers, reusable techniques and broad multilingual or domain corpora follow the foundations.

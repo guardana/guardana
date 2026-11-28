@@ -200,7 +200,7 @@ refuse changes that make the evidence incomparable. Relative file paths in saved
 
 Rules map to versioned OWASP LLM, OWASP Agentic, OWASP MCP, OWASP ML, MITRE ATLAS,
 and NIST AML references. `guardana taxonomy` resolves editions and crosswalks
-without guessing from a short id.
+without guessing from a short id and names the successor of an entry the framework withdrew.
 
 ## Integrations and packaging
 

@@ -78,6 +78,33 @@ categories as well as re-ranking them, so most pairs are not equivalences.
 `--format json` prints the same thing for a script, with `scheme`, `edition` and
 `framework` as separate fields.
 
+## When a framework withdraws an entry
+
+If an old report names `AML.T0056`, `guardana taxonomy AML.T0056` still resolves it. MITRE ATLAS
+stopped listing the entry in release 2026.10, and Guardana keeps it in the catalogue so saved
+evidence and baselines can still refer to it.
+
+The command shows the withdrawal release and names the successor. `AML.T0085.003` is broader,
+covering instructions that configure a model or an agent, including LLM system prompts.
+
+```text
+AML.T0056  Extract LLM System Prompt
+  framework: MITRE-ATLAS
+  withdrawn: MITRE-ATLAS 2026.10 no longer lists this entry; evidence that names it still resolves
+  corresponds to:
+    AML.T0085.003 Data from AI Services: System Instructions (broader) — moved here in ATLAS 2026.10 and covers instructions configuring a model or an agent, including LLM system prompts
+```
+
+When a catalogue records its upstream file, `guardana taxonomy` lists
+`file <url> (format <format>, sha256 <sha256>)`, with the format recorded separately because it
+identifies the publisher's data format while the release identifies the published content.
+The upstream SHA-256 identifies the publisher's file bytes and can be checked against the
+downloaded file, while the `digest` pinned in `run.coverage.taxonomies` identifies the parsed
+catalogue content used for mapping, excluding comments and formatting. In
+`guardana taxonomy --format json`, each catalogue has an `upstream` field and each entry has a
+`withdrawn` field, which also appears when explaining a single reference. Both fields are
+`Added in Guardana Unreleased`.
+
 ## Flags
 
 `taxonomy` discovers plugins the same way `scan`/`probe` do — a company's own

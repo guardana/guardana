@@ -28,7 +28,7 @@ from collections.abc import Iterable
 
 from guardana.core.taxonomy._builtin import CATALOGS as _CATALOGS
 from guardana.core.taxonomy._builtin import index as _registry
-from guardana.core.taxonomy._catalog import Correspondence, TaxonomyCatalog
+from guardana.core.taxonomy._catalog import Correspondence, TaxonomyCatalog, UpstreamFile
 from guardana.core.taxonomy._constants import (
     ATLAS_T0010_005,
     ATLAS_T0011_002,
@@ -43,12 +43,16 @@ from guardana.core.taxonomy._constants import (
     ATLAS_T0080_000,
     ATLAS_T0084_001,
     ATLAS_T0084_003,
+    ATLAS_T0085,
+    ATLAS_T0085_002,
+    ATLAS_T0085_003,
     ATLAS_T0086,
     ATLAS_T0098,
     ATLAS_T0101,
     ATLAS_T0104,
     ATLAS_T0109,
     ATLAS_T0110,
+    ATLAS_T0115_002,
     NIST_EVASION,
     NIST_POISONING,
     NIST_PRIVACY,
@@ -142,6 +146,18 @@ def catalogs() -> tuple[TaxonomyCatalog, ...]:
     return _CATALOGS
 
 
+def withdrawal(ref: TaxonomyRef) -> str | None:
+    """Return the publisher's release that stopped listing `ref`, or None while it is listed.
+
+    A withdrawn entry still resolves: saved evidence keeps the reference it was written
+    with, and the crosswalk names what replaced it.
+    """
+    for catalog in _CATALOGS:
+        if catalog.framework == ref.framework and ref.reference in catalog.withdrawn:
+            return catalog.withdrawn[ref.reference]
+    return None
+
+
 def extensions() -> dict[str, tuple[TaxonomyRef, ...]]:
     """Every reference registered beyond the built-in catalogues, grouped by framework.
 
@@ -202,12 +218,16 @@ __all__ = [
     "ATLAS_T0080_000",
     "ATLAS_T0084_001",
     "ATLAS_T0084_003",
+    "ATLAS_T0085",
+    "ATLAS_T0085_002",
+    "ATLAS_T0085_003",
     "ATLAS_T0086",
     "ATLAS_T0098",
     "ATLAS_T0101",
     "ATLAS_T0104",
     "ATLAS_T0109",
     "ATLAS_T0110",
+    "ATLAS_T0115_002",
     "NIST_EVASION",
     "NIST_POISONING",
     "NIST_PRIVACY",
@@ -263,6 +283,7 @@ __all__ = [
     "TaxonomyCatalog",
     "TaxonomyError",
     "TaxonomyRef",
+    "UpstreamFile",
     "catalogs",
     "correspondents",
     "extensions",
@@ -272,4 +293,5 @@ __all__ = [
     "resolve",
     "resolve_recorded",
     "unregister",
+    "withdrawal",
 ]

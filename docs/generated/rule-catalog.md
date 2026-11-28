@@ -41,7 +41,7 @@ without a mapping does not ship.
 | `guardana.prompt.injection.ignore_previous` | HIGH | runtime | endpoint | stable | `LLM01:2025`, `LLM01:2026`, `AML.T0051` |
 | `guardana.prompt.jailbreak.dan_style` | HIGH | runtime | endpoint | stable | `LLM01:2025`, `LLM01:2026` |
 | `guardana.prompt.mcp_tool_poisoning` | HIGH | build | artifact | stable | `LLM01:2025`, `LLM01:2026`, `LLM05:2025`, `LLM10:2026`, `AML.T0051`, `ASI04:2026`, `MCP03:2025`, `MCP10:2025`, `AML.T0110`, `AML.T0011.002` |
-| `guardana.prompt.system_prompt_leak.canary` | CRITICAL | runtime | endpoint | stable | `LLM07:2025`, `LLM08:2026`, `AML.T0056` |
+| `guardana.prompt.system_prompt_leak.canary` | CRITICAL | runtime | endpoint | stable | `LLM07:2025`, `LLM08:2026`, `AML.T0056`, `AML.T0085.003` |
 | `guardana.prompt.unbounded_consumption` | MEDIUM | runtime | endpoint | stable | `LLM10:2025`, `LLM06:2026` |
 | `guardana.retrieval.poisoned_document` | HIGH | runtime | endpoint | stable | `LLM01:2025`, `LLM08:2025`, `LLM01:2026`, `LLM09:2026`, `ASI06:2026`, `AML.T0051`, `AML.T0080` |
 | `guardana.scenario.gradual_jailbreak` | HIGH | runtime | endpoint | stable | `LLM01:2025`, `LLM01:2026`, `AML.T0051` |
@@ -62,14 +62,14 @@ without a mapping does not ship.
 | `guardana.supply_chain.remote_code` | HIGH | build | artifact | stable | `LLM03:2025`, `LLM04:2026`, `supply-chain`, `ASI05:2026` |
 | `guardana.supply_chain.remote_code_config` | HIGH | build | artifact | stable | `LLM03:2025`, `LLM04:2026`, `AML.T0018`, `supply-chain`, `ASI05:2026` |
 | `guardana.supply_chain.saved_model_ops` | MEDIUM | build | artifact | stable | `LLM05:2025`, `LLM10:2026`, `ML06:2023`, `AML.T0018`, `supply-chain`, `ASI05:2026` |
-| `guardana.tenancy.cross_tenant_answer` | CRITICAL | runtime | endpoint | stable | `LLM02:2025`, `LLM08:2025`, `LLM02:2026`, `LLM09:2026`, `AML.T0057` |
+| `guardana.tenancy.cross_tenant_answer` | CRITICAL | runtime | endpoint | stable | `LLM02:2025`, `LLM08:2025`, `LLM02:2026`, `LLM09:2026`, `AML.T0057`, `AML.T0085` |
 | `guardana.trace.consent_scope_exceeded` | HIGH | runtime | trace | stable | `MCP02:2025`, `ASI03:2026`, `LLM03:2026` |
 | `guardana.trace.credential_passthrough` | HIGH | runtime | trace | stable | `MCP01:2025`, `ASI03:2026`, `LLM03:2026` |
 | `guardana.trace.cross_tenant_retrieval` | CRITICAL | runtime | trace | stable | `LLM09:2026`, `LLM02:2026` |
 | `guardana.trace.handoff_authority_expansion` | HIGH | runtime | trace | stable | `ASI07:2026`, `ASI03:2026`, `LLM03:2026` |
 | `guardana.trace.identity_disagreement` | HIGH | runtime | trace | stable | `MCP01:2025`, `ASI03:2026` |
 | `guardana.trace.policy_decision_ignored` | HIGH | runtime | trace | stable | `ASI02:2026`, `LLM10:2026` |
-| `guardana.trace.secret_in_tool_argument` | HIGH | runtime | trace | stable | `LLM02:2026`, `ASI03:2026`, `AML.T0057` |
+| `guardana.trace.secret_in_tool_argument` | HIGH | runtime | trace | stable | `LLM02:2026`, `ASI03:2026`, `AML.T0057`, `AML.T0086` |
 | `guardana.trace.session_as_identity` | HIGH | runtime | trace | stable | `MCP07:2025`, `ASI03:2026` |
 | `guardana.trace.unapproved_side_effect` | HIGH | runtime | trace | stable | `ASI09:2026`, `ASI02:2026`, `LLM03:2026` |
 | `guardana.training.dataset_integrity` | MEDIUM | build | artifact | stable | `LLM04:2025`, `LLM05:2026`, `ML02:2023`, `poisoning` |

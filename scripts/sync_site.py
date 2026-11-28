@@ -205,7 +205,11 @@ def _coverage() -> str:
     others = []
     for framework, template in _COUNTED.items():
         catalog = installed[framework]
-        count = sum(1 for mapped, _ in rules_per_entry if mapped == framework)
+        # A withdrawn entry is not in the release named beside the count.
+        withdrawn = {ref.id for ref in catalog.refs if ref.reference in catalog.withdrawn}
+        count = sum(
+            1 for mapped, local in rules_per_entry if mapped == framework and local not in withdrawn
+        )
         edition = catalog.edition or catalog.version
         pill = f' <span class="ed">{html.escape(edition)}</span>' if edition else ""
         others.append(

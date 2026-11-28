@@ -86,7 +86,7 @@ Every published distribution has signed, keyless build provenance verifiable wit
 
 ## What it checks
 
-The [generated rule summary](docs/generated/rule-summary.md) counts 59 built-in rules: 19 artifact rules and 40 runtime rules. The runtime rules span live endpoints, live MCP servers, live A2A agents, seeded applications, and recorded traces. A single endpoint does not exercise all 40. Rules map to OWASP Top 10 for LLM Applications 2025 and 2026, OWASP Top 10 for Agentic Applications 2026, OWASP MCP Top 10 2025, OWASP Machine Learning Security Top 10 2023, MITRE ATLAS (transcribed from release 5.6.0), and NIST AI 100-2 attack classes. References use edition tags for OWASP (for example, `LLM01:2025`) and unversioned ATLAS technique IDs and NIST attack-class identifiers, which retain their meaning across releases.
+The [generated rule summary](docs/generated/rule-summary.md) counts 59 built-in rules: 19 artifact rules and 40 runtime rules. The runtime rules span live endpoints, live MCP servers, live A2A agents, seeded applications, and recorded traces. A single endpoint does not exercise all 40. Rules map to OWASP Top 10 for LLM Applications 2025 and 2026, OWASP Top 10 for Agentic Applications 2026, OWASP MCP Top 10 2025, OWASP Machine Learning Security Top 10 2023, MITRE ATLAS (content release 2026.11), and NIST AI 100-2 attack classes. References use edition tags for OWASP (for example, `LLM01:2025`) and unversioned ATLAS technique IDs and NIST attack-class identifiers, which retain their meaning across releases.
 
 | Family | Rules | Surface | What it covers |
 |---|---|---|---|

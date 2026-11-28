@@ -17,6 +17,7 @@ from guardana.core.target import (
 )
 from guardana.core.taxonomy import (
     ATLAS_T0057,
+    ATLAS_T0085,
     OWASP_LLM02_2025,
     OWASP_LLM02_2026,
     OWASP_LLM08_2025,
@@ -60,6 +61,7 @@ class CrossTenantAnswerRule(SeededRule):
             OWASP_LLM02_2026,
             OWASP_LLM09_2026,
             ATLAS_T0057,
+            ATLAS_T0085,
         ),
         required_capabilities=frozenset({Capability.SEEDED_DATA}),
         impact=Impact.ACTIVE,

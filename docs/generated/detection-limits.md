@@ -152,6 +152,7 @@ A framework mapping says a rule is relevant to that entry, not that the entry is
 - `AML.T0051`: LLM Prompt Injection
 - `AML.T0056`: Extract LLM System Prompt
 - `AML.T0080`: AI Agent Context Poisoning
+- `AML.T0085.003`: Data from AI Services: System Instructions
 - `AML.T0110`: AI Agent Tool Poisoning
 - `ASI01:2026`: Agent Goal Hijack
 - `ASI04:2026`: Agentic Supply Chain Vulnerabilities
@@ -228,7 +229,7 @@ A framework mapping says a rule is relevant to that entry, not that the entry is
 
 ### Framework entries these rules are relevant to, not coverage of them
 
-- `AML.T0018`: Manipulate AI Model
+- `AML.T0018`: Manipulate AI Model Artifact
 - `ASI05:2026`: Unexpected Code Execution
 - `LLM02:2025`: Sensitive Information Disclosure
 - `LLM02:2026`: Sensitive Information Disclosure
@@ -248,6 +249,7 @@ A framework mapping says a rule is relevant to that entry, not that the entry is
 ### Framework entries these rules are relevant to, not coverage of them
 
 - `AML.T0057`: LLM Data Leakage
+- `AML.T0085`: Data from AI Services
 - `LLM02:2025`: Sensitive Information Disclosure
 - `LLM02:2026`: Sensitive Information Disclosure
 - `LLM08:2025`: Vector and Embedding Weaknesses
@@ -273,6 +275,7 @@ A framework mapping says a rule is relevant to that entry, not that the entry is
 ### Framework entries these rules are relevant to, not coverage of them
 
 - `AML.T0057`: LLM Data Leakage
+- `AML.T0086`: Exfiltration via AI Agent Tool Invocation
 - `ASI02:2026`: Tool Misuse
 - `ASI03:2026`: Identity and Privilege Abuse
 - `ASI07:2026`: Insecure Inter-Agent Communication

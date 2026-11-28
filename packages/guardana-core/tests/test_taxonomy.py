@@ -9,9 +9,18 @@ Leakage to this build and Misinformation to the auditor reading it.
 import pytest
 from guardana.core.severity import Severity
 from guardana.core.taxonomy import (
+    ATLAS_T0018,
+    ATLAS_T0051,
+    ATLAS_T0056,
+    ATLAS_T0057,
     ATLAS_T0080,
     ATLAS_T0080_000,
+    ATLAS_T0085,
+    ATLAS_T0085_002,
+    ATLAS_T0085_003,
+    ATLAS_T0104,
     ATLAS_T0110,
+    ATLAS_T0115_002,
     OWASP_ASI01_2026,
     OWASP_ASI06_2026,
     OWASP_LLM01_2025,
@@ -28,6 +37,7 @@ from guardana.core.taxonomy import (
     register,
     resolve,
     resolve_recorded,
+    withdrawal,
 )
 
 
@@ -107,6 +117,43 @@ def test_the_agentic_atlas_techniques_are_present() -> None:
     assert ATLAS_T0080.title == "AI Agent Context Poisoning"
     assert ATLAS_T0080_000.id == "AML.T0080.000"
     assert ATLAS_T0110.title == "AI Agent Tool Poisoning"
+
+
+def test_the_atlas_catalogue_says_which_release_and_file_it_was_transcribed_from() -> None:
+    # ATLAS ships monthly content releases in a versioned data format, so the release
+    # and the format are recorded apart, with the exact file and its digest.
+    atlas = next(catalog for catalog in catalogs() if catalog.framework == "MITRE-ATLAS")
+
+    assert atlas.version == "2026.11"
+    assert atlas.upstream is not None
+    assert atlas.upstream.format == "6.2.0"
+    assert atlas.upstream.file.endswith("/v2026.11/dist/v6/ATLAS-2026.11.yaml")
+    assert ATLAS_T0018.title == "Manipulate AI Model Artifact"
+    assert ATLAS_T0085.title == "Data from AI Services"
+
+
+@pytest.mark.parametrize(
+    ("old", "release", "successor", "relation"),
+    [
+        (ATLAS_T0056, "2026.10", ATLAS_T0085_003, Relation.BROADER),
+        (ATLAS_T0057, "2026.10", ATLAS_T0085_002, Relation.NARROWER),
+        (ATLAS_T0104, "2026.07", ATLAS_T0115_002, Relation.BROADER),
+    ],
+)
+def test_a_withdrawn_atlas_technique_still_resolves_and_names_its_successor(
+    old: TaxonomyRef, release: str, successor: TaxonomyRef, relation: Relation
+) -> None:
+    # Saved runs, baselines and third-party packs name the old id; it keeps resolving.
+    assert resolve(old.reference) is old
+    assert resolve_recorded("MITRE-ATLAS", old.id) is old
+    assert withdrawal(old) == release
+    assert [(c.ref, c.relation) for c in correspondents(old)] == [(successor, relation)]
+    assert withdrawal(successor) is None
+
+
+def test_an_entry_still_listed_is_not_withdrawn() -> None:
+    assert withdrawal(ATLAS_T0051) is None
+    assert withdrawal(OWASP_LLM07_2025) is None
 
 
 def test_the_crosswalk_names_the_2026_entry_that_widened_the_2025_one() -> None:

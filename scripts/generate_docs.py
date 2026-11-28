@@ -55,6 +55,7 @@ from guardana.core.safety import Detection  # noqa: E402
 from guardana.core.severity import Severity  # noqa: E402
 from guardana.core.surface import Surface  # noqa: E402
 from guardana.core.target import Capability, TargetKind  # noqa: E402
+from guardana.core.taxonomy import TaxonomyRef, withdrawal  # noqa: E402
 from guardana.rules import provide_evaluators, provide_rules  # noqa: E402
 
 import adopter_measure  # noqa: E402
@@ -290,10 +291,10 @@ def _evaluator_row(name: str, available: str, kind: type[Evaluator]) -> str:
 
 
 def _taxonomy(rules: list[Rule]) -> str:
-    per_framework: defaultdict[str, set[str]] = defaultdict(set)
+    per_framework: defaultdict[str, dict[str, TaxonomyRef]] = defaultdict(dict)
     for rule in rules:
         for ref in rule.meta.taxonomy:
-            per_framework[ref.framework].add(ref.id)
+            per_framework[ref.framework][ref.id] = ref
     lines = [
         _HEADER,
         "Which entries of each framework at least one built-in rule maps to.",
@@ -303,9 +304,16 @@ def _taxonomy(rules: list[Rule]) -> str:
         "|---|---|",
     ]
     for framework in sorted(per_framework):
-        entries = ", ".join(f"`{e}`" for e in sorted(per_framework[framework]))
+        entries = ", ".join(
+            _covered_entry(ref) for _, ref in sorted(per_framework[framework].items())
+        )
         lines.append(f"| {framework} | {entries} |")
     return "\n".join(lines) + "\n"
+
+
+def _covered_entry(ref: TaxonomyRef) -> str:
+    release = withdrawal(ref)
+    return f"`{ref.id}` (withdrawn in {release})" if release else f"`{ref.id}`"
 
 
 THREAT_CLASSES = _REPO / "scripts" / "threat_classes.yaml"
