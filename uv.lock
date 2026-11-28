@@ -851,7 +851,7 @@ requires-dist = [
     { name = "guardana-report", editable = "packages/guardana-report" },
     { name = "guardana-rules", editable = "packages/guardana-rules" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "typer", specifier = ">=0.27.3" },
+    { name = "typer", specifier = ">=0.27.3,<0.29" },
 ]
 
 [[package]]
