@@ -215,7 +215,7 @@
 <h1><code>guardana plan</code> — what a run would cost, before it costs anything</h1><p class="lede"><code>guardana plan</code>: what a run would cost, before it costs anything</p><p><code>guardana plan</code> estimates request costs when you need to budget a probe or scan without sending a request.</p>
 <pre><code class="language-bash">guardana plan probe --url https://api.example.com --model gpt-4o-mini
 </code></pre>
-<pre><code class="language-text">14 rule(s) would run, 17 skipped.
+<pre><code class="language-text">14 rule(s) would run, 18 skipped.
 requests: at least 14, at most 47 — plus up to 94 retries
   a request refused for a rate limit or a server error is retried up to 2 times, and each retry counts toward --max-requests
 trials: 1 attempt(s) per case, counted in the requests above
@@ -308,6 +308,11 @@ run they are pricing would use, so both take the same plugin-trust flags
 <td><code>--mcp-registry-entry PATH</code></td>
 <td>none</td>
 <td><code>plan probe</code> only: the registry <code>server.json</code> <code>probe --mcp-registry-entry</code> would compare, read and refused (exit <code>3</code>) as there; needs <code>--mcp</code></td>
+</tr>
+<tr>
+<td><code>--require-origin-check</code></td>
+<td>off</td>
+<td><code>plan probe</code> only: Price the foreign <code>Origin</code> check at up to four requests. Sends nothing. Requires an <code>http(s)</code> <code>--mcp</code> URL. Exits <code>3</code> if <code>--mcp</code> is missing or is an stdio command, including beside <code>--url</code>, <code>--a2a</code> or <code>--target</code>. <code>Added in Guardana Unreleased</code></td>
 </tr>
 <tr>
 <td><code>--a2a TEXT</code></td>

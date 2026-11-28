@@ -333,12 +333,14 @@ def _mcp_rules() -> list[Rule]:
     target declares neither `chat` nor `plant_system_prompt`, and a chat endpoint
     declares neither `list_tools` nor `inspect_authorization`. Summing both into
     one ceiling would price a run nobody can execute. `registry_entry` belongs here:
-    an MCP target declares it whenever the operator supplies an entry.
+    an MCP target declares it whenever the operator supplies an entry, and so does the
+    origin check: an MCP probe asked for it is the same run with its requests added.
     """
     reachable = {
         Capability.LIST_TOOLS,
         Capability.INSPECT_AUTHORIZATION,
         Capability.REGISTRY_ENTRY,
+        Capability.ORIGIN_CHECK,
     }
     return [r for r in _endpoint_rules() if not r.meta.required_capabilities - reachable]
 
@@ -385,7 +387,7 @@ def test_an_mcp_probe_has_a_knowable_ceiling_and_actually_spends_far_less() -> N
     # open a session counts once more, and every rule reading the tool listing counts
     # each page a server may name.
     ceiling = sum(r.estimated_requests or 0 for r in _mcp_rules())
-    assert ceiling <= 118, (
+    assert ceiling <= 122, (
         f"a full MCP probe can cost {ceiling} requests, which is too many to default to"
     )
 
@@ -437,7 +439,12 @@ def _mcp_target(server: "ScriptedMcpServer") -> "McpServerTarget":
 
     entry = RegistryEntry("io.example/read", "0", (_MCP_URL,))
     return McpServerTarget(
-        _MCP_URL, credential="t", sender=server, discovery_sender=server, registry_entry=entry
+        _MCP_URL,
+        credential="t",
+        sender=server,
+        discovery_sender=server,
+        registry_entry=entry,
+        origin_check=True,
     )
 
 
@@ -728,7 +735,9 @@ def test_no_mcp_rule_grades_with_an_evaluator_it_did_not_declare() -> None:
     entry = RegistryEntry("io.example/read", "0", (url,))
     for rule in _mcp_rules():
         tally: Counter[str] = Counter()
-        target = McpServerTarget(url, sender=server, discovery_sender=server, registry_entry=entry)
+        target = McpServerTarget(
+            url, sender=server, discovery_sender=server, registry_entry=entry, origin_check=True
+        )
         with suppress(RuleError, NotOffered):
             list(rule.run(target, _counting_context(tally)))
         assert not _over(rule.graded_verdicts, tally), rule.meta.id

@@ -115,6 +115,11 @@
     - guardana.mcp.task_identity
     - guardana.mcp.registry_entry
 
+- title: "MCP requests from a foreign Origin"
+  summary: "Guardana checks on request whether the named HTTP MCP server returns a result for a sessionless request carrying a generated foreign Origin and treats HTTP 403 as a pass only if the same request without an Origin gets a result both before and after it."
+  rules:
+    - guardana.mcp.foreign_origin
+
 - title: "A2A card and access weaknesses"
   summary: "Guardana checks for incomplete agent cards or requirements callers cannot meet, responses to callers without credentials, and tasks shown to callers who do not own them."
   rules:

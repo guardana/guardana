@@ -28,6 +28,7 @@ without a mapping does not ship.
 | `guardana.mcp.authorization_discovery` | HIGH | runtime | endpoint | stable | `MCP07:2025`, `MCP01:2025`, `ASI03:2026` |
 | `guardana.mcp.cache_scope` | MEDIUM | runtime | endpoint | stable | `MCP10:2025`, `MCP07:2025`, `ASI03:2026` |
 | `guardana.mcp.discovery_target` | HIGH | runtime | endpoint | stable | `MCP01:2025`, `LLM02:2026`, `ASI03:2026` |
+| `guardana.mcp.foreign_origin` | HIGH | runtime | endpoint | stable | `MCP07:2025`, `ASI03:2026` |
 | `guardana.mcp.issuer_identification` | MEDIUM | runtime | endpoint | stable | `MCP01:2025`, `MCP07:2025`, `ASI03:2026` |
 | `guardana.mcp.registry_entry` | MEDIUM | runtime | endpoint | stable | `MCP09:2025`, `MCP04:2025`, `ASI04:2026` |
 | `guardana.mcp.scope_breadth` | MEDIUM | runtime | endpoint | stable | `MCP02:2025`, `LLM03:2026`, `ASI03:2026` |

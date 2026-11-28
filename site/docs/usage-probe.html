@@ -370,6 +370,11 @@ the run (exit <code>4</code>).</p>
 <td>The server's registry <code>server.json</code>, compared with the URL the server answered at and the version it reports — see <a href="#the-registry-entry">The registry entry</a>. A file that cannot be read or is not an entry is refused (exit <code>3</code>); needs <code>--mcp</code></td>
 </tr>
 <tr>
+<td><code>--require-origin-check</code></td>
+<td>off</td>
+<td>Check whether an HTTP MCP server returns <code>403</code> for a generated foreign <code>Origin</code>. Costs up to three requests, plus one <code>server/discover</code> if needed. Exits <code>3</code> before sending anything if <code>--mcp</code> is missing, is an stdio command, or if combined with <code>--url</code>, <code>--a2a</code>, <code>--target</code>, or <code>--write-mcp-pin</code>. See <a href="#a-request-from-a-foreign-origin">A request from a foreign Origin</a>. <code>Added in Guardana Unreleased</code></td>
+</tr>
+<tr>
 <td><code>--allow-exec</code></td>
 <td>off</td>
 <td>Permit <code>--mcp</code> to <strong>start</strong> an stdio server, which executes the code under examination. Without it an stdio command is refused (exit <code>3</code>) and nothing is started. An stdio command that cannot be split into a program and its arguments is refused with exit <code>3</code> before anything starts.</td>
@@ -772,6 +777,25 @@ self-report; none reported is <code>inconclusive</code>.</li>
 <code>namespace/server</code>, a non-empty string <code>version</code>, and optional <code>remotes</code>, each with a
 string <code>type</code> and an <code>http</code> or <code>https</code> <code>url</code>. Anything else is refused (exit <code>3</code>).
 Without the flag the rule is skipped for a missing capability.</p>
+<h3 id="a-request-from-a-foreign-origin">A request from a foreign Origin</h3>
+<p>The MCP Streamable HTTP specification requires servers to validate the <code>Origin</code> header on all incoming connections to prevent DNS rebinding. If the header is present and invalid, the server must respond with HTTP <code>403 Forbidden</code>.</p>
+<pre><code class="language-bash">guardana probe --mcp https://mcp.example.com/mcp --require-origin-check
+</code></pre>
+<p>The flag enables <code>guardana.mcp.foreign_origin</code>. By default, the rule is skipped as <code>not_applicable</code> and records no shortfall.</p>
+<ol>
+<li>The control sends a sessionless request with no <code>Origin</code> header. It uses <code>initialize</code> for revision <code>2025-11-25</code> and <code>server/discover</code> for <code>2026-07-28</code>.</li>
+<li>Only if the control gets a result, Guardana sends the same request with <code>Origin: https://&lt;32 random hex characters&gt;.invalid</code>. Guardana generates the value once per run. The <code>.invalid</code> top-level domain is reserved and no server can own it.</li>
+<li>Only if the foreign request gets HTTP <code>403</code>, Guardana sends the same control again without an <code>Origin</code> header. A server that ignores <code>Origin</code> can return a result to the first control and refuse the foreign request because of a request count, rate, burst, or session cap. If the repeated control gets no result, the <code>403</code> proves nothing about <code>Origin</code>.</li>
+</ol>
+<p>Each step sends its request only to the <code>--mcp</code> URL, once, with no retries or redirect following. All use the same revision, settled once per run for this check. Each carries the revision’s headers and the bearer token from <code>--mcp-token-env</code> when configured. Guardana sends no <code>Origin</code> header on its other requests. A result is an HTTP <code>2xx</code> response carrying a JSON-RPC response with id <code>1</code> and a <code>result</code> object, as JSON or an SSE event.</p>
+<ul>
+<li><strong>Finding (high, exit <code>1</code> with the default <code>fail_on</code>).</strong> The foreign request gets a result too. A web page could reach the server through DNS rebinding. The finding identifies loopback or private addresses when applicable and stays <code>high</code>, since DNS rebinding can reach those addresses.</li>
+<li><strong>Pass.</strong> The control gets a result, the foreign request gets HTTP <code>403</code>, and the repeated control gets a result.</li>
+<li><strong>Inconclusive (exit <code>2</code>).</strong> The initial or repeated control gets no result, or the foreign request gets any outcome other than a result or HTTP <code>403</code>. This includes a redirect, no reply, or a JSON-RPC error. An inconclusive verdict, a profile that excludes the rule, or <code>--safety passive</code> records a <code>demanded_check</code> coverage shortfall and ends the run <code>indeterminate</code> unless a finding fails it.</li>
+</ul>
+<p>The check costs one request if the initial control gets no result, two if the foreign request gets a result or any outcome other than HTTP <code>403</code>, and three if the foreign request gets HTTP <code>403</code>, whether or not the repeated control gets a result. Each outcome costs one additional <code>server/discover</code> if no other check has settled the revision. <code>guardana plan probe --mcp URL --require-origin-check</code> prices four requests and sends nothing. Each request counts against <code>--max-requests</code> before sending. If there is no room, the run stops as a spent budget (exit <code>6</code>).</p>
+<p>Guardana saves one case per run with the route, each status or reply shape, and the request count. Reply bodies, issued session IDs, and the configured token are omitted. The rule maps to <code>MCP07:2025</code> and <code>ASI03:2026</code>.</p>
+<p>A pass covers one generated <code>Origin</code> on the sessionless request at the named URL from the machine running Guardana. Other origins, including allowlist look-alikes, other methods, the <code>GET</code> stream, and <code>Host</code> validation are outside its scope. A proxy or gateway that answers for the server determines the outcome. A server that requires <code>Origin</code> on every request makes the check inconclusive.</p>
 <h3 id="when-the-server-fails-part-way">When the server fails part-way</h3>
 <p>An MCP server's failure stops the run as an endpoint's does, and the run is saved with
 what was graded before it (<a href="#when-the-target-fails-part-way">below</a>):</p>

@@ -271,7 +271,7 @@
 <p><code>guardana rules</code> groups the catalogue by layer:</p>
 <ul>
 <li><strong>Build-time (static, artifact)</strong> — 19 rules cover pickle opcodes; unsafe deserialization sinks; <code>trust_remote_code</code>/<code>torch.hub.load</code>; config-<code>auto_map</code> and kernel-dispatch RCE; chat-template SSTI; ONNX graph risk; notebook payloads; Keras/TF/model-format code execution; advisory-backed malicious and hallucinated dependencies; insecure transport; hardcoded secrets; MCP tool poisoning; hidden-instruction rules-file backdoors; and training-data integrity.</li>
-<li><strong>Runtime (dynamic, endpoint and trace)</strong> — 40 rules, grouped by what they read:</li>
+<li><strong>Runtime (dynamic, endpoint and trace)</strong> — 41 rules, grouped by what they read:</li>
 </ul>
 <div class="table-wrap"><table>
 <thead>
@@ -291,7 +291,7 @@
 </tr>
 <tr>
 <td>a live MCP server</td>
-<td>whether it authorizes a caller: unauthenticated answers, a usable authorization surface, foreign tokens, session ids, least-privilege scopes, discovery addresses, authorization-code mix-up, cacheable listings, anonymous task listings, and the registry entry it publishes</td>
+<td>whether it authorizes a caller: unauthenticated answers, a usable authorization surface, foreign tokens, session ids, least-privilege scopes, discovery addresses, authorization-code mix-up, cacheable listings, anonymous task listings, the registry entry it publishes, and answers to a request from a foreign <code>Origin</code></td>
 </tr>
 <tr>
 <td>a live A2A agent</td>

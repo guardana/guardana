@@ -22,6 +22,7 @@ class Seen:
     path: str
     host: str
     authorization: str | None
+    origin: str | None = None
 
 
 @dataclass
@@ -64,6 +65,7 @@ class _Recorder:
                     scope["path"],
                     headers.get("host", ""),
                     headers.get("authorization"),
+                    headers.get("origin"),
                 )
             )
         await self._app(scope, receive, send)

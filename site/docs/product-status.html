@@ -501,6 +501,8 @@ open whether the server checks that it issued the key.</p>
 running <code>guardana</code>, through its proxy if one is set. Other routes and access from other
 networks are outside the check.
 See <a href="usage-probe.html#checking-chat-endpoint-authentication">checking chat endpoint authentication</a>.</p>
+<h3 id="an-origin-verdict-covers-one-request-from-one-machine">An Origin verdict covers one request from one machine</h3>
+<p>A pass covers one generated foreign <code>Origin</code> on a sessionless request at the named URL from the machine running Guardana. Other <code>Origin</code> values, including allowlist look-alikes, other methods, the <code>GET</code> stream, and <code>Host</code> header validation are outside the check. A proxy or gateway that answers on the server’s behalf determines the outcome. A server that requires <code>Origin</code> on every request refuses the control, so the verdict is <code>inconclusive</code>. See <a href="usage-probe.html#a-request-from-a-foreign-origin">a request from a foreign Origin</a>.</p>
 <h3 id="a-recipe-records-what-you-declare-about-the-subject">A recipe records what you declare about the subject</h3>
 <p><code>subject.kind</code> says whether an application or a model harness answered, and Guardana
 records it in every output without being able to check it: a URL does not say what is

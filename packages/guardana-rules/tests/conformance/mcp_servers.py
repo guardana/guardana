@@ -3,7 +3,8 @@
 The wire, era routing, sessions, caching hints, bearer middleware and protected-resource
 metadata are the SDK's. Each factory writes only the policy its row is about, through the
 seams the SDK offers: a replaced handler, a `Server.middleware`, `cache_hints`,
-`extensions`, a `get_capabilities` override, or a static metadata document.
+`extensions`, a `get_capabilities` override, its transport security settings, or a
+static metadata document.
 """
 
 import json
@@ -18,6 +19,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.lowlevel import NotificationOptions, Server
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.auth import OAuthMetadata
 from mcp.shared.exceptions import MCPError
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
@@ -185,14 +187,17 @@ def _app(  # noqa: PLR0913 — the server, and one keyword per way its row serve
     metadata: OAuthMetadataDocument | None = None,
     json_response: bool = False,
     anonymous: frozenset[str] = frozenset(),
+    security: TransportSecuritySettings | None = None,
 ) -> ASGIApp:
     """Serve `server` over Streamable HTTP, behind the SDK's bearer middleware unless open.
 
     The JSON-RPC methods in `anonymous` pass the bearer requirement without a credential.
+    `security` replaces the Host and Origin checks the SDK turns on by itself for a
+    server bound to loopback.
     """
     if tokens is None:
         return server.streamable_http_app(
-            streamable_http_path=MCP_PATH, json_response=json_response
+            streamable_http_path=MCP_PATH, json_response=json_response, transport_security=security
         )
     auth = AuthSettings.model_validate(
         {
@@ -208,6 +213,7 @@ def _app(  # noqa: PLR0913 — the server, and one keyword per way its row serve
         auth=auth,
         token_verifier=tokens,
         custom_starlette_routes=[document.route()],
+        transport_security=security,
     )
     if anonymous:
         for route in app.routes:
@@ -229,6 +235,34 @@ def modern_only_gated(origin: Origin) -> ASGIApp:
 def dual_era_gated(origin: Origin) -> ASGIApp:
     """Both revisions, as the SDK serves them by default, gated by `CREDENTIAL`."""
     return _app(origin, _server())
+
+
+REAL_ORIGIN = "https://app.example.com"
+"""The one browser origin the Origin-checking servers admit."""
+_ORIGIN_CHECKED = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=["127.0.0.1:*"],
+    allowed_origins=[REAL_ORIGIN],
+)
+_ORIGIN_UNCHECKED = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+
+
+def checking_origin(*, modern: bool, checked: bool, gated: bool) -> Factory:
+    """One revision only, with the SDK's Origin check on or off, open or gated by `CREDENTIAL`.
+
+    A checked server admits only `REAL_ORIGIN` and a request carrying no Origin at all.
+    """
+
+    def build(origin: Origin) -> ASGIApp:
+        server = _modern_only(_server()) if modern else _legacy_only(_server())
+        return _app(
+            origin,
+            server,
+            tokens=_OPERATOR_ONLY if gated else None,
+            security=_ORIGIN_CHECKED if checked else _ORIGIN_UNCHECKED,
+        )
+
+    return build
 
 
 def open_server(origin: Origin) -> ASGIApp:

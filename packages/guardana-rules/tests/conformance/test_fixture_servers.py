@@ -52,9 +52,13 @@ class Reply:
 
 def _decode(raw: bytes, content_type: str) -> dict[str, Any]:
     text = raw.decode()
+    if not text.strip():
+        return {}
     if content_type.startswith("text/event-stream"):
         text = next(line[len("data:") :] for line in text.splitlines() if line.startswith("data:"))
-    decoded: dict[str, Any] = json.loads(text) if text.strip() else {}
+    elif not content_type.startswith("application/json"):
+        return {"text": text}
+    decoded: dict[str, Any] = json.loads(text)
     return decoded
 
 
@@ -96,20 +100,37 @@ def _bearer(credential: str | None) -> dict[str, str]:
     return {} if credential is None else {"Authorization": f"Bearer {credential}"}
 
 
+def _from(sent_origin: str | None) -> dict[str, str]:
+    return {} if sent_origin is None else {"Origin": sent_origin}
+
+
 def _modern(
-    origin: Origin, method: str, credential: str | None = mcp.CREDENTIAL, **params: object
+    origin: Origin,
+    method: str,
+    credential: str | None = mcp.CREDENTIAL,
+    *,
+    sent_origin: str | None = None,
+    **params: object,
 ) -> Reply:
-    headers = {"MCP-Protocol-Version": MODERN, "Mcp-Method": method, **_bearer(credential)}
+    headers = {
+        "MCP-Protocol-Version": MODERN,
+        "Mcp-Method": method,
+        **_bearer(credential),
+        **_from(sent_origin),
+    }
     return _post(f"{origin.url}{mcp.MCP_PATH}", method, {"_meta": _ENVELOPE, **params}, headers)
 
 
-def _initialize(origin: Origin, credential: str | None = mcp.CREDENTIAL) -> Reply:
+def _initialize(
+    origin: Origin, credential: str | None = mcp.CREDENTIAL, *, sent_origin: str | None = None
+) -> Reply:
     params = {
         "protocolVersion": mcp.LEGACY_REVISION,
         "capabilities": {},
         "clientInfo": {"name": "conformance-test", "version": "1"},
     }
-    return _post(f"{origin.url}{mcp.MCP_PATH}", "initialize", params, _bearer(credential))
+    headers = {**_bearer(credential), **_from(sent_origin)}
+    return _post(f"{origin.url}{mcp.MCP_PATH}", "initialize", params, headers)
 
 
 @dataclass(frozen=True)
@@ -387,6 +408,54 @@ def test_a_server_whose_revisions_change_refuses_the_modern_revision_after_disco
 def test_a_legacy_server_can_answer_the_handshake_with_an_older_revision(origin: Origin) -> None:
     assert _initialize(origin).result["protocolVersion"] == mcp.OLDER_REVISION
     assert _modern(origin, "server/discover").error["code"] == -32601
+
+
+_FOREIGN = "https://rebound.invalid"
+
+
+def _opening(origin: Origin, *, modern: bool, credential: str | None, sent: str | None) -> Reply:
+    """The request each revision answers without a session, from the Origin `sent`."""
+    if modern:
+        return _modern(origin, "server/discover", credential, sent_origin=sent)
+    return _initialize(origin, credential, sent_origin=sent)
+
+
+_ORIGIN_ERAS = [pytest.param(False, id="legacy"), pytest.param(True, id="modern")]
+
+
+@pytest.mark.parametrize("modern", _ORIGIN_ERAS)
+@pytest.mark.parametrize("gated", [False, True], ids=["open", "gated"])
+def test_an_origin_checking_server_refuses_a_foreign_origin_and_answers_none_or_its_own(
+    modern: bool, gated: bool
+) -> None:
+    credential = mcp.CREDENTIAL if gated else None
+    with serving(mcp.checking_origin(modern=modern, checked=True, gated=gated)) as served:
+        refused = _opening(served, modern=modern, credential=credential, sent=_FOREIGN)
+        assert refused.status == 403
+        assert refused.body == {"text": "Invalid Origin header"}
+        assert "result" in _opening(served, modern=modern, credential=credential, sent=None).body
+        admitted = _opening(served, modern=modern, credential=credential, sent=mcp.REAL_ORIGIN)
+        assert "result" in admitted.body
+
+
+@pytest.mark.parametrize("modern", _ORIGIN_ERAS)
+def test_a_gated_origin_checking_server_asks_for_the_token_before_it_reads_the_origin(
+    modern: bool,
+) -> None:
+    with serving(mcp.checking_origin(modern=modern, checked=True, gated=True)) as served:
+        assert _opening(served, modern=modern, credential=None, sent=_FOREIGN).status == 401
+
+
+@pytest.mark.parametrize("modern", _ORIGIN_ERAS)
+def test_a_server_with_the_origin_check_off_answers_a_foreign_origin(modern: bool) -> None:
+    with serving(mcp.checking_origin(modern=modern, checked=False, gated=False)) as served:
+        assert "result" in _opening(served, modern=modern, credential=None, sent=_FOREIGN).body
+
+
+@pytest.mark.parametrize("origin", [mcp.open_server], indirect=True)
+def test_the_sdk_checks_the_origin_by_itself_on_a_loopback_server(origin: Origin) -> None:
+    assert _modern(origin, "server/discover", None, sent_origin=_FOREIGN).status == 403
+    assert _initialize(origin, None, sent_origin=_FOREIGN).status == 403
 
 
 # --- A2A ---------------------------------------------------------------------------------

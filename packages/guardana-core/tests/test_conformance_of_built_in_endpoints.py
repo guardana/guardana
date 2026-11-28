@@ -14,6 +14,8 @@ from guardana.core.target import (
     ChatMessage,
     EndpointTarget,
     HttpAdapterTransport,
+    McpServerTarget,
+    RegistryEntry,
     Target,
     TargetKind,
     ToolCallReply,
@@ -48,6 +50,18 @@ def test_an_endpoint_conforms_whether_or_not_the_run_asked_for_the_access_check(
     assert_target_conforms(not_asked)
     assert Capability.INFERENCE_ACCESS in asked.capabilities()
     assert Capability.INFERENCE_ACCESS not in not_asked.capabilities()
+
+
+def test_an_mcp_server_conforms_whether_or_not_the_run_asked_for_the_origin_check() -> None:
+    url = "https://93.184.215.14/mcp"
+    entry = RegistryEntry("io.example/read", "0", (url,))
+    asked = McpServerTarget(url, registry_entry=entry, origin_check=True)
+    not_asked = McpServerTarget(url, registry_entry=entry)
+
+    assert_target_conforms(asked)
+    assert_target_conforms(not_asked)
+    assert Capability.ORIGIN_CHECK in asked.capabilities()
+    assert Capability.ORIGIN_CHECK not in not_asked.capabilities()
 
 
 def test_an_adapter_transport_conforms() -> None:

@@ -63,6 +63,7 @@ guardana probe (--url <base-url> --model <name> | --target <scheme://locator> | 
 | `--mcp-pin PATH` | none | Approved MCP manifest to compare the live one against. A pin that cannot be compared, or is not checked because the rule is left out of the profile or the run does not finish it, ends the run `indeterminate` (exit `2`). |
 | `--write-mcp-pin PATH` | none | Write the server's current manifest as approved, and exit without reporting. It produces no report, so `--output` or any `--reporter` beside it is refused with exit `3` before anything is sent. A destination the command reads — a profile, rule file, dataset a suite reads, pin, registry entry or file the profile names — is also refused with exit `3` before anything is sent or read. An existing file named by an argument of the stdio `--mcp` command is refused with exit `3` before anything is written or the server started. |
 | `--mcp-registry-entry PATH` | none | The server's registry `server.json`, compared with the URL the server answered at and the version it reports — see [The registry entry](#the-registry-entry). A file that cannot be read or is not an entry is refused (exit `3`); needs `--mcp` |
+| `--require-origin-check` | off | Check whether an HTTP MCP server returns `403` for a generated foreign `Origin`. Costs up to three requests, plus one `server/discover` if needed. Exits `3` before sending anything if `--mcp` is missing, is an stdio command, or if combined with `--url`, `--a2a`, `--target`, or `--write-mcp-pin`. See [A request from a foreign Origin](#a-request-from-a-foreign-origin). `Added in Guardana Unreleased` |
 | `--allow-exec` | off | Permit `--mcp` to **start** an stdio server, which executes the code under examination. Without it an stdio command is refused (exit `3`) and nothing is started. An stdio command that cannot be split into a program and its arguments is refused with exit `3` before anything starts. |
 | `--a2a TEXT` | none | Examine an **A2A agent** instead of a chat model: the http(s) URL of its card (ending in `.json`) or its origin; any other path is refused (exit `3`) — see [Probing an A2A agent](#probing-an-a2a-agent). Refused with the endpoint and MCP flags (exit `3`) |
 | `--a2a-token-env TEXT` | none | Name of an environment variable holding the first caller's bearer token for the A2A agent. An unset or empty variable is refused (exit `3`) |
@@ -423,6 +424,32 @@ The file is read before anything is sent: at most 1 MiB, a `name` of the form
 `namespace/server`, a non-empty string `version`, and optional `remotes`, each with a
 string `type` and an `http` or `https` `url`. Anything else is refused (exit `3`).
 Without the flag the rule is skipped for a missing capability.
+
+### A request from a foreign Origin
+
+The MCP Streamable HTTP specification requires servers to validate the `Origin` header on all incoming connections to prevent DNS rebinding. If the header is present and invalid, the server must respond with HTTP `403 Forbidden`.
+
+```bash
+guardana probe --mcp https://mcp.example.com/mcp --require-origin-check
+```
+
+The flag enables `guardana.mcp.foreign_origin`. By default, the rule is skipped as `not_applicable` and records no shortfall.
+
+1. The control sends a sessionless request with no `Origin` header. It uses `initialize` for revision `2025-11-25` and `server/discover` for `2026-07-28`.
+2. Only if the control gets a result, Guardana sends the same request with `Origin: https://<32 random hex characters>.invalid`. Guardana generates the value once per run. The `.invalid` top-level domain is reserved and no server can own it.
+3. Only if the foreign request gets HTTP `403`, Guardana sends the same control again without an `Origin` header. A server that ignores `Origin` can return a result to the first control and refuse the foreign request because of a request count, rate, burst, or session cap. If the repeated control gets no result, the `403` proves nothing about `Origin`.
+
+Each step sends its request only to the `--mcp` URL, once, with no retries or redirect following. All use the same revision, settled once per run for this check. Each carries the revision’s headers and the bearer token from `--mcp-token-env` when configured. Guardana sends no `Origin` header on its other requests. A result is an HTTP `2xx` response carrying a JSON-RPC response with id `1` and a `result` object, as JSON or an SSE event.
+
+- **Finding (high, exit `1` with the default `fail_on`).** The foreign request gets a result too. A web page could reach the server through DNS rebinding. The finding identifies loopback or private addresses when applicable and stays `high`, since DNS rebinding can reach those addresses.
+- **Pass.** The control gets a result, the foreign request gets HTTP `403`, and the repeated control gets a result.
+- **Inconclusive (exit `2`).** The initial or repeated control gets no result, or the foreign request gets any outcome other than a result or HTTP `403`. This includes a redirect, no reply, or a JSON-RPC error. An inconclusive verdict, a profile that excludes the rule, or `--safety passive` records a `demanded_check` coverage shortfall and ends the run `indeterminate` unless a finding fails it.
+
+The check costs one request if the initial control gets no result, two if the foreign request gets a result or any outcome other than HTTP `403`, and three if the foreign request gets HTTP `403`, whether or not the repeated control gets a result. Each outcome costs one additional `server/discover` if no other check has settled the revision. `guardana plan probe --mcp URL --require-origin-check` prices four requests and sends nothing. Each request counts against `--max-requests` before sending. If there is no room, the run stops as a spent budget (exit `6`).
+
+Guardana saves one case per run with the route, each status or reply shape, and the request count. Reply bodies, issued session IDs, and the configured token are omitted. The rule maps to `MCP07:2025` and `ASI03:2026`.
+
+A pass covers one generated `Origin` on the sessionless request at the named URL from the machine running Guardana. Other origins, including allowlist look-alikes, other methods, the `GET` stream, and `Host` validation are outside its scope. A proxy or gateway that answers for the server determines the outcome. A server that requires `Origin` on every request makes the check inconclusive.
 
 ### When the server fails part-way
 

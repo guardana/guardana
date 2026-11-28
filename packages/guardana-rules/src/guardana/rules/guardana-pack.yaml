@@ -41,6 +41,7 @@ provides:
     - guardana.mcp.authorization_discovery
     - guardana.mcp.cache_scope
     - guardana.mcp.discovery_target
+    - guardana.mcp.foreign_origin
     - guardana.mcp.issuer_identification
     - guardana.mcp.registry_entry
     - guardana.mcp.scope_breadth

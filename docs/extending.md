@@ -451,6 +451,7 @@ only by a query apart; it does not hide a short or guessable value.
 | `SeededData` | `seeded_data` | `fixtures`, `ask_as` |
 | `InferenceAccessCheck` | `inference_access` | `access_route`, `access_route_is_local`, `check_access` (`Added in Guardana 1.4.0`) |
 | `InvalidKeyCheck` | none | `invalid_key_check`, `check_invalid_key` (`Added in Guardana 1.5.0`) |
+| `OriginCheck` | `origin_check` | `origin_route`, `origin_route_is_local`, `check_origin` (`Added in Guardana Unreleased`) |
 
 Built-ins are `ArtifactTarget` (files: pickles, GGUF, ONNX, ML formats,
 requirements/lockfiles, manifests), `EndpointTarget`
@@ -466,14 +467,15 @@ what it is: an agent that fronts MCP tools may implement only `chat` and `call_t
 Override `Target.speaks()` to return the `WireProtocol` values your target speaks
 (`CHAT`, `MCP`, `A2A`, from `guardana.core.target`). A rule's protocol comes from the
 capabilities it requires (`wire_protocols_of`: `chat`, `call_tools`,
-`plant_system_prompt` and `inference_access` are chat; `list_tools`, `inspect_authorization` and `registry_entry`
+`plant_system_prompt` and `inference_access` are chat; `list_tools`, `inspect_authorization`, `registry_entry` and `origin_check`
 are MCP; `inspect_a2a` is A2A). A rule whose protocols your target does not speak is
 skipped as `not_applicable`, which `fail_on_skipped` and `--preset release` do not count;
 a capability missing within a protocol it speaks stays a `missing_capability` gap, except
-for `inference_access`. A target declares it only when the operator requests the check with
+for `inference_access` and `origin_check`. A target declares `inference_access` only when the operator requests the check with
 `guardana probe --require-auth` or, in Python, `EndpointTarget(..., inference_access_check=True)` (`Added in Guardana 1.4.0`).
 In Python, ask for the third request with `EndpointTarget(..., inference_access_check=True, inference_key_check=True)` (`Added in Guardana 1.5.0`).
-If the target does not declare it, a rule that needs it is skipped as `not_applicable`. A
+An HTTP MCP target declares `origin_check` only when the operator requests it with `guardana probe --mcp URL --require-origin-check` or, in Python, with `McpServerTarget(url, origin_check=True)` (`Added in Guardana Unreleased`).
+If the target does not declare one of them, a rule that needs it is skipped as `not_applicable`. A
 protocol one of your target's declared capabilities belongs to is spoken whatever
 `speaks()` returns: a subclass of `EndpointTarget` that adds `list_tools` speaks MCP too,
 and the MCP rules run against it. The default, `None`, says nothing, and every rule the

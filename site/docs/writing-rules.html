@@ -645,7 +645,7 @@ its YAML rule files with <code>Registry.load_yaml_rule_dirs(paths)</code>.</li>
 a pack importing an internal name pins <code>guardana-core</code>.</p>
 <h2 id="path-2-python-plugin-when-yaml-cant-express-the-logic">Path 2: Python plugin (when YAML can't express the logic)</h2>
 <p>Use this for custom parsers, stateful probes, or any check against an <strong>artifact</strong> target.
-Of the 59 built-in rules, 19 are build-time (artifact-kind) Python plugins: pickle opcodes
+Of the 60 built-in rules, 19 are build-time (artifact-kind) Python plugins: pickle opcodes
 (including ZIP-archive recursion), model format, chat-template code-execution gadgets, risky
 ONNX graph constructs, Keras Lambda-layer RCE, TensorFlow SavedModel operators, dependency
 risk, remote-code (<code>trust_remote_code</code>/<code>torch.hub.load</code>) and its config form (<code>auto_map</code>), code

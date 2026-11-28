@@ -37,7 +37,7 @@ from http.client import (
     HTTPSConnection,
     InvalidURL,
 )
-from typing import IO, Protocol
+from typing import IO, Protocol, runtime_checkable
 from urllib.error import HTTPError, URLError
 from urllib.parse import SplitResult, unquote, urlsplit, urlunsplit
 from urllib.request import (
@@ -271,6 +271,22 @@ class _GuardedRedirect(HTTPRedirectHandler):
         return _without_credentials(hop)
 
 
+class _HeldRedirect(HTTPRedirectHandler):
+    """Hands a redirect back as the reply it is, so the request reaches one address only."""
+
+    def redirect_request(  # noqa: PLR0913, PLR0917 — the signature urllib calls
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> Request | None:
+        """Follow nothing; urllib then raises the redirect status as an `HTTPError`."""
+        return None
+
+
 def _without_credentials(request: Request) -> Request:
     """Return this request with every credential header removed.
 
@@ -339,6 +355,20 @@ class Sender(Protocol):
         headers: Mapping[str, str] | None = None,
     ) -> RawReply:
         """Send one request and return the reply, whatever status it carries."""
+        raise NotImplementedError
+
+
+@runtime_checkable
+class UnredirectedSender(Protocol):
+    """A sender that can also send one request that follows no redirect.
+
+    Optional beside `Sender`: a check whose answer means something only from the address
+    the operator named needs a redirect handed back as the reply it is, a `3xx` status,
+    rather than followed to an answer from somewhere else.
+    """
+
+    def send_unredirected(self, url: str, *, body: bytes, headers: Mapping[str, str]) -> RawReply:
+        """POST one request to `url` only and return the reply, a redirect status included."""
         raise NotImplementedError
 
 
@@ -445,6 +475,19 @@ class HttpSender:
             record=self._record if own else None,
         )
 
+    def send_unredirected(self, url: str, *, body: bytes, headers: Mapping[str, str]) -> RawReply:
+        """POST one request as the server's own requests go, handing a redirect back unfollowed."""
+        return _send(
+            url,
+            method="POST",
+            body=body,
+            headers=headers,
+            alongside=None,
+            discovery=None,
+            record=self._record,
+            follow_redirects=False,
+        )
+
     def reached_only_inside(self, url: str) -> bool:
         """Whether every connection made to `url`'s origin reached an address inside the network.
 
@@ -504,6 +547,7 @@ def _send(  # noqa: PLR0913 — the `Sender` keywords and the peer recorder
     alongside: str | None,
     discovery: DiscoveryScope | None,
     record: Callable[[str, _Address | None], None] | None,
+    follow_redirects: bool = True,
 ) -> RawReply:
     try:
         scheme = urlsplit(url).scheme
@@ -513,7 +557,7 @@ def _send(  # noqa: PLR0913 — the `Sender` keywords and the peer recorder
         raise McpError("the MCP URL needs an http or https scheme")
     request = Request(url, data=body, headers=dict(headers or {}), method=method)  # noqa: S310
     route = _Route(request, alongside=alongside, discovery=discovery, record=record)
-    opener = build_opener(*route.handlers())
+    opener = build_opener(*route.handlers(follow_redirects=follow_redirects))
     try:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
             return RawReply(
@@ -585,9 +629,10 @@ class _Route:
         self._peer: _Address | None = None
         self.proxies: dict[str, str] = getproxies()
 
-    def handlers(self) -> tuple[BaseHandler, ...]:
+    def handlers(self, *, follow_redirects: bool = True) -> tuple[BaseHandler, ...]:
         """Build the handlers that carry this request: proxy, redirect guard, connections."""
-        return (_FirstHopProxy(self), _GuardedRedirect(self), _HopHTTP(self), _HopHTTPS(self))
+        redirects = _GuardedRedirect(self) if follow_redirects else _HeldRedirect()
+        return (_FirstHopProxy(self), redirects, _HopHTTP(self), _HopHTTPS(self))
 
     def pinned(self, request: Request) -> bool:
         """Whether this hop may connect only to an address the guard accepted.

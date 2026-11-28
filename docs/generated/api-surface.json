@@ -2028,6 +2028,19 @@
         "secondary_opts": []
       },
       {
+        "flag": true,
+        "has_default": true,
+        "hidden": false,
+        "kind": "option",
+        "multiple": false,
+        "name": "require_origin_check",
+        "opts": [
+          "--require-origin-check"
+        ],
+        "required": false,
+        "secondary_opts": []
+      },
+      {
         "flag": false,
         "has_default": false,
         "hidden": false,
@@ -2755,6 +2768,19 @@
         "name": "mcp_registry_entry",
         "opts": [
           "--mcp-registry-entry"
+        ],
+        "required": false,
+        "secondary_opts": []
+      },
+      {
+        "flag": true,
+        "has_default": true,
+        "hidden": false,
+        "kind": "option",
+        "multiple": false,
+        "name": "require_origin_check",
+        "opts": [
+          "--require-origin-check"
         ],
         "required": false,
         "secondary_opts": []
@@ -4032,6 +4058,10 @@
         {
           "name": "INFERENCE_ACCESS",
           "value": "'inference_access'"
+        },
+        {
+          "name": "ORIGIN_CHECK",
+          "value": "'origin_check'"
         }
       ],
       "methods": {}
@@ -6966,7 +6996,7 @@
       "annotation": "Mapping[Capability, type]",
       "defined_in": "guardana.core.target.protocols",
       "kind": "constant",
-      "value": "{Capability.READ_FILES: FileReader, Capability.CHAT: ChatEndpoint, Capability.CALL_TOOLS: ToolOfferingEndpoint, Capability.LIST_TOOLS: ToolListing, Capability.INSPECT_AUTHORIZATION: AuthorizationInspector, Capability.INSPECT_A2A: A2aInspector, Capability.REGISTRY_ENTRY: RegistryEntryInspector, Capability.READ_TRACE: TraceReader, Capability.SEEDED_DATA: SeededData, Capability.INFERENCE_ACCESS: InferenceAccessCheck}"
+      "value": "{Capability.READ_FILES: FileReader, Capability.CHAT: ChatEndpoint, Capability.CALL_TOOLS: ToolOfferingEndpoint, Capability.LIST_TOOLS: ToolListing, Capability.INSPECT_AUTHORIZATION: AuthorizationInspector, Capability.INSPECT_A2A: A2aInspector, Capability.REGISTRY_ENTRY: RegistryEntryInspector, Capability.READ_TRACE: TraceReader, Capability.SEEDED_DATA: SeededData, Capability.INFERENCE_ACCESS: InferenceAccessCheck, Capability.ORIGIN_CHECK: OriginCheck}"
     },
     "guardana.core.target.protocols.ChatEndpoint": {
       "bases": [
@@ -7208,6 +7238,71 @@
           "returns": "'AccessReply'"
         },
         "invalid_key_check": {
+          "async": false,
+          "decorators": [
+            "property"
+          ],
+          "kind": "function",
+          "parameters": [
+            {
+              "annotation": null,
+              "has_default": false,
+              "kind": "positional_or_keyword",
+              "name": "self"
+            }
+          ],
+          "returns": "bool"
+        }
+      }
+    },
+    "guardana.core.target.protocols.OriginCheck": {
+      "bases": [
+        "Protocol"
+      ],
+      "decorators": [
+        "runtime_checkable"
+      ],
+      "defined_in": "guardana.core.target.protocols",
+      "fields": [],
+      "kind": "protocol",
+      "methods": {
+        "check_origin": {
+          "async": false,
+          "decorators": [],
+          "kind": "function",
+          "parameters": [
+            {
+              "annotation": null,
+              "has_default": false,
+              "kind": "positional_or_keyword",
+              "name": "self"
+            },
+            {
+              "annotation": "bool",
+              "has_default": false,
+              "kind": "keyword_only",
+              "name": "foreign"
+            }
+          ],
+          "returns": "'OriginReply'"
+        },
+        "origin_route": {
+          "async": false,
+          "decorators": [
+            "property"
+          ],
+          "kind": "function",
+          "parameters": [
+            {
+              "annotation": null,
+              "has_default": false,
+              "kind": "positional_or_keyword",
+              "name": "self"
+            }
+          ],
+          "returns": "str"
+        },
+        "origin_route_is_local": {
           "async": false,
           "decorators": [
             "property"
@@ -9683,6 +9778,18 @@
               "has_default": true,
               "kind": "keyword_only",
               "name": "expire_session_on_page"
+            },
+            {
+              "annotation": "int | None",
+              "has_default": true,
+              "kind": "keyword_only",
+              "name": "origin_status"
+            },
+            {
+              "annotation": "int | None",
+              "has_default": true,
+              "kind": "keyword_only",
+              "name": "refuse_after"
             }
           ],
           "returns": "None"
@@ -9702,6 +9809,38 @@
             }
           ],
           "returns": "bool"
+        },
+        "send_unredirected": {
+          "async": false,
+          "decorators": [],
+          "kind": "function",
+          "parameters": [
+            {
+              "annotation": null,
+              "has_default": false,
+              "kind": "positional_or_keyword",
+              "name": "self"
+            },
+            {
+              "annotation": "str",
+              "has_default": false,
+              "kind": "positional_or_keyword",
+              "name": "url"
+            },
+            {
+              "annotation": "bytes",
+              "has_default": false,
+              "kind": "keyword_only",
+              "name": "body"
+            },
+            {
+              "annotation": "Mapping[str, str]",
+              "has_default": false,
+              "kind": "keyword_only",
+              "name": "headers"
+            }
+          ],
+          "returns": "RawReply"
         }
       }
     },

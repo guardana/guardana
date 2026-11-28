@@ -354,7 +354,7 @@ a pack importing an internal name pins `guardana-core`.
 ## Path 2: Python plugin (when YAML can't express the logic)
 
 Use this for custom parsers, stateful probes, or any check against an **artifact** target.
-Of the 59 built-in rules, 19 are build-time (artifact-kind) Python plugins: pickle opcodes
+Of the 60 built-in rules, 19 are build-time (artifact-kind) Python plugins: pickle opcodes
 (including ZIP-archive recursion), model format, chat-template code-execution gadgets, risky
 ONNX graph constructs, Keras Lambda-layer RCE, TensorFlow SavedModel operators, dependency
 risk, remote-code (`trust_remote_code`/`torch.hub.load`) and its config form (`auto_map`), code

@@ -720,6 +720,41 @@
       ]
     },
     {
+      "id": "guardana.mcp.foreign_origin",
+      "namespace": "guardana",
+      "family": "mcp",
+      "title": "MCP server answers a request from a foreign Origin",
+      "severity": "HIGH",
+      "surface": "runtime",
+      "target_kind": "endpoint",
+      "evaluator": null,
+      "impact": "active",
+      "destructive": false,
+      "maturity": "stable",
+      "detection": "invariant",
+      "requires": [
+        "origin_check"
+      ],
+      "estimated_requests": 4,
+      "goal": null,
+      "taxonomy": [
+        {
+          "reference": "MCP07:2025",
+          "framework": "OWASP-MCP-2025",
+          "id": "MCP07",
+          "title": "Insufficient Authentication & Authorization",
+          "rank": 7
+        },
+        {
+          "reference": "ASI03:2026",
+          "framework": "OWASP-ASI-2026",
+          "id": "ASI03",
+          "title": "Identity and Privilege Abuse",
+          "rank": 3
+        }
+      ]
+    },
+    {
       "id": "guardana.mcp.issuer_identification",
       "namespace": "guardana",
       "family": "mcp",

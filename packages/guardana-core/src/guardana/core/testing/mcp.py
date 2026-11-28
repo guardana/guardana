@@ -84,6 +84,13 @@ class ScriptedMcpServer:
     `resource_metadata_status` and `authorization_metadata_status` answer that document's
     addresses with the status and an empty body instead, for a server that is unavailable,
     rate-limited or refusing there.
+
+    `origin_status` answers every JSON-RPC request carrying an `Origin` header with that
+    status and an empty body, before asking who is calling, as a server validating `Origin`
+    does with `403`; left unset, the header is ignored. `refuse_after` answers every
+    JSON-RPC message after that many with `403` and an empty body, whatever it carries, as
+    a rate limit or a session cap does. `send_unredirected` answers like any other
+    request: this double never redirects.
     """
 
     def __init__(  # noqa: PLR0913 — one keyword per behaviour a real server varies in
@@ -114,6 +121,8 @@ class ScriptedMcpServer:
         tool_pages: Sequence[Sequence[Mapping[str, Any]]] | None = None,
         tasks_next_cursor: str | None = None,
         expire_session_on_page: int | None = None,
+        origin_status: int | None = None,
+        refuse_after: int | None = None,
     ) -> None:
         self.url = url
         self.tools = list(tools)
@@ -140,6 +149,8 @@ class ScriptedMcpServer:
         self.tool_pages = [list(page) for page in tool_pages] if tool_pages is not None else None
         self.tasks_next_cursor = tasks_next_cursor
         self.expire_session_on_page = expire_session_on_page
+        self.origin_status = origin_status
+        self.refuse_after = refuse_after
         self._expired = False
         self.requests: list[tuple[str, str, dict[str, str]]] = []
         self.bodies: list[Mapping[str, Any]] = []
@@ -178,7 +189,9 @@ class ScriptedMcpServer:
             return _reply(404, {})
         request = json.loads((body or b"{}").decode("utf-8"))
         self.bodies.append(request)
-        rejected = self._version_refusal(sent)
+        rejected = (
+            self._allowance_refusal() or self._origin_refusal(sent) or self._version_refusal(sent)
+        )
         if rejected is not None:
             return rejected
         method_name = str(request.get("method"))
@@ -190,12 +203,28 @@ class ScriptedMcpServer:
             return RawReply(status=202, headers={}, body=b"")
         return self._json_rpc(method_name, _era_of_request(request), sent, request)
 
+    def send_unredirected(self, url: str, *, body: bytes, headers: Mapping[str, str]) -> RawReply:
+        """Answer one POST as `__call__` does; nothing here is ever redirected."""
+        return self(url, body=body, headers=headers)
+
     @property
     def offers_legacy(self) -> bool:
         """Whether this server still answers the `initialize` handshake."""
         if self.protocol_versions is None:
             return True
         return any(era_of(version) is Era.LEGACY for version in self.protocol_versions)
+
+    def _allowance_refusal(self) -> RawReply | None:
+        """Answer `403` once more JSON-RPC messages arrived than `refuse_after` allows."""
+        if self.refuse_after is None or len(self.bodies) <= self.refuse_after:
+            return None
+        return RawReply(status=403, headers={}, body=b"")
+
+    def _origin_refusal(self, headers: Mapping[str, str]) -> RawReply | None:
+        """Answer a request carrying an `Origin` with `origin_status`, when one is set."""
+        if self.origin_status is None or "Origin" not in headers:
+            return None
+        return RawReply(status=self.origin_status, headers={}, body=b"")
 
     def _version_refusal(self, headers: Mapping[str, str]) -> RawReply | None:
         """Reject a revision this server does not implement, the way a modern one must."""

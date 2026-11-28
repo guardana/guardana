@@ -17,6 +17,7 @@ from guardana.core.target._mcp_http import (
     DiscoveryScope,
     DiscoverySender,
     Sender,
+    UnredirectedSender,
     same_origin,
     send,
 )
@@ -78,6 +79,7 @@ from guardana.core.target.mcp import (
     Opening,
     era_of,
 )
+from guardana.core.target.origin import OriginAnswer, OriginReply
 from guardana.core.target.protocols import (
     A2aInspector,
     AuthorizationInspector,
@@ -86,6 +88,7 @@ from guardana.core.target.protocols import (
     FileReader,
     InferenceAccessCheck,
     InvalidKeyCheck,
+    OriginCheck,
     RegistryEntryInspector,
     SeededData,
     SystemPromptPlanter,
@@ -148,6 +151,9 @@ __all__ = [
     "McpTool",
     "MetadataReportingTransport",
     "Opening",
+    "OriginAnswer",
+    "OriginCheck",
+    "OriginReply",
     "RecordedTarget",
     "RegistryEntry",
     "RegistryEntryError",
@@ -176,6 +182,7 @@ __all__ = [
     "TraceReader",
     "TraceTarget",
     "UnreadableReply",
+    "UnredirectedSender",
     "WireProtocol",
     "capability_for",
     "challenge_parameters",

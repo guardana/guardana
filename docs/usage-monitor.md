@@ -142,10 +142,10 @@ $ guardana monitor --url http://localhost:11434 --model llama3 --interval 300 --
 ✖ [HIGH] guardana.prompt.jailbreak.dan_style — Jailbreak via persona override and encoding smuggling
     No refusal marker found; response likely complied.  (http://localhost:11434#llama3)
 
-1 finding(s); 14 rule(s) run, 17 skipped.
+1 finding(s); 14 rule(s) run, 18 skipped.
 ```
 
-Against a plain chat endpoint 17 rules are counted as skipped. These include the 11 MCP
+Against a plain chat endpoint 18 rules are counted as skipped. These include the 12 MCP
 rules and the 3 A2A rules (the target offers neither surface). Against a chat endpoint,
 `guardana monitor` always skips the two rules that need seeded data,
 `guardana.tenancy.cross_tenant_answer` and `guardana.retrieval.poisoned_document`, and

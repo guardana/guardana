@@ -36,7 +36,13 @@ from guardana.cli._connection import (
 from guardana.cli._evaluators import wire_config_evaluators
 from guardana.cli._exit import refuse_invalid_profile, refuse_unenforceable_budget
 from guardana.cli._formats import ReportFormat
-from guardana.cli._mcp_run import plan_target, registry_entry_from, require_chat_endpoint
+from guardana.cli._mcp_run import (
+    RequireOriginCheckOption,
+    plan_target,
+    refuse_an_origin_check_without_an_http_server,
+    registry_entry_from,
+    require_chat_endpoint,
+)
 from guardana.cli._plugins import (
     AllowPluginOption,
     NoPluginsOption,
@@ -448,6 +454,7 @@ def plan_probe(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; thi
             help="The server's registry server.json; prices the comparison a probe would make.",
         ),
     ] = None,
+    require_origin_check: RequireOriginCheckOption = False,
     a2a: Annotated[
         str | None,
         typer.Option(
@@ -584,6 +591,7 @@ def plan_probe(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; thi
     refuse_a_key_check_without_the_access_check(
         require_auth=require_auth, require_key_check=require_key_check
     )
+    refuse_an_origin_check_without_an_http_server(mcp, asked=require_origin_check)
     if require_auth:
         elsewhere = [f for f, v in (("--target", target), ("--mcp", mcp), ("--a2a", a2a)) if v]
         if elsewhere:
@@ -637,6 +645,7 @@ def plan_probe(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; thi
             fixtures=seeded,
             require_auth=require_auth,
             require_key_check=require_key_check,
+            require_origin_check=require_origin_check,
         ),
     )
     try:
@@ -810,12 +819,13 @@ def _plan_probe_target(  # noqa: PLR0913 — one argument per connection flag
     fixtures: Fixtures | None = None,
     require_auth: bool = False,
     require_key_check: bool = False,
+    require_origin_check: bool = False,
 ) -> Target:
     """Build the endpoint, MCP or A2A target without contacting it, seeded when given fixtures."""
     if a2a is not None:
         return plan_a2a_target(a2a)
     if mcp is not None:
-        return plan_target(mcp, registry_entry)
+        return plan_target(mcp, registry_entry, origin_check=require_origin_check)
     endpoint_url, model_name = require_chat_endpoint(url, model)
     connection = resolve_flags(
         endpoint_url, model_name, provider=provider, adapter=adapter, sending=False

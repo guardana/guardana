@@ -14,7 +14,7 @@ guardana plan probe --url https://api.example.com --model gpt-4o-mini
 ```
 
 ```text
-14 rule(s) would run, 17 skipped.
+14 rule(s) would run, 18 skipped.
 requests: at least 14, at most 47 — plus up to 94 retries
   a request refused for a rate limit or a server error is retried up to 2 times, and each retry counts toward --max-requests
 trials: 1 attempt(s) per case, counted in the requests above
@@ -67,6 +67,7 @@ run they are pricing would use, so both take the same plugin-trust flags
 | `--url TEXT`, `--model TEXT` | — | `plan probe` only: the endpoint the probe would call, as on `probe` |
 | `--mcp TEXT` | none | `plan probe` only: price an MCP server at this http(s) URL instead of a model endpoint |
 | `--mcp-registry-entry PATH` | none | `plan probe` only: the registry `server.json` `probe --mcp-registry-entry` would compare, read and refused (exit `3`) as there; needs `--mcp` |
+| `--require-origin-check` | off | `plan probe` only: Price the foreign `Origin` check at up to four requests. Sends nothing. Requires an `http(s)` `--mcp` URL. Exits `3` if `--mcp` is missing or is an stdio command, including beside `--url`, `--a2a` or `--target`. `Added in Guardana Unreleased` |
 | `--a2a TEXT` | none | `plan probe` only: price an A2A agent, named by the http(s) URL of its card (ending in `.json`) or its origin, instead of a model endpoint; any other path is refused (exit `3`) — see [Pricing an A2A agent](#pricing-an-a2a-agent). Refused with the endpoint flags and `--mcp` (exit `3`) |
 | `--provider [openai\|ollama\|tgi]` | `openai` | `plan probe` only: the wire protocol, as on `probe`; any other name is refused (exit `3`) |
 | `--adapter PATH` | none | `plan probe` only: the adapter file `probe --adapter` would use, with the same refusals; its `${VAR}` headers are not read, so a plan needs no secret |

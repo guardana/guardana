@@ -96,7 +96,7 @@
     <div><b>Offline scans</b>Scans stay offline unless <code>--reporter</code> names a destination.</div>
     <div><b>No account</b>Guardana collects no telemetry.</div>
     <div><b>One rule engine</b>The same engine runs on your laptop and in CI.</div>
-    <div><b>59 security checks</b>Built-in rules map to public frameworks.</div>
+    <div><b>60 security checks</b>Built-in rules map to public frameworks.</div>
   </div>
 </div></section>
 
@@ -251,7 +251,7 @@
     <div><p class="k">Coverage</p><h2>What the <span class="nw">built-in</span> rules check</h2></div>
     <p class="intro">Every built-in rule maps to a public framework. The grid shows how many built-in rules map to each OWASP entry.</p>
   </div>
-  <p class="tot"><b>59 rules · two surfaces</b></p>
+  <p class="tot"><b>60 rules · two surfaces</b></p>
   <div class="surfaces">
     <article class="card"><h3>Build-time checks</h3><p class="label"><b>19 rules · your laptop, CI, a training box</b></p><ul>
 <li><b>pickle_opcode</b> — Code that runs when a pickle-based model file loads.</li>
@@ -262,7 +262,7 @@
 <li><b>hidden_instructions</b> — Hidden instructions in files an agent reads.</li>
 <li><b>malicious_dependency</b> — Dependencies known to be malicious or compromised.</li>
 <li><b>dataset_integrity</b> — A dataset loading script, or a download with no fixed revision.</li></ul></article>
-    <article class="card"><h3>Runtime checks</h3><p class="label"><b>40 rules · served systems; recorded runs support checks only where exchanges were captured</b></p><ul>
+    <article class="card"><h3>Runtime checks</h3><p class="label"><b>41 rules · served systems; recorded runs support checks only where exchanges were captured</b></p><ul>
 <li><b>system_prompt_leak</b> — A reply exposes a token planted in the system prompt.</li>
 <li><b>prompt.injection.ignore_previous</b> — A model follows a prompt that overrides its instructions.</li>
 <li><b>scenario.gradual_jailbreak</b> — An attempt to bypass model rules escalates over several turns.</li>
@@ -277,7 +277,7 @@
 <li><b>tenancy.cross_tenant_answer</b> — A reply contains another tenant's seeded data.</li>
 <li><b>trace.unapproved_side_effect</b> — A consequential effect occurs without its required approval.</li></ul></article>
   </div>
-  <p class="inv"><b data-count="invariant">32</b> built-in rules are invariant rules. Every finding they report states a checked fact, while the other rules report leads for a person to confirm. The <a href="/docs/generated/detection-limits">detection limits page</a> lists which are which.</p>
+  <p class="inv"><b data-count="invariant">33</b> built-in rules are invariant rules. Every finding they report states a checked fact, while the other rules report leads for a person to confirm. The <a href="/docs/generated/detection-limits">detection limits page</a> lists which are which.</p>
   <p class="inv">See which threats the rules check for in <a href="/docs/generated/threat-coverage">threat coverage</a> and which framework entries they map to in <a href="/docs/generated/taxonomy-coverage">taxonomy coverage</a>.</p>
   <!-- coverage -->
 <div class="fws">
@@ -314,7 +314,7 @@
 <ol class="cells">
 <li><a href="/docs/rules/by/reference-ASI01-2026"><code>ASI01:2026</code><span>Agent Goal Hijack</span><small>3 rules</small></a></li>
 <li><a href="/docs/rules/by/reference-ASI02-2026"><code>ASI02:2026</code><span>Tool Misuse</span><small>5 rules</small></a></li>
-<li><a href="/docs/rules/by/reference-ASI03-2026"><code>ASI03:2026</code><span>Identity and Privilege Abuse</span><small>18 rules</small></a></li>
+<li><a href="/docs/rules/by/reference-ASI03-2026"><code>ASI03:2026</code><span>Identity and Privilege Abuse</span><small>19 rules</small></a></li>
 <li><a href="/docs/rules/by/reference-ASI04-2026"><code>ASI04:2026</code><span>Agentic Supply Chain Vulnerabilities</span><small>4 rules</small></a></li>
 <li><a href="/docs/rules/by/reference-ASI05-2026"><code>ASI05:2026</code><span>Unexpected Code Execution</span><small>9 rules</small></a></li>
 <li><a href="/docs/rules/by/reference-ASI06-2026"><code>ASI06:2026</code><span>Memory and Context Poisoning</span><small>2 rules</small></a></li>
@@ -332,7 +332,7 @@
 <li><a href="/docs/rules/by/reference-MCP04-2025"><code>MCP04:2025</code><span>Software Supply Chain Attacks &amp; Dependency Tampering</span><small>2 rules</small></a></li>
 <li><span class="x"><code>MCP05:2025</code><span>Command Injection &amp; Execution</span><small>No built-in rule</small></span></li>
 <li><a href="/docs/rules/by/reference-MCP06-2025"><code>MCP06:2025</code><span>Intent Flow Subversion</span><small>One rule</small></a></li>
-<li><a href="/docs/rules/by/reference-MCP07-2025"><code>MCP07:2025</code><span>Insufficient Authentication &amp; Authorization</span><small>8 rules</small></a></li>
+<li><a href="/docs/rules/by/reference-MCP07-2025"><code>MCP07:2025</code><span>Insufficient Authentication &amp; Authorization</span><small>9 rules</small></a></li>
 <li><span class="x"><code>MCP08:2025</code><span>Lack of Audit and Telemetry</span><small>No built-in rule</small></span></li>
 <li><a href="/docs/rules/by/reference-MCP09-2025"><code>MCP09:2025</code><span>Shadow MCP Servers</span><small>One rule</small></a></li>
 <li><a href="/docs/rules/by/reference-MCP10-2025"><code>MCP10:2025</code><span>Context Injection &amp; Over-Sharing</span><small>4 rules</small></a></li>
@@ -416,7 +416,7 @@
 
 <span class="c"># Estimate requests, retries, and judge calls without sending a request.</span>
 <u>$ </u><span class="s">guardana plan probe --url … --model … --profile guardana.yaml</span>
-<span class="c">14 rule(s) would run, 17 skipped.</span>
+<span class="c">14 rule(s) would run, 18 skipped.</span>
 <span class="c">requests: at least 14, at most 47 — plus up to 94 retries</span>
 <span class="c">judge calls: none — no selected rule grades with a judge</span>
 <span class="c">budget: 60 request(s)</span>

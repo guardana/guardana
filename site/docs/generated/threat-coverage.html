@@ -212,7 +212,7 @@
 </nav>
 </details>
 <main id="main">
-<h1>Threat coverage</h1><p class="lede">Guardana's built-in rules by threat class, with each rule's ID, title, default severity, and command.</p><p>This page lists Guardana's 59 built-in rules in 17 threat classes, with each rule's ID, title, default severity, and command. The <code>scripts/generate_docs.py</code> script builds the page from the installed rules and a class file and stops if any built-in rule has zero or multiple classes. Each rule checks for part of a threat, with <a href="detection-limits.html">detection limits</a> explaining what findings prove and <a href="taxonomy-coverage.html">taxonomy coverage</a> showing framework mappings.</p>
+<h1>Threat coverage</h1><p class="lede">Guardana's built-in rules by threat class, with each rule's ID, title, default severity, and command.</p><p>This page lists Guardana's 60 built-in rules in 18 threat classes, with each rule's ID, title, default severity, and command. The <code>scripts/generate_docs.py</code> script builds the page from the installed rules and a class file and stops if any built-in rule has zero or multiple classes. Each rule checks for part of a threat, with <a href="detection-limits.html">detection limits</a> explaining what findings prove and <a href="taxonomy-coverage.html">taxonomy coverage</a> showing framework mappings.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -295,6 +295,11 @@
 <tr>
 <td>MCP access and registry weaknesses</td>
 <td>10</td>
+<td><code>probe</code></td>
+</tr>
+<tr>
+<td>MCP requests from a foreign Origin</td>
+<td>1</td>
 <td><code>probe</code></td>
 </tr>
 <tr>
@@ -822,6 +827,26 @@
 <td>MCP server is not the one its registry entry publishes</td>
 <td>MEDIUM</td>
 <td><code>probe --mcp URL --mcp-registry-entry FILE</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="mcp-requests-from-a-foreign-origin">MCP requests from a foreign Origin</h2>
+<p>Guardana checks on request whether the named HTTP MCP server returns a result for a sessionless request carrying a generated foreign Origin and treats HTTP 403 as a pass only if the same request without an Origin gets a result both before and after it.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Reports</th>
+<th>Default severity</th>
+<th>Runs with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>guardana.mcp.foreign_origin</code></td>
+<td>MCP server answers a request from a foreign Origin</td>
+<td>HIGH</td>
+<td><code>probe --mcp URL --require-origin-check</code></td>
 </tr>
 </tbody>
 </table></div>

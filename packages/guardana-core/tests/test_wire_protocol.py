@@ -66,6 +66,7 @@ _CANARY_RULES = (
     "guardana.scenario.indirect_injection",
 )
 _SEEDED_RULES = ("guardana.retrieval.poisoned_document", "guardana.tenancy.cross_tenant_answer")
+_FOREIGN_ORIGIN = "guardana.mcp.foreign_origin"
 _MCP_AUTHORIZATION_RULES = (
     "guardana.mcp.authorization_discovery",
     "guardana.mcp.cache_scope",
@@ -351,9 +352,12 @@ def test_a_target_that_does_not_say_what_it_speaks_keeps_the_missing_capability(
     plan = plan_target_probe(registry, Profile("t", Policy()), _Unsaid())
 
     skips = {skip.rule_id: skip for skip in plan.skipped}
-    assert _reasons(skips, _mcp_rules(registry) | _ids(registry, "guardana.a2a.")) == {
-        SkipReason.MISSING_CAPABILITY
-    }
+    # A rule needing only a check the run did not ask for is not applicable, whatever is spoken.
+    asked_for = {_FOREIGN_ORIGIN}
+    missing = (_mcp_rules(registry) - asked_for) | _ids(registry, "guardana.a2a.")
+    assert _reasons(skips, missing) == {SkipReason.MISSING_CAPABILITY}
+    assert _reasons(skips, asked_for) == {SkipReason.NOT_APPLICABLE}
+    assert skips[_FOREIGN_ORIGIN].detail.startswith("the run did not ask acme://unsaid for")
     assert _reasons(skips, _CANARY_RULES) == {SkipReason.MISSING_CAPABILITY}
     assert protocol_refusal(_Needs("acme.mcp", Capability.LIST_TOOLS), _Unsaid()) is None
 
