@@ -679,7 +679,7 @@ only by a query apart; it does not hide a short or guessable value.</p>
 <tr>
 <td><code>OriginCheck</code></td>
 <td><code>origin_check</code></td>
-<td><code>origin_route</code>, <code>origin_route_is_local</code>, <code>check_origin</code> (<code>Added in Guardana Unreleased</code>)</td>
+<td><code>origin_route</code>, <code>origin_route_is_local</code>, <code>check_origin</code> (<code>Added in Guardana 1.6.0</code>)</td>
 </tr>
 </tbody>
 </table></div>
@@ -703,7 +703,7 @@ a capability missing within a protocol it speaks stays a <code>missing_capabilit
 for <code>inference_access</code> and <code>origin_check</code>. A target declares <code>inference_access</code> only when the operator requests the check with
 <code>guardana probe --require-auth</code> or, in Python, <code>EndpointTarget(..., inference_access_check=True)</code> (<code>Added in Guardana 1.4.0</code>).
 In Python, ask for the third request with <code>EndpointTarget(..., inference_access_check=True, inference_key_check=True)</code> (<code>Added in Guardana 1.5.0</code>).
-An HTTP MCP target declares <code>origin_check</code> only when the operator requests it with <code>guardana probe --mcp URL --require-origin-check</code> or, in Python, with <code>McpServerTarget(url, origin_check=True)</code> (<code>Added in Guardana Unreleased</code>).
+An HTTP MCP target declares <code>origin_check</code> only when the operator requests it with <code>guardana probe --mcp URL --require-origin-check</code> or, in Python, with <code>McpServerTarget(url, origin_check=True)</code> (<code>Added in Guardana 1.6.0</code>).
 If the target does not declare one of them, a rule that needs it is skipped as <code>not_applicable</code>. A
 protocol one of your target's declared capabilities belongs to is spoken whatever
 <code>speaks()</code> returns: a subclass of <code>EndpointTarget</code> that adds <code>list_tools</code> speaks MCP too,
