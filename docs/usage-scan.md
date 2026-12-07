@@ -346,8 +346,15 @@ a Git LFS pointer is reported with its LFS reason. A `.h5`, `.hdf5`, `.hdf`, `.w
 `.tf` file whose first bytes are a pickle `PROTO` opcode (`0x80` followed by a protocol byte
 from `0` to `5`) is also reported as not scanned, with the reason "begins with a pickle stream,
 which a pickle loader reads whatever follows it", even when an HDF5 signature follows in a
-userblock: `pickle.load` stops at the end of the pickle stream without reaching the HDF5 data,
-and a Lambda marker in the file is still a `high` finding. An HDF5 model saved with no
+userblock: `pickle.load` stops at the end of the pickle stream without reaching the HDF5 data.
+For the same suffixes, a file whose first 64 KiB read as a pickle stream without `PROTO` that
+imports a callable, an NPY array, a zip, 7z, lz4, zstd or tar archive, a gzip, bzip2, xz,
+LZMA or zlib stream holding a tar or such a pickle, or a gzip, bzip2 or xz stream that does
+not decompress, or that still read as a pickle where they end, is reported as not scanned with
+the reason "begins with bytes a loader that opens files by content reads as a pickle stream,
+an array or an archive, whatever follows them". Either reason is reported beside a `high`
+finding for a Lambda marker in the file, and beside the missing-signature reason, so a waiver
+of the other finding does not hide it. An HDF5 model saved with no
 suffix behind a userblock that ends past its first 64 KiB is neither listed nor read. An
 HDF5 file holding a fractal heap stored compressed, where an attribute such as the model
 config is kept as bytes no search can read, is reported as not scanned. A `TFOpLambda` or

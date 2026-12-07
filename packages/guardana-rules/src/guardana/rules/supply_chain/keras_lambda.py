@@ -14,6 +14,7 @@ from guardana.core.formats import (
     find_hdf5_signature,
     find_hdf5_signature_in_head,
 )
+from guardana.core.formats.content import HEAD_MAX_BYTES, loader_reads
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -413,6 +414,10 @@ _SHARED_CONFIG_HEADER = (
     "its config.json shares a local header with another zip entry, which `zipfile` refuses on "
     "some Python versions and reads on others"
 )
+_LOADER_HEAD = (
+    "begins with bytes a loader that opens files by content reads as a pickle stream, an array "
+    "or an archive, whatever follows them"
+)
 # `pickle_opcode` reads `.bin`, `.model` and files with no suffix by content, so a pickle
 # at the head of those is examined there; under these names nothing else reads it.
 _PICKLE_UNREAD_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".weights", ".tf"})
@@ -649,8 +654,12 @@ class KerasLambdaRule(ArtifactRule):
             yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
             ctx.examined(path)
         for path in target.iter_files(_HDF5_SNIFFED_SUFFIXES):
-            if _holds_hdf5_signature(path):
+            signature, head = _hdf5_signature_or_loader_head(path)
+            if signature:
                 yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
+                ctx.examined(path)
+            elif head is not None:
+                yield self._unscanned(path, head, ctx)
                 ctx.examined(path)
         for path in target.iter_files(_NO_SUFFIX):
             if _hdf5_in_head(path):
@@ -759,9 +768,10 @@ class KerasLambdaRule(ArtifactRule):
         An `hdf5` file holding a compressed heap, where an attribute is stored as bytes no
         search can read, is reported unread beside whatever the search found. An `hdf5` file
         read whole without the HDF5 signature is no model the library opens, so a search
-        that found nothing in it is reported unread, never clean. Neither is one that begins
-        with a pickle `PROTO` opcode: its userblock is a stream `pickle.load` runs before it
-        ever reaches the HDF5 data.
+        that found nothing in it is reported unread, never clean. One whose first bytes a
+        loader that opens files by content reads, before any HDF5 data, is reported unread
+        whatever the search finds: a Lambda finding says nothing about the stream that loader
+        runs, and a waiver of that finding must not hide it.
         """
         prefix = read_bytes_bounded(path, _MAX_CONFIG_BYTES)
         if prefix is None:
@@ -770,8 +780,6 @@ class KerasLambdaRule(ArtifactRule):
         data, truncated = prefix
         if hdf5 and not truncated and find_hdf5_signature_in_head(data) is None:
             fallback_reason = _NOT_HDF5
-        elif hdf5 and path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES and _starts_as_pickle(data):
-            fallback_reason = _PICKLE_HEAD
         reported = yield from self._judge_bytes(
             path,
             data,
@@ -781,6 +789,13 @@ class KerasLambdaRule(ArtifactRule):
         )
         if whole and fallback_reason is not None and not reported:
             yield self._unscanned(path, fallback_reason, ctx)
+        head = (
+            _loader_head(data, cut=truncated)
+            if hdf5 and path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES
+            else None
+        )
+        if head is not None:
+            yield self._unscanned(path, head, ctx)
         if hdf5 and _FILTERED_HEAP.search(data) is not None:
             yield self._unscanned(
                 path,
@@ -961,9 +976,20 @@ def _directory_configs(target: FileReader) -> list[Path]:
     ]
 
 
-def _starts_as_pickle(data: bytes) -> bool:
-    """Whether `data` opens with a `PROTO` opcode `pickle.load` accepts."""
-    return data.startswith(_PICKLE_PROTO_HEADS)
+def _loader_head(data: bytes, *, cut: bool) -> str | None:
+    """Why a loader that opens a file by content reads its first bytes `data`, or None.
+
+    `pickle.load` runs a stream whether or not it opens with `PROTO`, and joblib, numpy and
+    torch open an archive, an array or a compressed pickle from the first byte, so none of
+    them reaches HDF5 data behind a userblock. A head that still reads as a pickle where the
+    bytes judged end is not cleared, since only more of it could tell.
+    """
+    if data.startswith(_PICKLE_PROTO_HEADS):
+        return _PICKLE_HEAD
+    head = data[:HEAD_MAX_BYTES]
+    if loader_reads(head, cut=cut or len(data) > len(head)) is not False:
+        return _LOADER_HEAD
+    return None
 
 
 def _hdf5_in_head(path: Path) -> bool:
@@ -972,20 +998,27 @@ def _hdf5_in_head(path: Path) -> bool:
     return head is not None and find_hdf5_signature_in_head(head[0]) is not None
 
 
-def _holds_hdf5_signature(path: Path) -> bool:
-    """Whether the HDF5 library would open `path`, wherever its userblock puts the signature.
+def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None]:
+    """Whether the HDF5 library would open `path`, and else why a loader reads its first bytes.
 
     A signature past the read bound still counts: the byte scan then reports the file
-    as read only in part instead of passing over it.
+    as read only in part instead of passing over it. Without one, a name `pickle_opcode`
+    does not read by content is judged by its first bytes here, from the same open.
     """
     try:
         if not path.is_file():
-            return False
+            return False, None
         with path.open("rb") as handle:
             size = os.fstat(handle.fileno()).st_size
-            return find_hdf5_signature(handle, size) is not None
+            if find_hdf5_signature(handle, size) is not None:
+                return True, None
+            if path.suffix.lower() not in _PICKLE_UNREAD_SUFFIXES:
+                return False, None
+            handle.seek(0)
+            head = handle.read(HEAD_MAX_BYTES + 1)
     except OSError:
-        return False
+        return False, None
+    return False, _loader_head(head, cut=len(head) > HEAD_MAX_BYTES)
 
 
 def _read_json_file(path: Path) -> object:
