@@ -210,6 +210,8 @@ filterwarnings = [
     # starlette into pytest's config phase, where it fails on the very import it
     # is warning about.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:Warning",
+    # a2a-sdk warns on import whenever OpenTelemetry is installed; the tests use no tracing.
+    "ignore:Legacy A2A tracing is deprecated:DeprecationWarning",
 ]
 
 [tool.uv]
@@ -250,7 +252,7 @@ conformance = [
     # `packages/*/src` may import `mcp` or `a2a` (the import-linter contract below),
     # and the clean-install check and the isolated example suites never install it.
     "mcp==2.3.0",
-    "a2a-sdk[http-server]==1.3.1",
+    "a2a-sdk[http-server]==1.4.0",
     "uvicorn",
 ]
 dev = [
@@ -259,7 +261,7 @@ dev = [
     # model named "no fuzzing of the binary parsers" as an open gap for four
     # releases, and an example-based test proves the case its author thought of —
     # which is never the length field that is one byte short of the file.
-    "hypothesis>=6.170.15",
+    "hypothesis>=6.170.27",
     "import-linter>=2.17",
     # Test-only, and deliberately not a runtime dependency of any distribution:
     # `schemas/run-v2.schema.json` is a published contract, and a schema
@@ -272,7 +274,7 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=6.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
 ]
 
 [tool.coverage.run]

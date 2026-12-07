@@ -46,7 +46,7 @@ runs:
       # this one calls is a moving tag inside every workflow that calls *this* one:
       # a compromised `v7` would run in other people's pipelines under Guardana's
       # name, which is the supply-chain risk this project scans for.
-      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
     - name: Install Guardana
       id: install
@@ -115,7 +115,7 @@ runs:
 
     - name: Upload SARIF to code scanning
       if: ${{ inputs.upload-sarif == 'true' && always() }}
-      uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
       with:
         sarif_file: ${{ inputs.sarif-file }}
 

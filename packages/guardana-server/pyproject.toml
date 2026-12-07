@@ -38,7 +38,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Typing :: Typed",
 ]
-dependencies = ["fastapi>=0.165.0", "pydantic>=2.14.4", "psycopg[binary]>=3.3.9"]
+dependencies = ["fastapi>=0.165.1", "pydantic>=2.14.4", "psycopg[binary]>=3.3.9"]
 
 # The ASGI server is an extra, not a dependency: FastAPI builds the application,
 # and which server runs it is the deployment's decision — a site already running
@@ -46,7 +46,7 @@ dependencies = ["fastapi>=0.165.0", "pydantic>=2.14.4", "psycopg[binary]>=3.3.9"
 # the API `guardana-collector serve` actually uses, `run(app, host=, port=)`,
 # which has been stable for far longer than this.
 [project.optional-dependencies]
-serve = ["uvicorn>=0.54.0"]
+serve = ["uvicorn>=0.55.0"]
 
 [project.urls]
 Homepage = "https://guardana.dev"
@@ -66,7 +66,7 @@ packages = ["src/guardana"]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.27",
+    "httpx>=0.29.0",
 ]
 
 [project.scripts]
