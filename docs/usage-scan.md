@@ -473,6 +473,10 @@ rule's `config.json` too.
 When central-directory entries of a zip share a local header, `pickle_opcode` reports them as
 unread without opening them and reads the other entries. This coverage shortfall does not depend
 on the Python version.
+The Keras rule skips opening such a `config.json` and reports a `LOW` "Keras model not scanned"
+finding and an `unexamined_component` coverage shortfall because "its config.json shares a local
+header with another zip entry, which `zipfile` refuses on some Python versions and reads on
+others". The rule still searches the file's first bytes for the Lambda marker.
 For `.zip`, `.tar`, `.tar.gz`,
 `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar.zstd` and `.tzst`, in
 any case, another codec or

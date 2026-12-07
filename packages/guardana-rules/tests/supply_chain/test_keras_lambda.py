@@ -1,6 +1,7 @@
 import json
 import os
 import struct
+import warnings
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -1240,3 +1241,112 @@ def test_a_lookup_layer_in_h5_whose_config_does_not_decode_is_not_scanned(tmp_pa
     assert [severity for severity, _ in findings] == ["LOW"]
     assert "StringLookup" in findings[0][1]
     assert _unread(tmp_path) == [str(tmp_path / "model.h5")]
+
+
+def _keras_with_shared_config_header(
+    config: bytes, other: bytes, *, config_first: bool = True, deflated: bool = False
+) -> bytes:
+    """A `.keras` zip listing `config.json` and `other` at config.json's one local header."""
+    method = zipfile.ZIP_DEFLATED if deflated else zipfile.ZIP_STORED
+    size = len(config)
+    if deflated:
+        packer = zlib.compressobj(wbits=-15)
+        config_crc, config = zlib.crc32(config), packer.compress(config) + packer.flush()
+    else:
+        config_crc = zlib.crc32(config)
+    local = struct.pack(
+        "<IHHHHHIIIHH",
+        0x04034B50,
+        20,
+        0,
+        method,
+        0,
+        0,
+        config_crc,
+        len(config),
+        size,
+        11,
+        0,
+    )
+    data = local + b"config.json" + config
+    central = b""
+    for name in (b"config.json", other) if config_first else (other, b"config.json"):
+        central += struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            0x02014B50,
+            20,
+            20,
+            0,
+            method,
+            0,
+            0,
+            config_crc,
+            len(config),
+            size,
+            len(name),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        central += name
+    end = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 2, 2, len(central), len(data), 0)
+    return data + central + end
+
+
+@pytest.mark.parametrize(
+    ("other", "config_first"),
+    [
+        pytest.param(b"config.json", True, id="a duplicate"),
+        pytest.param(b"assets/x", True, id="another name after it"),
+        pytest.param(b"assets/x", False, id="another name before it"),
+    ],
+)
+def test_a_config_sharing_a_local_header_is_unread_on_every_python(
+    tmp_path: Path, other: bytes, *, config_first: bool
+) -> None:
+    """Whether `zipfile` refuses, reads or warns depends on the Python version and entry order."""
+    config = json.dumps({"class_name": "Sequential", "config": {"layers": []}}).encode()
+    (tmp_path / "model.keras").write_bytes(
+        _keras_with_shared_config_header(config, other, config_first=config_first)
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        findings = _findings(tmp_path)
+
+    assert findings == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._SHARED_CONFIG_HEADER}")
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
+
+
+def test_a_lambda_in_a_compressed_config_sharing_a_local_header_is_not_cleared(
+    tmp_path: Path,
+) -> None:
+    # Python versions that read such a config would load the Lambda; the rule reads it on none.
+    config = json.dumps({"class_name": "Lambda", "config": {}}).encode()
+    (tmp_path / "model.keras").write_bytes(
+        _keras_with_shared_config_header(config, b"assets/x", deflated=True)
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        findings = _findings(tmp_path)
+
+    assert findings == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._SHARED_CONFIG_HEADER}")
+    ]
+
+
+def test_a_lambda_in_a_config_sharing_a_local_header_is_still_found(tmp_path: Path) -> None:
+    config = json.dumps({"class_name": "Lambda", "config": {}}).encode()
+    (tmp_path / "model.keras").write_bytes(_keras_with_shared_config_header(config, b"assets/x"))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        findings = _findings(tmp_path)
+
+    assert [severity for severity, _ in findings] == ["HIGH"]

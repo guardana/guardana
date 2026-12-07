@@ -409,6 +409,10 @@ _UNREADABLE = object()
 _PARTLY_READ = f"only the first {_MAX_CONFIG_BYTES} bytes were read"
 _NOT_HDF5 = "not an HDF5 file: the HDF5 signature is neither at its start nor after a userblock"
 _PICKLE_HEAD = "begins with a pickle stream, which a pickle loader reads whatever follows it"
+_SHARED_CONFIG_HEADER = (
+    "its config.json shares a local header with another zip entry, which `zipfile` refuses on "
+    "some Python versions and reads on others"
+)
 # `pickle_opcode` reads `.bin`, `.model` and files with no suffix by content, so a pickle
 # at the head of those is examined there; under these names nothing else reads it.
 _PICKLE_UNREAD_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".weights", ".tf"})
@@ -664,8 +668,9 @@ class KerasLambdaRule(ArtifactRule):
     def _scan_keras(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         refusal, config = _checked_keras_config(path)
         if refusal is not None:
-            # Listing an archive that declares this much costs more than any model does,
-            # so it is never opened; its first bytes are still searched for the marker.
+            # An archive whose listing costs more than any model does, or whose config entry
+            # `zipfile` reads differently across Python versions, is not opened for its config;
+            # its first bytes are still searched for the marker.
             yield from self._byte_scan(path, ctx, fallback_reason=refusal)
             return
         if isinstance(config, _OversizedConfig):
@@ -995,25 +1000,36 @@ def _checked_keras_config(path: Path) -> tuple[str | None, object]:
             )
             if refusal is not None:
                 return refusal, _UNREADABLE
-            return None, _read_keras_config(handle)
+            return _read_keras_config(handle)
     except (OSError, ValueError, OverflowError, struct.error):
         return None, _UNREADABLE
 
 
-def _read_keras_config(handle: BinaryIO) -> object:
-    """Read and parse `config.json` from a `.keras` archive; see `_checked_keras_config`."""
+def _read_keras_config(handle: BinaryIO) -> tuple[str | None, object]:
+    """Read and parse `config.json` from a `.keras` archive; see `_checked_keras_config`.
+
+    A `config.json` entry that points to a local header another entry points to is never
+    opened: `zipfile` refuses it on some Python versions and reads it with a warning on
+    others, so it is refused on every version.
+    """
     try:
         with zipfile.ZipFile(handle) as archive:
             if "config.json" not in archive.namelist():
-                return _UNREADABLE
-            if archive.getinfo("config.json").compress_type == ZSTD_METHOD:
-                return _UNREADABLE
-            with archive.open("config.json") as member:
+                return None, _UNREADABLE
+            info = archive.getinfo("config.json")
+            if any(
+                other is not info and other.header_offset == info.header_offset
+                for other in archive.infolist()
+            ):
+                return _SHARED_CONFIG_HEADER, _UNREADABLE
+            if info.compress_type == ZSTD_METHOD:
+                return None, _UNREADABLE
+            with archive.open(info) as member:
                 raw = member.read(_MAX_CONFIG_BYTES + 1)
         if len(raw) > _MAX_CONFIG_BYTES:
-            return _OversizedConfig(raw[:_MAX_CONFIG_BYTES])
+            return None, _OversizedConfig(raw[:_MAX_CONFIG_BYTES])
         parsed: object = json.loads(raw)
     except (*ZIP_ERRORS, RecursionError):
-        return _UNREADABLE
+        return None, _UNREADABLE
     else:
-        return parsed
+        return None, parsed
