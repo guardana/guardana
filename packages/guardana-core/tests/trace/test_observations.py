@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from guardana.core.fingerprint import DigestKind, DocumentDigest
+from guardana.core.formats._stream import read_regular
 from guardana.core.severity import Severity
 from guardana.core.trace import (
     ObservationDialect,
@@ -337,7 +338,7 @@ def test_detection_digest_and_import_share_one_read_when_the_file_is_replaced(
     path = _jsonl(tmp_path, _GARAK)
     original = path.read_bytes()
     expected = read_observations(path, ObservationDialect.GARAK).observations
-    real_read = observations_module.read_regular
+    real_read = read_regular
     reads: list[Path] = []
 
     def read_then_replace(file: Path, limit: int) -> bytes:
