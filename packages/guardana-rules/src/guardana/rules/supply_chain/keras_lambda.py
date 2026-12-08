@@ -4,7 +4,7 @@ import os
 import re
 import struct
 import zipfile
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -409,6 +409,10 @@ _UNREADABLE = object()
 _PARTLY_READ = f"only the first {_MAX_CONFIG_BYTES} bytes were read"
 _NOT_HDF5 = "not an HDF5 file: the HDF5 signature is neither at its start nor after a userblock"
 _PICKLE_HEAD = "begins with a pickle stream, which a pickle loader reads whatever follows it"
+_SHARED_CONFIG_HEADER = (
+    "its config.json shares a local header with another zip entry, which `zipfile` refuses on "
+    "some Python versions and reads on others"
+)
 # `pickle_opcode` reads `.bin`, `.model` and files with no suffix by content, so a pickle
 # at the head of those is examined there; under these names nothing else reads it.
 _PICKLE_UNREAD_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".weights", ".tf"})
@@ -664,9 +668,11 @@ class KerasLambdaRule(ArtifactRule):
     def _scan_keras(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         refusal, config = _checked_keras_config(path)
         if refusal is not None:
-            # Listing an archive that declares this much costs more than any model does,
-            # so it is never opened; its first bytes are still searched for the marker.
-            yield from self._byte_scan(path, ctx, fallback_reason=refusal)
+            # An archive whose listing costs more than any model does, or whose config entry
+            # `zipfile` reads differently across Python versions, is not opened for its config;
+            # its first bytes are still searched for the marker, and the refusal is reported
+            # whatever they show, so a waiver of a marker finding cannot hide the unread config.
+            yield from self._byte_scan(path, ctx, fallback_reason=refusal, whole=True)
             return
         if isinstance(config, _OversizedConfig):
             # A prefix that parses is not the document Keras parses, which may go on to
@@ -737,9 +743,18 @@ class KerasLambdaRule(ArtifactRule):
             )
 
     def _byte_scan(
-        self, path: Path, ctx: RuleContext, *, fallback_reason: str | None, hdf5: bool = False
+        self,
+        path: Path,
+        ctx: RuleContext,
+        *,
+        fallback_reason: str | None,
+        hdf5: bool = False,
+        whole: bool = False,
     ) -> Iterator[Finding]:
         """Search a file's first bytes for the class markers.
+
+        A `whole` fallback reason holds for the file whatever the search finds, so it is
+        reported beside a finding too.
 
         An `hdf5` file holding a compressed heap, where an attribute is stored as bytes no
         search can read, is reported unread beside whatever the search found. An `hdf5` file
@@ -757,13 +772,15 @@ class KerasLambdaRule(ArtifactRule):
             fallback_reason = _NOT_HDF5
         elif hdf5 and path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES and _starts_as_pickle(data):
             fallback_reason = _PICKLE_HEAD
-        yield from self._judge_bytes(
+        reported = yield from self._judge_bytes(
             path,
             data,
             ctx,
             fallback_reason=fallback_reason,
             cut=_PARTLY_READ if truncated else None,
         )
+        if whole and fallback_reason is not None and not reported:
+            yield self._unscanned(path, fallback_reason, ctx)
         if hdf5 and _FILTERED_HEAP.search(data) is not None:
             yield self._unscanned(
                 path,
@@ -779,13 +796,14 @@ class KerasLambdaRule(ArtifactRule):
         *,
         fallback_reason: str | None,
         cut: str | None,
-    ) -> Iterator[Finding]:
+    ) -> Generator[Finding, None, bool]:
         """Search bytes read from `path` for class markers; `cut` says why the rest was not read.
 
         A Lambda found in the part read says nothing about the part that was not, so a cut
-        is reported beside the finding.
+        is reported beside the finding. Returns whether `fallback_reason` was reported.
         """
         found = _CLASS_MARKER.search(data) is not None
+        reported = False
         # A Lambda layer holds its own marshalled function, so the other markers are
         # read only where no Lambda layer already accounts for them.
         callables = [] if found else _marked_load_callables(data)
@@ -805,9 +823,11 @@ class KerasLambdaRule(ArtifactRule):
             yield self._unscanned(path, LFS_POINTER_REASON, ctx)
         elif fallback_reason is not None:
             yield self._unscanned(path, fallback_reason, ctx)
+            reported = True
         yield from self._judge_marked_layers(path, data, ctx)
         if cut is not None and (found or callables or fallback_reason is None):
             yield self._unscanned(path, cut, ctx)
+        return reported
 
     def _judge_marked_layers(self, path: Path, data: bytes, ctx: RuleContext) -> Iterator[Finding]:
         """Judge the TF call, TFSMLayer and lookup layers whose markers the bytes hold."""
@@ -995,25 +1015,36 @@ def _checked_keras_config(path: Path) -> tuple[str | None, object]:
             )
             if refusal is not None:
                 return refusal, _UNREADABLE
-            return None, _read_keras_config(handle)
+            return _read_keras_config(handle)
     except (OSError, ValueError, OverflowError, struct.error):
         return None, _UNREADABLE
 
 
-def _read_keras_config(handle: BinaryIO) -> object:
-    """Read and parse `config.json` from a `.keras` archive; see `_checked_keras_config`."""
+def _read_keras_config(handle: BinaryIO) -> tuple[str | None, object]:
+    """Read and parse `config.json` from a `.keras` archive; see `_checked_keras_config`.
+
+    A `config.json` entry that points to a local header another entry points to is never
+    opened: `zipfile` refuses it on some Python versions and reads it with a warning on
+    others, so it is refused on every version.
+    """
     try:
         with zipfile.ZipFile(handle) as archive:
             if "config.json" not in archive.namelist():
-                return _UNREADABLE
-            if archive.getinfo("config.json").compress_type == ZSTD_METHOD:
-                return _UNREADABLE
-            with archive.open("config.json") as member:
+                return None, _UNREADABLE
+            info = archive.getinfo("config.json")
+            if any(
+                other is not info and other.header_offset == info.header_offset
+                for other in archive.infolist()
+            ):
+                return _SHARED_CONFIG_HEADER, _UNREADABLE
+            if info.compress_type == ZSTD_METHOD:
+                return None, _UNREADABLE
+            with archive.open(info) as member:
                 raw = member.read(_MAX_CONFIG_BYTES + 1)
         if len(raw) > _MAX_CONFIG_BYTES:
-            return _OversizedConfig(raw[:_MAX_CONFIG_BYTES])
+            return None, _OversizedConfig(raw[:_MAX_CONFIG_BYTES])
         parsed: object = json.loads(raw)
     except (*ZIP_ERRORS, RecursionError):
-        return _UNREADABLE
+        return None, _UNREADABLE
     else:
-        return parsed
+        return None, parsed
