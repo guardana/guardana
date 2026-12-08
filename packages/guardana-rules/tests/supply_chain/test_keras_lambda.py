@@ -1339,6 +1339,7 @@ def test_a_lambda_in_a_compressed_config_sharing_a_local_header_is_not_cleared(
     assert findings == [
         ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._SHARED_CONFIG_HEADER}")
     ]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
 
 
 def test_a_lambda_in_a_config_sharing_a_local_header_is_found_and_the_config_unread(
