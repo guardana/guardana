@@ -1985,7 +1985,7 @@ class _ZipNode:
     children: dict[str, "_ZipNode"] = field(default_factory=dict)
     member: zipfile.ZipInfo | None = None
     resolved: "_ZipNode | _ZipEnd | None" = None
-    opened: "zipfile.ZipInfo | _ZipEnd | None" = None
+    opened: "tuple[zipfile.ZipInfo, ...] | _ZipEnd | None" = None
     contested: bool = False
     """Whether more than one member is written here: `unzip` keeps the first unless told to
     overwrite, other extractors the last."""
@@ -2056,17 +2056,17 @@ class _ZipLinks:
 
     def opened(self, info: zipfile.ZipInfo) -> "list[zipfile.ZipInfo] | _ZipEnd":
         """Return the members whose files the link `info` may open, or how following it ends."""
-        found: list[zipfile.ZipInfo] = []
+        found: dict[int, zipfile.ZipInfo] = {}
         for node in self._nodes.get(id(info), []):
             end = self._file(node, 0)
             if end is _ZipEnd.UNKNOWN:
                 return end
-            if isinstance(end, zipfile.ZipInfo) and end not in found:
-                found.append(end)
-        return found
+            if not isinstance(end, _ZipEnd):
+                found.update((id(member), member) for member in end)
+        return list(found.values())
 
-    def _file(self, node: _ZipNode, hops: int) -> "zipfile.ZipInfo | _ZipEnd":
-        """Return the member whose file opening `node` reaches, following links, once per node.
+    def _file(self, node: _ZipNode, hops: int) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
+        """Return the members whose files opening `node` may reach, once per node.
 
         One met again while it resolves is a cycle; one past the hop bound stays unknown.
         """
@@ -2076,32 +2076,40 @@ class _ZipLinks:
                 node.opened = self._follow(node, hops)
         return node.opened
 
-    def _follow(self, node: _ZipNode, hops: int) -> "zipfile.ZipInfo | _ZipEnd":
-        """Return the member whose file opening `node` reaches, following its link."""
+    def _follow(self, node: _ZipNode, hops: int) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
+        """Return the members whose files opening `node` may reach, following its link."""
         member = node.member
-        if member is None:
-            return _ZipEnd.MISSING
-        if not _zip_link(member):
-            return member
-        if hops >= MAX_LINK_HOPS:
-            return _ZipEnd.UNKNOWN
-        target = self._target(member)
+        if member is None or not _zip_link(member):
+            return _ZipEnd.MISSING if member is None else (member,)
+        target = self._target(member) if hops < MAX_LINK_HOPS else _ZipEnd.UNKNOWN
         if isinstance(target, _ZipEnd):
             return target
-        unknown = False
+        return self._files_at(node.up(), target, hops + 1)
+
+    def _files_at(
+        self, base: _ZipNode, target: str, hops: int
+    ) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
+        """Return the members whose files a link's `target` may open, read from `base`.
+
+        Each spelling of the path is how some extractor reads it: one that cannot be told
+        leaves the link unknown, and the files every other spelling opens are all judged.
+        """
+        found: dict[int, zipfile.ZipInfo] = {}
         for spelled in dict.fromkeys((target, target.replace("\\", "/"))):
             *parts, last = spelled.split("/")
-            start = self._root if spelled.startswith("/") else node.up()
-            directory = self._directory_of(start, parts, hops + 1)
-            if isinstance(directory, _ZipEnd):
-                unknown = unknown or directory is _ZipEnd.UNKNOWN
-                continue
-            child = None if last in ("", ".", "..") else directory.children.get(last)
-            opened = _ZipEnd.MISSING if child is None else self._file(child, hops + 1)
-            if isinstance(opened, zipfile.ZipInfo):
-                return opened
-            unknown = unknown or opened is _ZipEnd.UNKNOWN
-        return _ZipEnd.UNKNOWN if unknown else _ZipEnd.MISSING
+            start = self._root if spelled.startswith("/") else base
+            directory = self._directory_of(start, parts, hops)
+            child = (
+                None
+                if isinstance(directory, _ZipEnd) or last in ("", ".", "..")
+                else directory.children.get(last)
+            )
+            opened = _ZipEnd.MISSING if child is None else self._file(child, hops)
+            if _ZipEnd.UNKNOWN in (directory, opened):
+                return _ZipEnd.UNKNOWN
+            if not isinstance(opened, _ZipEnd):
+                found.update((id(member), member) for member in opened)
+        return tuple(found.values()) or _ZipEnd.MISSING
 
     def _directory_of(
         self, start: _ZipNode, parts: Iterable[str], hops: int
@@ -2145,15 +2153,26 @@ class _ZipLinks:
             elif hops >= MAX_LINK_HOPS:
                 resolved = _ZipEnd.UNKNOWN
             else:
-                resolved = _ZipEnd.MISSING
-                for spelled in dict.fromkeys((target, target.replace("\\", "/"))):
-                    start = self._root if spelled.startswith("/") else node.up()
-                    walked = self._directory_of(start, spelled.split("/"), hops + 1)
-                    if not isinstance(walked, _ZipEnd) or walked is _ZipEnd.UNKNOWN:
-                        resolved = walked
-                        break
+                resolved = self._directory_at(node.up(), target, hops + 1)
         node.resolved = resolved
         return resolved
+
+    def _directory_at(self, base: _ZipNode, target: str, hops: int) -> "_ZipNode | _ZipEnd":
+        """Return the directory a link's `target` leads to, read from `base`.
+
+        Spellings that lead to different directories leave the link unknown.
+        """
+        reached: dict[int, _ZipNode] = {}
+        for spelled in dict.fromkeys((target, target.replace("\\", "/"))):
+            start = self._root if spelled.startswith("/") else base
+            walked = self._directory_of(start, spelled.split("/"), hops)
+            if walked is _ZipEnd.UNKNOWN:
+                return walked
+            if not isinstance(walked, _ZipEnd):
+                reached[id(walked)] = walked
+        if len(reached) > 1:
+            return _ZipEnd.UNKNOWN
+        return next(iter(reached.values()), _ZipEnd.MISSING)
 
     def _target(self, member: zipfile.ZipInfo) -> "str | _ZipEnd":
         """Return the path a link member holds, up to a NUL, or how reading it ends."""

@@ -1119,3 +1119,56 @@ def test_a_zip_link_to_the_only_member_named_from_a_parent_directory_is_judged_b
 
     assert findings == []
     assert not ctx.shortfalls()
+
+
+@pytest.mark.parametrize("mode", ["w", "w:gz"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param([("file", "d/../x.txt", _PROTOCOL_0)], id="a file"),
+        pytest.param(
+            [("file", "pk/p.txt", _PROTOCOL_0), ("link", "d/../x.txt", b"../pk/p.txt")],
+            id="a link",
+        ),
+    ],
+)
+def test_a_link_to_a_path_written_through_a_linked_parent_is_unread(
+    tmp_path: Path, mode: str, written: list[tuple[str, str, bytes]]
+) -> None:
+    entries = [
+        ("file", "real/x.txt", b"plain text\n"),
+        ("dir", "real/sub", b""),
+        ("link", "d", b"real/sub"),
+        *written,
+        ("link", "weights", b"real/x.txt"),
+    ]
+    (tmp_path / "bundle.tar").write_bytes(_tree(mode, entries))
+
+    findings, ctx = _scan(tmp_path)
+
+    assert set(findings) == {(_UNSCANNED, "bundle.tar")}
+    assert any("(weights)" in gap.detail for gap in ctx.shortfalls())
+
+
+@pytest.mark.parametrize(
+    ("members", "links"),
+    [
+        pytest.param(
+            {"a\\p.txt": b"plain\n", "a/p.txt": _PROTOCOL_0}, {"weights": "a\\p.txt"}, id="a file"
+        ),
+        pytest.param(
+            {"a\\b/p.txt": b"plain\n", "a/b/p.txt": _PROTOCOL_0},
+            {"d": "a\\b", "weights": "d/p.txt"},
+            id="a directory",
+        ),
+    ],
+)
+def test_a_zip_link_whose_spellings_reach_different_members_is_unread(
+    tmp_path: Path, members: dict[str, bytes], links: dict[str, str]
+) -> None:
+    (tmp_path / "bundle.zip").write_bytes(_zip_symlink(members, links))
+
+    findings, ctx = _scan(tmp_path)
+
+    assert set(findings) == {(_UNSCANNED, "bundle.zip")}
+    assert any("(weights)" in gap.detail for gap in ctx.shortfalls())

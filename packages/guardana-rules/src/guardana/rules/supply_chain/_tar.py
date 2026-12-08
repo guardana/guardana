@@ -194,6 +194,9 @@ class TarListing:
     _chains: dict[tuple[int, bool], _LinkEnd] = field(default_factory=dict)
     _tree: _Node | None = None
     _indexed: int = 0
+    _climbs: bool = False
+    """Whether a member's name climbs out of a directory with `..`."""
+    _symlinked: bool = False
 
     @classmethod
     def read(cls, archive: tarfile.TarFile) -> "TarListing":
@@ -297,11 +300,14 @@ class TarListing:
             positions = unpacked_at
         else:
             positions = self._positions.get(_normalised(path), [])
-        if entry.islnk() and not unpacked:
-            positions = positions[: bisect.bisect_left(positions, position)]
-        if not positions:
+        before = (
+            bisect.bisect_left(positions, position)
+            if entry.islnk() and not unpacked
+            else len(positions)
+        )
+        if not before:
             return _MISSING
-        target = positions[-1]
+        target = positions[before - 1]
         found = self.members[target]
         if (
             unpacked
@@ -320,14 +326,17 @@ class TarListing:
             self._tree = _Node(None)
         for at in range(self._indexed, len(self.members)):
             node = self._tree
-            parts = self.members[at].name.split("/")
+            member = self.members[at]
+            parts = member.name.split("/")
             for part in parts:
                 if part == "..":
+                    self._climbs = self._climbs or node is not self._tree
                     node = node.up()
                 elif part not in ("", "."):
                     node = node.children.setdefault(part, _Node(node))
             node.positions.append(at)
             node.dotted = node.dotted or ".." in parts
+            self._symlinked = self._symlinked or member.issym()
         self._indexed = len(self.members)
         return self._tree
 
@@ -343,7 +352,12 @@ class TarListing:
         if last in ("", ".", ".."):
             parts.append(last)
             last = None
-        directory = self._directory_of(self._root(), parts, 0)
+        root = self._root()
+        if self._climbs and self._symlinked:
+            # A name climbing out of a directory the archive links elsewhere is written
+            # through that link by `tarfile`, where no lexical tree places it.
+            return _UNKNOWN
+        directory = self._directory_of(root, parts, 0)
         if isinstance(directory, _LinkEnd):
             return directory
         if last is None:
