@@ -1998,9 +1998,9 @@ class _ZipNode:
 class _ZipLinks:
     """Where `unzip` restores a zip's members, and the files its symbolic links open.
 
-    A member's name is read with a backslash kept and read as a slash, and without a root or
-    the `..` parts `unzip` drops. A link's path is walked part by part as a file system walks
-    it, through the links it meets, each resolved once.
+    A member's name is read with a backslash kept and read as a slash, as its flags and as
+    UTF-8 say, and without a root or the `..` parts `unzip` drops. A link's path is walked
+    part by part as a file system walks it, through the links it meets, each resolved once.
     """
 
     def __init__(self, archive: zipfile.ZipFile, members: Iterable[zipfile.ZipInfo]) -> None:
@@ -2010,7 +2010,7 @@ class _ZipLinks:
         self._heads: dict[int, bytes | bool] = {}
         self._nodes: dict[int, list[_ZipNode]] = {}
         for info in members:
-            for name in _zip_names(info):
+            for name in dict.fromkeys((*_zip_names(info), *_utf8_names(info))):
                 for spelled in {name, name.replace("\\", "/")}:
                     node = self._root
                     for part in _unzipped_parts(spelled):
@@ -2185,7 +2185,7 @@ class _ZipLinks:
             target = _ZipEnd.UNKNOWN if head else _ZipEnd.MISSING
         else:
             path = head.split(b"\0", 1)[0]
-            parts = path.count(b"/") + 1
+            parts = path.replace(b"\\", b"/").count(b"/") + 1
             target = (
                 _ZipEnd.UNKNOWN
                 if len(path) > _PATH_MAX_BYTES or parts > _MAX_PATH_PARTS
@@ -2260,7 +2260,9 @@ def _loose_head(head: bytes, *, cut: bool, budget: _OpcodeBudget | None = None) 
     input bytes; one that runs out leaves the stream to be read on, where that is reported.
     """
     if _starts_as_archive(head) or codec_first(head[:_MAGIC_SNIFF_BYTES]) == "zstd":
-        return _LooseHead.OPAQUE
+        # A tar's first header may also be a pickle stream `pickle.load` runs.
+        scan = _scan_opcodes(head, budget, as_pickle=_AsPickle.SNIFFED, cut=cut)
+        return _LooseHead.STREAM if _names_a_dotted_callable(scan.refs) else _LooseHead.OPAQUE
     stream, stream_cut = head, cut
     if compressed(head):
         inflated = inflate(io.BytesIO(head), head, limit=_PEEK_HEAD_BYTES, input_limit=len(head))

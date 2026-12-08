@@ -1172,3 +1172,56 @@ def test_a_zip_link_whose_spellings_reach_different_members_is_unread(
 
     assert set(findings) == {(_UNSCANNED, "bundle.zip")}
     assert any("(weights)" in gap.detail for gap in ctx.shortfalls())
+
+
+def test_a_zip_link_to_a_member_named_in_utf8_without_the_flag_is_followed(
+    tmp_path: Path,
+) -> None:
+    content = _zip_symlink({"XX.txt": _PROTOCOL_0}, {"weights": "é.txt"})
+    assert content.count(b"XX.txt") == 2
+    (tmp_path / "bundle.zip").write_bytes(content.replace(b"XX.txt", b"\xc3\xa9.txt"))
+
+    findings, ctx = _scan(tmp_path)
+
+    assert set(findings) == {(_UNSCANNED, "bundle.zip")}
+    assert any("(weights)" in gap.detail for gap in ctx.shortfalls())
+
+
+def test_a_zip_link_past_the_part_bound_once_backslashes_separate_is_unread(
+    tmp_path: Path,
+) -> None:
+    path = "a\\" * 129 + "p.txt"
+    (tmp_path / "bundle.zip").write_bytes(_zip_symlink({path: b"plain\n"}, {"weights": path}))
+
+    findings, ctx = _scan(tmp_path)
+
+    assert set(findings) == {(_UNSCANNED, "bundle.zip")}
+    assert any("(weights)" in gap.detail for gap in ctx.shortfalls())
+
+
+def _tar_opening_as_a_pickle() -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        info = tarfile.TarInfo(_PROTOCOL_0.decode())
+        info.size = 6
+        archive.addfile(info, io.BytesIO(b"hello\n"))
+    data = buffer.getvalue()
+    assert data.startswith(_PROTOCOL_0)
+    return data
+
+
+@pytest.mark.parametrize("outer", ["bundle.zip", "bundle.tar"])
+@pytest.mark.parametrize("name", ["inner.tar", "inner.zip"])
+def test_a_member_that_is_an_archive_and_a_pickle_is_not_cleared(
+    tmp_path: Path, outer: str, name: str
+) -> None:
+    polyglot = _tar_opening_as_a_pickle()
+    if outer.endswith(".zip"):
+        (tmp_path / outer).write_bytes(_zip_symlink({name: polyglot}, {}))
+    else:
+        (tmp_path / outer).write_bytes(_tree("w", [("file", name, polyglot)]))
+
+    findings, ctx = _scan(tmp_path)
+
+    assert findings
+    assert ctx.shortfalls()
