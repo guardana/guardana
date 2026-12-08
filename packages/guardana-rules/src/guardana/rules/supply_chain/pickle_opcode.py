@@ -36,6 +36,7 @@ from guardana.core.taxonomy import (
 from guardana.rules._base import ArtifactRule
 from guardana.rules.supply_chain import _samples
 from guardana.rules.supply_chain._compressed import (
+    Inflated,
     InflateError,
     InflatingReader,
     compressed,
@@ -78,6 +79,7 @@ from guardana.rules.supply_chain._reading import (
     read_bytes_bounded,
 )
 from guardana.rules.supply_chain._tar import (
+    MAX_LINK_HOPS,
     TarListing,
     TarListingError,
     holds_file_data,
@@ -183,6 +185,8 @@ _COMPRESSED_TAR_ENDINGS = (
 _ZSTD_SUFFIXES = (".zst", ".zstd")
 _ZSTD_UNREAD = "zstd-compressed file, which this scanner does not decompress; not scanned"
 """Reported on every Python alike, so the verdict does not depend on which one runs the scan."""
+_ZSTD_UNDECODED = Inflated("zstd", None)
+"""A member read by its content that is zstd, which a loose file of its name is reported as."""
 _COMPRESSED_SUFFIXES = tuple(
     dict.fromkeys(
         f".{end.rsplit('.', 1)[1]}"
@@ -219,6 +223,20 @@ _UNREAD_MODEL_NAMES = frozenset({"model.tar.gz", "saved_model.pb", "saved_model.
 """Model files the inventory recognises that no reader here opens inside an archive."""
 _DATASET_SHARED_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".weights", ".tf"})
 """HDF5 holds datasets as often as Keras models, so inside a plain archive it is not named."""
+_HEAD_JUDGED_MEMBER_SUFFIXES = frozenset(
+    {
+        *_HEAD_READ_SUFFIXES,
+        *_DATASET_SHARED_SUFFIXES,
+        *_COMPRESSED_SUFFIXES,
+        _PLAIN_ZIP_SUFFIX,
+        _TAR_SUFFIX,
+    }
+)
+"""Suffixes of a member not named as a model whose first bytes decide whether it is read, as
+those of a loose file so named decide whether this rule or the Keras rule reads it."""
+_ARCHIVE_NAME_ENDINGS = (_PLAIN_ZIP_SUFFIX, _TAR_SUFFIX, *_COMPRESSED_TAR_ENDINGS)
+"""Names of a nested archive, which is not opened inside an archive, so a member so named is
+read only for a pickle stream in it."""
 _KERAS_DIRECTORY_FILES = frozenset({"config.json", "model.weights.h5", "model.weights.npz"})
 """Files of a Keras model directory, named inside a model archive only, where no data sits."""
 _UNREAD_MODELS_LISTED = 5
@@ -408,10 +426,16 @@ checkpoint never reaches the bound; a deflated member of repeated opcodes reache
 _ARCHIVE_MAX_MEMBERS = 100_000
 """Members read from one archive; `torch.save` writes one per tensor storage, far fewer."""
 _PEEK_MAX_MEMBERS = 10_000
-"""Members of a plain zip, not named as models, whose first bytes are read to find an array
-or a pickle `np.load` would read whatever the name."""
+"""Members of a plain zip or a tar, not named as models, whose first bytes are read to find
+an array or a pickle a loader would read; see `_peeked_as_model`."""
 _PEEK_MAX_BYTES = 64 * 1024 * 1024
-"""Bytes those peeks may read: each reads a member's local header and a first block."""
+"""Bytes those peeks may read: each reads a member's first block, and a zip's local header."""
+_PEEK_HEAD_BYTES = zipfile.ZipExtFile.MIN_READ_SIZE
+"""A member's first block: what `zipfile` reads for a first read of any size."""
+_PATH_MAX_BYTES = 4096
+"""The longest path a file system resolves; a link to a longer one is not followed."""
+_MAX_PATH_PARTS = 128
+"""Parts of a zip link's path walked; a longer one is not followed."""
 _LOCAL_HEADER_BYTES = 30
 _ARCHIVE_MAX_ENTRIES = ARCHIVE_MAX_ENTRIES
 _ZIP_DIRECTORY_MAX_BYTES = ZIP_DIRECTORY_MAX_BYTES
@@ -1672,8 +1696,17 @@ def _walk_legacy(data: bytes, budget: _OpcodeBudget, *, storages: bool, cut: boo
     return dataclasses.replace(walk, unproven=tuple(reader.unproven))
 
 
+def _extracted_name(name: str) -> str:
+    """Return the file name an extracting tool writes a member as, lower-cased.
+
+    A backslash separates directories, as `unzip` and `bsdtar` take it, and trailing dots
+    and spaces are dropped, as Windows and `zipfile` there drop them.
+    """
+    return name.replace("\\", "/").rsplit("/", 1)[-1].rstrip(". ").lower()
+
+
 def _member_suffix(member: str) -> str:
-    base = member.rsplit("/", 1)[-1].lower()
+    base = _extracted_name(member)
     return base[base.rfind(".") :] if "." in base else ""
 
 
@@ -1690,7 +1723,7 @@ def _model_named(member: str) -> bool:
     A plain `.zip` or `.tar` is opened by whoever extracts it, who loads a member by its
     name; a member named as text or source is not a model anyone unpickles.
     """
-    base = member.rsplit("/", 1)[-1].lower()
+    base = _extracted_name(member)
     return (
         base in _LEGACY_TORCH_MEMBERS
         or base.endswith(_TORCH_TAR_NAMES)
@@ -1907,8 +1940,246 @@ def _apart_from_shared_headers(
 def _starts_as_array_or_pickle(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
     """Whether a member's first bytes are an NPY array or a PROTO opcode of any protocol.
 
-    `np.load` reads any key of a zip it opens as `.npz`, whatever the member is named. A
-    damaged member counts, so the failure to read it is reported; an encrypted one or one
+    `np.load` reads any key of a zip it opens as `.npz`, whatever the member is named.
+    """
+    head = _zip_member_head(archive, info, len(NPY_MAGIC))
+    return head if isinstance(head, bool) else _starts_as_model(head)
+
+
+def _peeks_as_model(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, budget: _OpcodeBudget | None
+) -> bool:
+    """Whether a member not named as a model is read, by its first block; see `_peeked_as_model`."""
+    head = _zip_member_head(archive, info, _PEEK_HEAD_BYTES)
+    names = _zip_names(info)
+    if isinstance(head, bool):
+        return head or any(_judged_by_content(name) for name in names)
+    return _peeked_as_model(names, head, cut=info.file_size > len(head), budget=budget)
+
+
+def _zip_link(info: zipfile.ZipInfo) -> bool:
+    """Whether a member is stored as a symbolic link, which `unzip` restores as one."""
+    return stat.S_ISLNK(info.external_attr >> 16)
+
+
+def _unzipped_parts(name: str) -> list[str]:
+    """Return the parts `unzip` writes a member name as, without a root, `.` or `..`."""
+    return [part for part in name.split("/") if part not in ("", ".", "..")]
+
+
+class _ZipEnd(Enum):
+    """How following a zip link ends when it opens no member's file."""
+
+    MISSING = "missing"
+    """Nothing `unzip` restores is there, or a directory is."""
+
+    UNKNOWN = "unknown"
+    """A cycle, a path or chain longer than this follows, or a link that cannot be read."""
+
+
+@dataclass(slots=True, eq=False)
+class _ZipNode:
+    """A path `unzip` restores a zip member to, and what walking into it as a directory finds."""
+
+    parent: "_ZipNode | None"
+    children: dict[str, "_ZipNode"] = field(default_factory=dict)
+    member: zipfile.ZipInfo | None = None
+    resolved: "_ZipNode | _ZipEnd | None" = None
+    opened: "zipfile.ZipInfo | _ZipEnd | None" = None
+    contested: bool = False
+    """Whether more than one member is written here: `unzip` keeps the first unless told to
+    overwrite, other extractors the last."""
+
+    def up(self) -> "_ZipNode":
+        """Return the directory `..` leads to; the root's is the root."""
+        return self.parent or self
+
+
+class _ZipLinks:
+    """Where `unzip` restores a zip's members, and the files its symbolic links open.
+
+    A member's name is read with a backslash kept and read as a slash, and without a root or
+    the `..` parts `unzip` drops. A link's path is walked part by part as a file system walks
+    it, through the links it meets, each resolved once.
+    """
+
+    def __init__(self, archive: zipfile.ZipFile, members: Iterable[zipfile.ZipInfo]) -> None:
+        self._archive = archive
+        self._root = _ZipNode(None)
+        self._targets: dict[int, str | _ZipEnd] = {}
+        self._heads: dict[int, bytes | bool] = {}
+        self._nodes: dict[int, list[_ZipNode]] = {}
+        for info in members:
+            for name in _zip_names(info):
+                for spelled in {name, name.replace("\\", "/")}:
+                    node = self._root
+                    for part in _unzipped_parts(spelled):
+                        node = node.children.setdefault(part, _ZipNode(node))
+                    if not info.is_dir():
+                        if node.member is not None and node.member is not info:
+                            node.contested = True
+                        node.member = info
+                        self._nodes.setdefault(id(info), []).append(node)
+
+    def reads_on(
+        self, info: zipfile.ZipInfo, names: Iterable[str], budget: _OpcodeBudget | None
+    ) -> bool:
+        """Whether a loader reading the link `info`, once `unzip` restores it, reads on.
+
+        It opens the file of another member, judged by its first block under the link's
+        `names` as a member so named is: read whatever it holds under a pickle's name, read
+        on under a name shared with other formats or judged by content when its first block
+        is no plain data. One whose path cannot be followed counts.
+        """
+        opened = self.opened(info)
+        if opened is _ZipEnd.UNKNOWN:
+            return True
+        if isinstance(opened, _ZipEnd) or not opened:
+            return False
+        names = tuple(names)
+        modelled = [name for name in names if _model_named(name)]
+        if any(_member_suffix(name) not in _SNIFFED_SUFFIXES for name in modelled):
+            return True
+        for member in opened:
+            head = self._heads.get(id(member))
+            if head is None:
+                head = _zip_member_head(self._archive, member, _PEEK_HEAD_BYTES)
+                self._heads[id(member)] = head
+            if isinstance(head, bool):
+                return True
+            cut = member.file_size > len(head)
+            if _peeked_as_model(names, head, cut=cut, budget=budget) or (
+                modelled and _loose_head(head, cut=cut, budget=budget) is not _LooseHead.QUIET
+            ):
+                return True
+        return False
+
+    def opened(self, info: zipfile.ZipInfo) -> "list[zipfile.ZipInfo] | _ZipEnd":
+        """Return the members whose files the link `info` may open, or how following it ends."""
+        found: list[zipfile.ZipInfo] = []
+        for node in self._nodes.get(id(info), []):
+            end = self._file(node, 0)
+            if end is _ZipEnd.UNKNOWN:
+                return end
+            if isinstance(end, zipfile.ZipInfo) and end not in found:
+                found.append(end)
+        return found
+
+    def _file(self, node: _ZipNode, hops: int) -> "zipfile.ZipInfo | _ZipEnd":
+        """Return the member whose file opening `node` reaches, following links, once per node.
+
+        One met again while it resolves is a cycle; one past the hop bound stays unknown.
+        """
+        if node.opened is None:
+            node.opened = _ZipEnd.UNKNOWN
+            if not node.contested:
+                node.opened = self._follow(node, hops)
+        return node.opened
+
+    def _follow(self, node: _ZipNode, hops: int) -> "zipfile.ZipInfo | _ZipEnd":
+        """Return the member whose file opening `node` reaches, following its link."""
+        member = node.member
+        if member is None:
+            return _ZipEnd.MISSING
+        if not _zip_link(member):
+            return member
+        if hops >= MAX_LINK_HOPS:
+            return _ZipEnd.UNKNOWN
+        target = self._target(member)
+        if isinstance(target, _ZipEnd):
+            return target
+        unknown = False
+        for spelled in dict.fromkeys((target, target.replace("\\", "/"))):
+            *parts, last = spelled.split("/")
+            start = self._root if spelled.startswith("/") else node.up()
+            directory = self._directory_of(start, parts, hops + 1)
+            if isinstance(directory, _ZipEnd):
+                unknown = unknown or directory is _ZipEnd.UNKNOWN
+                continue
+            child = None if last in ("", ".", "..") else directory.children.get(last)
+            opened = _ZipEnd.MISSING if child is None else self._file(child, hops + 1)
+            if isinstance(opened, zipfile.ZipInfo):
+                return opened
+            unknown = unknown or opened is _ZipEnd.UNKNOWN
+        return _ZipEnd.UNKNOWN if unknown else _ZipEnd.MISSING
+
+    def _directory_of(
+        self, start: _ZipNode, parts: Iterable[str], hops: int
+    ) -> "_ZipNode | _ZipEnd":
+        """Return the directory a file system walks to from `start` through `parts`."""
+        node = start
+        for part in parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                node = node.up()
+                continue
+            child = node.children.get(part)
+            if child is None:
+                return _ZipEnd.MISSING
+            found = self._directory(child, hops)
+            if isinstance(found, _ZipEnd):
+                return found
+            node = found
+        return node
+
+    def _directory(self, node: _ZipNode, hops: int) -> "_ZipNode | _ZipEnd":
+        """Return where walking into `node` as a directory arrives, resolving it once.
+
+        One met again while it resolves is a cycle; one past the hop bound stays unknown
+        for every walk, which errs towards not reading.
+        """
+        if node.resolved is not None:
+            return node.resolved
+        node.resolved = _ZipEnd.UNKNOWN
+        member = node.member
+        resolved: _ZipNode | _ZipEnd = node
+        if node.contested:
+            resolved = _ZipEnd.UNKNOWN
+        elif member is not None and not _zip_link(member):
+            resolved = _ZipEnd.UNKNOWN if node.children else _ZipEnd.MISSING
+        elif member is not None:
+            target = self._target(member)
+            if isinstance(target, _ZipEnd):
+                resolved = target
+            elif hops >= MAX_LINK_HOPS:
+                resolved = _ZipEnd.UNKNOWN
+            else:
+                resolved = _ZipEnd.MISSING
+                for spelled in dict.fromkeys((target, target.replace("\\", "/"))):
+                    start = self._root if spelled.startswith("/") else node.up()
+                    walked = self._directory_of(start, spelled.split("/"), hops + 1)
+                    if not isinstance(walked, _ZipEnd) or walked is _ZipEnd.UNKNOWN:
+                        resolved = walked
+                        break
+        node.resolved = resolved
+        return resolved
+
+    def _target(self, member: zipfile.ZipInfo) -> "str | _ZipEnd":
+        """Return the path a link member holds, up to a NUL, or how reading it ends."""
+        cached = self._targets.get(id(member))
+        if cached is not None:
+            return cached
+        head = _zip_member_head(self._archive, member, _PATH_MAX_BYTES + 1)
+        target: str | _ZipEnd
+        if isinstance(head, bool):
+            target = _ZipEnd.UNKNOWN if head else _ZipEnd.MISSING
+        else:
+            path = head.split(b"\0", 1)[0]
+            parts = path.count(b"/") + 1
+            target = (
+                _ZipEnd.UNKNOWN
+                if len(path) > _PATH_MAX_BYTES or parts > _MAX_PATH_PARTS
+                else path.decode("utf-8", "surrogateescape")
+            )
+        self._targets[id(member)] = target
+        return target
+
+
+def _zip_member_head(archive: zipfile.ZipFile, info: zipfile.ZipInfo, size: int) -> bytes | bool:
+    """Return a member's first `size` bytes, or whether it counts as read when they cannot be had.
+
+    A damaged member counts, so the failure to read it is reported; an encrypted one or one
     in a method `zipfile` lacks does not, since no loader that uses it can read it either.
     A zstd member counts unopened: `zipfile` decodes it on some Pythons and not others.
     """
@@ -1916,12 +2187,258 @@ def _starts_as_array_or_pickle(archive: zipfile.ZipFile, info: zipfile.ZipInfo) 
         return True
     try:
         with archive.open(info) as member:
-            head = member.read(len(NPY_MAGIC))
+            return member.read(size)
     except (RuntimeError, NotImplementedError):
         return False
     except _ZIP_ERRORS:
         return True
+
+
+def _starts_as_model(head: bytes) -> bool:
+    """Whether `head` starts as an NPY array or a pickle stream a loader reads whatever its name."""
     return head.startswith((NPY_MAGIC, *_PROTOCOL_HEADERS))
+
+
+def _decompresses_to_data(data: bytes, budget: _OpcodeBudget) -> bool:
+    """Whether a compressed member's first decompressed block already shows it holds no model.
+
+    Judged as a peeked member's first block is, so a large compressed data file is not
+    decompressed whole, nor counted against the archive's decompression bound; its
+    opcodes are paid from the archive's opcode `budget` instead.
+    """
+    probe = inflate(io.BytesIO(data), data, limit=_PEEK_HEAD_BYTES, input_limit=len(data))
+    if probe is None or probe.data is None:
+        return False
+    if _starts_as_model(probe.data) or _nested_archive(probe.data, _Member.SNIFFED):
+        return False
+    return _loose_head(probe.data, cut=probe.cut, budget=budget) is _LooseHead.QUIET
+
+
+def _starts_as_archive(data: bytes) -> bool:
+    return data.startswith(_ZIP_MAGIC) or _has_ustar_magic(data) or _opens_as_tar(data)
+
+
+class _LooseHead(Enum):
+    """What a loose file of no known format is read as, by its first bytes."""
+
+    QUIET = "quiet"
+    """Left alone: no pickle stream, archive or undecoded compression."""
+
+    STREAM = "stream"
+    """A pickle stream, as it is or once joblib decompresses it."""
+
+    OPAQUE = "opaque"
+    """An archive, or compression this scanner cannot decompress."""
+
+
+def _loose_head(head: bytes, *, cut: bool, budget: _OpcodeBudget | None = None) -> _LooseHead:
+    """Judge what a loose file of no known format that opens with `head` is read as.
+
+    As `_read_head` reads one: a zip or a tar as an archive, zstd as unread, a stream joblib
+    decompresses by what its first block decompresses to, and the rest as a pickle stream.
+    `cut` says the file goes on past `head`; a stream still parsing as a pickle there counts.
+    Its opcodes are paid from an archive's `budget`, since a decompressed block costs no
+    input bytes; one that runs out leaves the stream to be read on, where that is reported.
+    """
+    if _starts_as_archive(head) or codec_first(head[:_MAGIC_SNIFF_BYTES]) == "zstd":
+        return _LooseHead.OPAQUE
+    stream, stream_cut = head, cut
+    if compressed(head):
+        inflated = inflate(io.BytesIO(head), head, limit=_PEEK_HEAD_BYTES, input_limit=len(head))
+        if inflated is not None:
+            if inflated.data is None or _starts_as_archive(inflated.data):
+                return _LooseHead.OPAQUE
+            stream, stream_cut = inflated.data, cut or inflated.cut
+    scan = _scan_opcodes(stream, budget, as_pickle=_AsPickle.SNIFFED, cut=stream_cut)
+    if scan.end is ParseEnd.OVER_BUDGET:
+        return _LooseHead.STREAM
+    if _bin_verdict(stream, scan, cut=stream_cut) is False:
+        return _LooseHead.QUIET
+    return _LooseHead.STREAM
+
+
+def _judged_by_content(name: str) -> bool:
+    """Whether a loose file named `name` is read by its first bytes, here or by the Keras rule."""
+    base = _extracted_name(name)
+    if base.endswith(_ZSTD_SUFFIXES):
+        return _zstd_may_hold_a_model(base)
+    return _member_suffix(base) in _HEAD_JUDGED_MEMBER_SUFFIXES
+
+
+def _reads_on(names: Iterable[str], reading: _LooseHead) -> bool:
+    """Whether a member known by `names`, whose head reads as `reading`, is read in full."""
+    judged = [name for name in names if _judged_by_content(name)]
+    if reading is _LooseHead.STREAM:
+        return bool(judged)
+    return reading is _LooseHead.OPAQUE and any(
+        not _extracted_name(name).endswith(_ARCHIVE_NAME_ENDINGS) for name in judged
+    )
+
+
+def _peeked_as_model(
+    names: Iterable[str], head: bytes, *, cut: bool, budget: _OpcodeBudget | None = None
+) -> bool:
+    """Whether a member not named as a model, known by `names`, is read for its first bytes.
+
+    An NPY array or a `PROTO` stream is read whatever the name. A member named as a loose
+    file judged by its content (no suffix, a codec or an HDF5 suffix) is read when such a
+    file would be: once extracted, a loader opens it the same way.
+    """
+    if _starts_as_model(head):
+        return True
+    names = tuple(names)
+    return any(_judged_by_content(name) for name in names) and _reads_on(
+        names, _loose_head(head, cut=cut, budget=budget)
+    )
+
+
+def _tar_member_kind(name: str) -> "_Member":
+    """How a chosen tar member's bytes are judged: as a pickle only when named as one."""
+    if _model_named(name) and _member_suffix(name) not in _SNIFFED_SUFFIXES:
+        return _Member.PICKLE
+    return _Member.SNIFFED
+
+
+def _report_unpeeked(report: "_FileReport", unpeeked: int, container: str) -> None:
+    if unpeeked:
+        report.unscanned(
+            f"{container} holds {unpeeked} member(s) not named as models whose first "
+            f"bytes were not read, past the {_PEEK_MAX_MEMBERS} members or {_PEEK_MAX_BYTES} "
+            "bytes read to find arrays and pickles by their first bytes; not scanned"
+        )
+
+
+class _Peeks:
+    """The members peeked at so far in one archive, against the count and byte bounds."""
+
+    def __init__(self) -> None:
+        self.count = self.read = self.past = 0
+
+    def admit(self, cost: int) -> bool:
+        """Whether a peek costing `cost` bytes fits; one that does not is counted as past."""
+        if self.count >= _PEEK_MAX_MEMBERS or self.read + cost > _PEEK_MAX_BYTES:
+            self.past += 1
+            return False
+        self.count += 1
+        self.read += cost
+        return True
+
+
+class _StreamedHeads:
+    """What the first bytes of a streamed tar's members showed, for the links read after them.
+
+    A member named as a loose file judged by its content counts against `peeks`, which the
+    scan reports when exceeded. Any other member's first block is judged too, for a link
+    that may name it, within its own byte bound; past it, the member is `unjudged`.
+    """
+
+    def __init__(self) -> None:
+        self.peeks = _Peeks()
+        self.heads = _Peeks()
+        self.loose: dict[int, _LooseHead] = {}
+        self.unjudged: set[int] = set()
+
+    def link_reads_on(self, name: str, target: tarfile.TarInfo) -> bool:
+        """Whether a link named `name` opens `target` as a member read on that was not read."""
+        if target.offset in self.unjudged:
+            return True
+        return _reads_on((name,), self.loose.get(target.offset, _LooseHead.QUIET))
+
+
+def _report_streamed_links(
+    report: "_FileReport", listing: TarListing, heads: _StreamedHeads
+) -> None:
+    """Name each link of a streamed tar that a loader would open as a model it cannot read back.
+
+    The link is named so that its loose file would be judged by content, and a member it
+    opens started as such a file is read on but was not read under its own name, or readers
+    open it as different members.
+    """
+    for index, entry in enumerate(listing.members):
+        if not (entry.islnk() or entry.issym()) or _model_named(entry.name):
+            continue
+        if not _judged_by_content(entry.name):
+            continue
+        opened = listing.opened(index)
+        if opened.unknown or any(
+            heads.link_reads_on(entry.name, target)
+            for target in opened.members
+            if holds_file_data(target)
+        ):
+            report.unscanned(
+                "tar member is a link a compressed tar is not read back for "
+                f"({entry.name}); not scanned"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _TarPick:
+    """A tar member to read, as the member whose bytes it opens as; None when not known."""
+
+    index: int
+    target: tarfile.TarInfo | None
+
+
+def _peek_tar_members(
+    archive: tarfile.TarFile, listing: TarListing, budget: _OpcodeBudget
+) -> tuple[list[_TarPick], int]:
+    """Pick the members of a seekable tar not named as models that are read for their start.
+
+    A link is judged under its own name by the bytes of each member a reader opens for it,
+    and picked unopened when readers open it as different bytes. Only a member named as a
+    loose file judged by its content counts against the peek bounds; any other is peeked
+    for an NPY or `PROTO` start alone. Returns the picks and the members left unpeeked.
+    """
+    peeks = _Peeks()
+    picked: list[_TarPick] = []
+    for index, entry in enumerate(listing.members):
+        if not holds_file_data(entry) or _model_named(entry.name):
+            continue
+        judged = _judged_by_content(entry.name)
+        opened = listing.opened(index)
+        if opened.unknown and judged:
+            picked.append(_TarPick(index, None))
+        picked.extend(
+            _TarPick(index, target)
+            for target in opened.members
+            if holds_file_data(target) and _peeks_tar_member(archive, entry, target, peeks, budget)
+        )
+    return picked, peeks.past
+
+
+def _peeks_tar_member(
+    archive: tarfile.TarFile,
+    entry: tarfile.TarInfo,
+    target: tarfile.TarInfo,
+    peeks: _Peeks,
+    budget: _OpcodeBudget,
+) -> bool:
+    """Whether a member `entry`, opening as `target`, is read for its first bytes.
+
+    A sparse member judged by its content is read whatever it starts with, since readers
+    may unpack it to different bytes; one that cannot be read is read, so that is reported.
+    """
+    judged = _judged_by_content(entry.name)
+    if judged and stored_sparse(target):
+        return True
+    size = _PEEK_HEAD_BYTES if judged else len(NPY_MAGIC)
+    if judged and not peeks.admit(min(target.size, size)):
+        return False
+    try:
+        handle = archive.extractfile(target)
+        head = b"" if handle is None else handle.read(size)
+    except (KeyError, tarfile.TarError, OSError, EOFError):
+        return True
+    return _peeked_as_model((entry.name,), head, cut=target.size > len(head), budget=budget)
+
+
+def _opened_picks(listing: TarListing, indices: Iterable[int]) -> Iterator[_TarPick]:
+    """Pick each member a reader may open for each of `indices`, and it unopened if not known."""
+    for index in indices:
+        opened = listing.opened(index)
+        yield from (_TarPick(index, target) for target in opened.members)
+        if opened.unknown or not opened.members:
+            yield _TarPick(index, None)
 
 
 def _zip_member_kind(
@@ -2069,9 +2586,10 @@ class _TarReading:
     archive: tarfile.TarFile
     listing: TarListing
     budget: _OpcodeBudget
-    judged: set[tuple[int, _Member, bool | None]] = field(default_factory=set)
-    """The header offset of each member read, with how its bytes were judged and whether
-    they were walked as a legacy `storages` or `tensors` member."""
+    judged: set[tuple[int, _Member, bool | None, bool]] = field(default_factory=set)
+    """The header offset of each member read, with how its bytes were judged, whether they
+    were walked as a legacy `storages` or `tensors` member, and whether under a name judged
+    by its content."""
 
 
 class PickleOpcodeRule(ArtifactRule):
@@ -2086,9 +2604,10 @@ class PickleOpcodeRule(ArtifactRule):
     disagree on its members is not read. A plain
     `.zip`, and any file `tarfile` opens as a tar whatever it is named,
     as `torch.load` opens a legacy `torch.save` file, has the members a loader would
-    unpickle read, by their names, without extracting anything to disk; a tar is also read
-    as the one stream `pickle.load` would read from the same bytes, and its legacy
-    `storages` and `tensors` members as torch reads them, pickles between raw bytes. A
+    unpickle read, by their names or their first bytes, without extracting anything to
+    disk; a tar is also read as the one stream `pickle.load` would read from the same
+    bytes, and its legacy `storages` and `tensors` members as torch reads them, pickles
+    between raw bytes. A
     compressed tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, or a `.tar` or a file named only
     by a codec whose bytes decompress to a tar) is decompressed in memory, up to a bound that
     grows with its size, and its members are read as `tar` extracts them. zstd is never
@@ -2103,10 +2622,10 @@ class PickleOpcodeRule(ArtifactRule):
     A raw tensor storage beside a `data.pkl`, which `torch.load` never
     unpickles, is reported only when it holds a pickle or a nested archive, so tensor
     values that parse as opcodes are not noise. One archive is read up to a member count
-    and an opcode budget shared by its members, a plain zip's members not named as models
-    are peeked at up to a count and a byte bound, and one that declares more entries, a
-    larger zip central directory or larger tar extended headers than its bounds is refused
-    before it is opened. In a `torch.package`, a zip or a directory holding
+    and an opcode budget shared by its members, the members of a plain zip or a tar not
+    named as models are peeked at up to a count and a byte bound, and one that declares
+    more entries, a larger zip central directory or larger tar extended headers than its
+    bounds is refused before it is opened. In a `torch.package`, a zip or a directory holding
     `.data/extern_modules`, every `.py` record below it is named as source a load may run,
     whether or not a pickle imports it. Checks state applied by `BUILD` and torch's
     `_rebuild_from_type_v2`, object-array item counts, and the dtype of an array
@@ -2505,21 +3024,30 @@ class PickleOpcodeRule(ArtifactRule):
         the checks over the whole listing see every member, as they do for a plain tar.
         """
         unread: list[str] = []
-        entries: list[tarfile.TarInfo] = []
+        listing = TarListing()
+        entries = listing.members
+        heads = _StreamedHeads()
         chosen = 0
-        exhausted = False
+        peeked = exhausted = False
         while (entry := self._next_listed(archive, exhausted=exhausted)) is not None:
-            entries.append(entry)
+            listing.add(entry)
             if not holds_file_data(entry):
                 continue
             if _unread_model(entry.name, plain=True):
                 unread.append(entry.name)
             if not _model_named(entry.name):
+                if not (exhausted or entry.islnk() or entry.issym()):
+                    read, exhausted = self._peek_streamed_member(
+                        report, archive, entry, budget, heads
+                    )
+                    peeked = peeked or read
                 continue
             chosen += 1
             if chosen <= _ARCHIVE_MAX_MEMBERS and not exhausted:
-                exhausted = self._scan_streamed_member(report, archive, entry, budget)
+                exhausted = self._scan_streamed_member(report, archive, entry, budget, heads)
         self._report_unread_models(report, unread)
+        _report_unpeeked(report, heads.peeks.past, "tar")
+        _report_streamed_links(report, listing, heads)
         sources = _shipped(
             report,
             (entry.name for entry in entries if not entry.isdir()),
@@ -2540,7 +3068,54 @@ class PickleOpcodeRule(ArtifactRule):
                 f"tar holds {chosen} members named as models; members past the "
                 f"first {_ARCHIVE_MAX_MEMBERS} not scanned"
             )
-        return bool(chosen or unread) or sources or through
+        return bool(chosen or unread or peeked) or sources or through
+
+    def _peek_streamed_member(
+        self,
+        report: _FileReport,
+        archive: tarfile.TarFile,
+        entry: tarfile.TarInfo,
+        budget: _OpcodeBudget,
+        heads: _StreamedHeads,
+    ) -> tuple[bool, bool]:
+        """Peek at a streamed member not named as a model; read it on if `_peeked_as_model` does.
+
+        Returns whether it was read and whether the opcode budget ran out in it. A member whose
+        start a loose file is read on for, but whose name leaves it unread, is remembered in
+        `heads`, for a link that names it; see `_StreamedHeads` for the bounds.
+        """
+        name = entry.name
+        judged = _judged_by_content(name)
+        cost = min(entry.size, _PEEK_HEAD_BYTES)
+        if judged and not heads.peeks.admit(cost):
+            return False, False
+        size = _PEEK_HEAD_BYTES if judged or heads.heads.admit(cost) else len(NPY_MAGIC)
+        if size < _PEEK_HEAD_BYTES or stored_sparse(entry):
+            heads.unjudged.add(entry.offset)
+        try:
+            handle = archive.extractfile(entry)
+            if handle is None:
+                return False, False
+            with handle:
+                head = handle.read(size)
+                cut = entry.size > len(head)
+                if not (_starts_as_model(head) or (judged and stored_sparse(entry))):
+                    reading = (
+                        _loose_head(head, cut=cut, budget=budget)
+                        if size == _PEEK_HEAD_BYTES
+                        else None
+                    )
+                    if reading is None or not (judged and _reads_on((name,), reading)):
+                        if reading not in (None, _LooseHead.QUIET):
+                            heads.loose[entry.offset] = reading
+                        return False, False
+                raw = head + handle.read(_MEMBER_MAX_BYTES + 1 - len(head))
+        except (KeyError, tarfile.TarError, OSError, EOFError):
+            report.unscanned(f"tar member could not be read ({name}); not scanned")
+            return True, False
+        if stored_sparse(entry):
+            report.unscanned(_sparse_reason(name))
+        return True, self._scan_member_data(report, (name,), raw, budget, kind=_Member.SNIFFED)
 
     @staticmethod
     def _next_listed(archive: tarfile.TarFile, *, exhausted: bool) -> tarfile.TarInfo | None:
@@ -2562,8 +3137,13 @@ class PickleOpcodeRule(ArtifactRule):
         archive: tarfile.TarFile,
         entry: tarfile.TarInfo,
         budget: _OpcodeBudget,
+        heads: _StreamedHeads,
     ) -> bool:
-        """Scan the member a streamed tar has reached; return whether the budget ran out in it."""
+        """Scan the member a streamed tar has reached; return whether the budget ran out in it.
+
+        Zstd under a name not judged by its content is left alone, so a link judged by
+        content that opens it later finds it in `heads`.
+        """
         name = entry.name
         if entry.islnk() or entry.issym():
             report.unscanned(
@@ -2583,8 +3163,9 @@ class PickleOpcodeRule(ArtifactRule):
         if raw is None:
             report.unscanned(f"tar member could not be read ({name}); not scanned")
             return False
-        kind = _Member.SNIFFED if _member_suffix(name) in _SNIFFED_SUFFIXES else _Member.PICKLE
-        return self._scan_member_data(report, (name,), raw, budget, kind=kind)
+        if codec_first(raw[:_MAGIC_SNIFF_BYTES]) == "zstd" and not _judged_by_content(name):
+            heads.loose[entry.offset] = _LooseHead.OPAQUE
+        return self._scan_member_data(report, (name,), raw, budget, kind=_tar_member_kind(name))
 
     def _read_head(self, report: _FileReport) -> bool:
         """Read a file whose name says nothing of its format, by its first bytes.
@@ -2908,12 +3489,14 @@ class PickleOpcodeRule(ArtifactRule):
             walked = report.plain_zip or report.tar_named
             hidden = walked and self._unpacked_otherwise(report, handle, members, archive, size)
             apart = _apart_from_shared_headers(report, members)
-            chosen, unpeeked = self._choose_zip_members(archive, apart, every_member=every_member)
-            if unpeeked:
+            chosen, unpeeked, linked = self._choose_zip_members(
+                archive, apart, budget, every_member=every_member
+            )
+            _report_unpeeked(report, unpeeked, "zip")
+            for name in linked:
                 report.unscanned(
-                    f"zip holds {unpeeked} member(s) not named as models whose first bytes "
-                    f"were not read, past the {_PEEK_MAX_MEMBERS} members or {_PEEK_MAX_BYTES} "
-                    "bytes read to find arrays and pickles by their first bytes; not scanned"
+                    f"zip member is stored as a symbolic link, which `unzip` restores as a link "
+                    f"and `zipfile` as a file ({name}); not scanned"
                 )
             for info in chosen[:_ARCHIVE_MAX_MEMBERS]:
                 disagreement = member_disagreement(handle, info)
@@ -2976,16 +3559,26 @@ class PickleOpcodeRule(ArtifactRule):
         return True
 
     def _choose_zip_members(
-        self, archive: zipfile.ZipFile, members: list[zipfile.ZipInfo], *, every_member: bool
-    ) -> tuple[list[zipfile.ZipInfo], int]:
-        """Pick the members to read, and count those left unpeeked past the peek bounds.
+        self,
+        archive: zipfile.ZipFile,
+        members: list[zipfile.ZipInfo],
+        budget: _OpcodeBudget,
+        *,
+        every_member: bool,
+    ) -> tuple[list[zipfile.ZipInfo], int, list[str]]:
+        """Pick the members to read; count those left unpeeked and name the links not followed.
 
-        A plain zip has its members named as models read, and the others peeked at for an
-        NPY or pickle start; each peek reads a local header and a first block, so peeks are
-        bounded by count and by those bytes. Any other zip has every member read except a
+        A plain zip has its members named as models read, and the others peeked at for a
+        start `_peeked_as_model` reads; each peek reads a local header and a first block, so
+        peeks are bounded by count and by those bytes. A member stored as a symbolic link
+        under such a name is read as `zipfile` reads it, as a file holding the link's path,
+        and is named as not followed when the file `unzip` restores it to open would be read
+        under its name (`_ZipLinks.reads_on`). Any other zip has every member read except a
         text record (`_read_as_text`) that does not start as an array or a pickle.
         """
         chosen: list[zipfile.ZipInfo] = []
+        linked: list[str] = []
+        links: _ZipLinks | None = None
         peeks = peeked_bytes = unpeeked = 0
         for info in members:
             names = _zip_names(info)
@@ -2994,6 +3587,13 @@ class PickleOpcodeRule(ArtifactRule):
                 if not text or _starts_as_array_or_pickle(archive, info):
                     chosen.append(info)
                 continue
+            if _zip_link(info) and any(
+                _model_named(name) or _judged_by_content(name) for name in names
+            ):
+                if links is None:
+                    links = _ZipLinks(archive, members)
+                if links.reads_on(info, names, budget):
+                    linked.append(info.orig_filename)
             if any(_model_named(name) for name in names):
                 chosen.append(info)
                 continue
@@ -3008,9 +3608,9 @@ class PickleOpcodeRule(ArtifactRule):
                 continue
             peeks += 1
             peeked_bytes += cost
-            if _starts_as_array_or_pickle(archive, info):
+            if _peeks_as_model(archive, info, budget):
                 chosen.append(info)
-        return chosen, unpeeked
+        return chosen, unpeeked, linked
 
     def _report_unread_models(self, report: _FileReport, members: list[str]) -> None:
         """Name, in one result, the archive members named as models no reader here opens."""
@@ -3092,32 +3692,40 @@ class PickleOpcodeRule(ArtifactRule):
             for index, entry in enumerate(listing.members)
             if holds_file_data(entry) and _model_named(entry.name)
         ]
+        peeked, unpeeked = _peek_tar_members(archive, listing, budget)
+        _report_unpeeked(report, unpeeked, "tar")
         reading = _TarReading(archive, listing, budget)
-        for index in chosen[:_ARCHIVE_MAX_MEMBERS]:
-            if self._scan_tar_member(report, reading, index):
+        picks = [*_opened_picks(listing, chosen[:_ARCHIVE_MAX_MEMBERS]), *peeked]
+        for pick in picks:
+            if self._scan_tar_member(report, reading, pick):
                 return True
         if len(chosen) > _ARCHIVE_MAX_MEMBERS:
             report.unscanned(
                 f"tar holds {len(chosen)} members named as models; members past the "
                 f"first {_ARCHIVE_MAX_MEMBERS} not scanned"
             )
-        return torch_named or sources or through or bool(chosen or unread)
+        return torch_named or sources or through or bool(chosen or peeked or unread)
 
-    def _scan_tar_member(self, report: _FileReport, reading: _TarReading, index: int) -> bool:
+    def _scan_tar_member(self, report: _FileReport, reading: _TarReading, pick: _TarPick) -> bool:
         """Scan one tar member and return whether the archive's opcode budget ran out in it.
 
-        A link is read as the member it names, as an extracting loader would read it. A
-        member already judged the same way is not read again, since what it holds is
-        already counted for the file.
+        The member is read as the bytes `pick` says it opens as. A member already judged the
+        same way is not read again, since what it holds is already counted for the file.
         """
-        name = reading.listing.members[index].name
-        kind = _Member.SNIFFED if _member_suffix(name) in _SNIFFED_SUFFIXES else _Member.PICKLE
-        target = reading.listing.resolve(index)
+        name = reading.listing.members[pick.index].name
+        kind = _tar_member_kind(name)
+        target = pick.target
+        if target is None and reading.listing.opened(pick.index).unknown:
+            report.unscanned(
+                f"tar member is a link tar readers open as different members, or past the "
+                f"links they follow ({name}); not scanned"
+            )
+            return False
         if target is not None and stored_sparse(target):
             report.unscanned(_sparse_reason(name))
         raw: bytes | None = None
         if target is not None and holds_file_data(target):
-            judged = (target.offset, kind, _legacy_layout(name))
+            judged = (target.offset, kind, _legacy_layout(name), _judged_by_content(name))
             if judged in reading.judged:
                 return False
             reading.judged.add(judged)
@@ -3184,7 +3792,8 @@ class PickleOpcodeRule(ArtifactRule):
         as_pickle = _member_reading(kind, names)
         limit = _MEMBER_MAX_BYTES
         member_data, cut = raw[:limit], len(raw) > limit
-        unpacked = self._inflate_member(report, name, member_data, budget, kind=kind)
+        judged = kind is _Member.SNIFFED and any(_judged_by_content(each) for each in names)
+        unpacked = self._inflate_member(report, name, member_data, budget, kind=kind, judged=judged)
         if isinstance(unpacked, bool):
             return unpacked
         member_data, inflated_cut, limit = unpacked
@@ -3232,19 +3841,30 @@ class PickleOpcodeRule(ArtifactRule):
             report.unscanned(self._unfinished(report, scan.end, name, limit))
         return scan.end is ParseEnd.OVER_BUDGET
 
-    def _inflate_member(
-        self, report: _FileReport, name: str, data: bytes, budget: _OpcodeBudget, *, kind: _Member
+    def _inflate_member(  # noqa: PLR0911, PLR0913 — one outcome per way decompressing ends
+        self,
+        report: _FileReport,
+        name: str,
+        data: bytes,
+        budget: _OpcodeBudget,
+        *,
+        kind: _Member,
+        judged: bool,
     ) -> tuple[bytes, bool, int] | bool:
         """Decompress a member joblib would decompress, within the archive's bounds.
 
         Returns the bytes to read, whether they were cut and the bound they were cut at,
         which for a member not decompressed are its own; or, when the member was reported
-        unscanned, whether the archive's bound ran out in it. A tensor storage is never
-        decompressed, since no loader opens it as a file.
+        unscanned or shown to hold no model, whether the archive's bound ran out in it. A
+        tensor storage is never decompressed, since no loader opens it as a file. A member
+        `judged` by its content that is zstd is unread, as a loose file so named is.
         """
         unchanged = data, False, _MEMBER_MAX_BYTES
-        if kind is _Member.STORAGE or not compressed(data):
+        zstd = judged and codec_first(data[:_MAGIC_SNIFF_BYTES]) == "zstd"
+        if kind is _Member.STORAGE or not (zstd or compressed(data)):
             return unchanged
+        if kind is _Member.SNIFFED and not zstd and _decompresses_to_data(data, budget):
+            return False
         room = min(_MEMBER_MAX_BYTES, _MAX_PICKLE_BYTES - budget.inflated)
         if room <= 0:
             report.unscanned(
@@ -3252,7 +3872,11 @@ class PickleOpcodeRule(ArtifactRule):
                 f"bytes, the bound for one archive; {name} and the members after it not scanned"
             )
             return True
-        inflated = inflate(io.BytesIO(data), data, limit=room, input_limit=len(data))
+        inflated = (
+            _ZSTD_UNDECODED
+            if zstd
+            else inflate(io.BytesIO(data), data, limit=room, input_limit=len(data))
+        )
         if inflated is None:
             return unchanged
         if inflated.data is None:

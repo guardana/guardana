@@ -419,6 +419,14 @@ command finds further into the file is not checked. Exclude affected archives wi
 <code>rules.paths_exclude</code> (the target's
 <code>.guardanaignore</code> cannot exclude an archive), or scan the directory they unpack to
 instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every bound.</p>
+<h3 id="case-insensitive-links-and-nested-archives-have-coverage-limits">Case-insensitive links and nested archives have coverage limits</h3>
+<p>Archive link resolution does not account for file systems that ignore case. A link to
+<code>P.TXT</code> can open <code>p.txt</code> after extraction on such a file system, while the rule misses
+that target in the archive. Targets outside the archive remain unread. An archive nested
+under an archive name remains unopened. OCI image layouts and <code>docker save</code> tars hold
+suffixless tar blobs, which the rule reports as nested archives not scanned (exit <code>2</code>).
+Exclude affected archives with <code>rules.paths_exclude</code> (the target's <code>.guardanaignore</code>
+cannot exclude an archive), or scan the directory they unpack to instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every bound.</p>
 <h3 id="zstandard-compressed-files-are-not-decompressed">Zstandard-compressed files are not decompressed</h3>
 <p><code>pickle_opcode</code> does not decompress zstd, on any Python version, so the verdict does not
 depend on the one that runs the scan. A file holding zstd data is reported unread (exit <code>2</code>,

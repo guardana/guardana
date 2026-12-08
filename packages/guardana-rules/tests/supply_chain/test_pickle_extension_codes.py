@@ -472,9 +472,17 @@ def test_a_file_named_as_a_pickle_says_it_uses_an_extension_code_without_a_moder
         ("model.sav", gzip.compress(_unheaded(b"\x80\x00"))),
         ("bundle.zip", _zip({"weights.bin": _unheaded(b"\x80\x01")})),
         ("bundle.zip", _zip({"README": b"text", "blob": _unheaded(b"\x80\x01")})),
+        ("bundle.zip", _zip({"README": b"text", "blob": _unheaded(b"")})),
         ("bundle.tar", _tar({"model.bin": _unheaded(b"\x80\x00")})),
     ],
-    ids=["bin", "compressed-sav", "zip-sniffed-member", "zip-unnamed-member", "tar-sniffed-member"],
+    ids=[
+        "bin",
+        "compressed-sav",
+        "zip-sniffed-member",
+        "zip-unnamed-member",
+        "zip-unnamed-member-without-proto",
+        "tar-sniffed-member",
+    ],
 )
 def test_a_sniffed_file_that_opens_with_any_proto_opcode_is_a_pickle_for_an_extension_code(
     tmp_path: Path, name: str, content: bytes
@@ -491,7 +499,7 @@ def test_a_sniffed_file_that_opens_with_any_proto_opcode_is_a_pickle_for_an_exte
         ("pytorch_model.bin", _NO_STOP),
         ("model.sav", gzip.compress(_NO_STOP)),
         ("bundle.zip", _zip({"weights.bin": _NO_STOP})),
-        ("bundle.zip", _zip({"README": b"text", "blob": _unheaded(b"")})),
+        ("bundle.zip", _zip({"README": b"text", "blob.txt": _unheaded(b"")})),
         ("bundle.tar", _tar({"model.bin": _NO_STOP})),
         (
             "model.pt",
@@ -521,7 +529,7 @@ def test_a_sniffed_file_that_opens_with_any_proto_opcode_is_a_pickle_for_an_exte
         "bin",
         "compressed-sav",
         "zip-sniffed-member",
-        "zip-unnamed-member",
+        "zip-text-member",
         "tar-sniffed-member",
         "checkpoint-extra-member",
         "tensor-storage",
