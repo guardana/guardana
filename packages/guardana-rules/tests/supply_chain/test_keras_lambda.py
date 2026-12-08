@@ -1341,7 +1341,9 @@ def test_a_lambda_in_a_compressed_config_sharing_a_local_header_is_not_cleared(
     ]
 
 
-def test_a_lambda_in_a_config_sharing_a_local_header_is_still_found(tmp_path: Path) -> None:
+def test_a_lambda_in_a_config_sharing_a_local_header_is_found_and_the_config_unread(
+    tmp_path: Path,
+) -> None:
     config = json.dumps({"class_name": "Lambda", "config": {}}).encode()
     (tmp_path / "model.keras").write_bytes(_keras_with_shared_config_header(config, b"assets/x"))
 
@@ -1349,4 +1351,8 @@ def test_a_lambda_in_a_config_sharing_a_local_header_is_still_found(tmp_path: Pa
         warnings.simplefilter("error")
         findings = _findings(tmp_path)
 
-    assert [severity for severity, _ in findings] == ["HIGH"]
+    assert findings[0][0] == "HIGH"
+    assert findings[1:] == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._SHARED_CONFIG_HEADER}")
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]

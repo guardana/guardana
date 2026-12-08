@@ -4,7 +4,7 @@ import os
 import re
 import struct
 import zipfile
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -670,8 +670,9 @@ class KerasLambdaRule(ArtifactRule):
         if refusal is not None:
             # An archive whose listing costs more than any model does, or whose config entry
             # `zipfile` reads differently across Python versions, is not opened for its config;
-            # its first bytes are still searched for the marker.
-            yield from self._byte_scan(path, ctx, fallback_reason=refusal)
+            # its first bytes are still searched for the marker, and the refusal is reported
+            # whatever they show, so a waiver of a marker finding cannot hide the unread config.
+            yield from self._byte_scan(path, ctx, fallback_reason=refusal, whole=True)
             return
         if isinstance(config, _OversizedConfig):
             # A prefix that parses is not the document Keras parses, which may go on to
@@ -742,9 +743,18 @@ class KerasLambdaRule(ArtifactRule):
             )
 
     def _byte_scan(
-        self, path: Path, ctx: RuleContext, *, fallback_reason: str | None, hdf5: bool = False
+        self,
+        path: Path,
+        ctx: RuleContext,
+        *,
+        fallback_reason: str | None,
+        hdf5: bool = False,
+        whole: bool = False,
     ) -> Iterator[Finding]:
         """Search a file's first bytes for the class markers.
+
+        A `whole` fallback reason holds for the file whatever the search finds, so it is
+        reported beside a finding too.
 
         An `hdf5` file holding a compressed heap, where an attribute is stored as bytes no
         search can read, is reported unread beside whatever the search found. An `hdf5` file
@@ -762,13 +772,15 @@ class KerasLambdaRule(ArtifactRule):
             fallback_reason = _NOT_HDF5
         elif hdf5 and path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES and _starts_as_pickle(data):
             fallback_reason = _PICKLE_HEAD
-        yield from self._judge_bytes(
+        reported = yield from self._judge_bytes(
             path,
             data,
             ctx,
             fallback_reason=fallback_reason,
             cut=_PARTLY_READ if truncated else None,
         )
+        if whole and fallback_reason is not None and not reported:
+            yield self._unscanned(path, fallback_reason, ctx)
         if hdf5 and _FILTERED_HEAP.search(data) is not None:
             yield self._unscanned(
                 path,
@@ -784,13 +796,14 @@ class KerasLambdaRule(ArtifactRule):
         *,
         fallback_reason: str | None,
         cut: str | None,
-    ) -> Iterator[Finding]:
+    ) -> Generator[Finding, None, bool]:
         """Search bytes read from `path` for class markers; `cut` says why the rest was not read.
 
         A Lambda found in the part read says nothing about the part that was not, so a cut
-        is reported beside the finding.
+        is reported beside the finding. Returns whether `fallback_reason` was reported.
         """
         found = _CLASS_MARKER.search(data) is not None
+        reported = False
         # A Lambda layer holds its own marshalled function, so the other markers are
         # read only where no Lambda layer already accounts for them.
         callables = [] if found else _marked_load_callables(data)
@@ -810,9 +823,11 @@ class KerasLambdaRule(ArtifactRule):
             yield self._unscanned(path, LFS_POINTER_REASON, ctx)
         elif fallback_reason is not None:
             yield self._unscanned(path, fallback_reason, ctx)
+            reported = True
         yield from self._judge_marked_layers(path, data, ctx)
         if cut is not None and (found or callables or fallback_reason is None):
             yield self._unscanned(path, cut, ctx)
+        return reported
 
     def _judge_marked_layers(self, path: Path, data: bytes, ctx: RuleContext) -> Iterator[Finding]:
         """Judge the TF call, TFSMLayer and lookup layers whose markers the bytes hold."""
