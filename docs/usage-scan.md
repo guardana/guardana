@@ -387,18 +387,38 @@ them. `PrintV2` is a `medium` lead only when the graph also holds a `file://` st
 the text form, a `file://` string attribute), the output stream it writes to. The operator and
 the string are not tied through the graph: a constant naming a file elsewhere beside an op
 that reads another file is reported, and a path the graph builds from pieces none of which
-looks like one, or a constant of fewer than five characters, is not. `pickle_opcode` also reads a `.tar` or `.zip` by its content: the members named like
-a model (`pickle`, `data.pkl`, `*.pt`, `*.pth.tar`, `*.pkl.gz`; a `*.bin`, `*.sav`, `*.p`,
-`*.model` or `*.dat` member only when its bytes are a pickle), every member of a `.zip`
-whose first bytes are an NPY array or a pickle `PROTO` opcode whatever its name, and every member
-of a `.tar` that is in fact a zip. The first bytes of a `.zip`'s other members are read for
-the first 10,000 of them, and for no more than 64 MiB of local headers and first blocks;
-the members past either bound are a coverage shortfall that counts them. A member of a plain
-`.tar` with no suffix and no legacy torch name (`pickle`, `storages`, `tensors`) is not read,
-so a pickle saved under such a name inside one is not found. A `.tar.gz`, `.tgz`, `.tar.bz2`,
-`.tbz2`, `.tbz`, `.tar.xz` or `.txz` is decompressed as `tar` decompresses it, as gzip, bz2 or
-xz by its first bytes and across streams written back to back, in memory and never to disk,
-and its members are read like those of a plain `.tar`, under the same bounds.
+looks like one, or a constant of fewer than five characters, is not.
+
+`pickle_opcode` reads members named like a model in a `.tar` or `.zip` (`pickle`, `data.pkl`,
+`*.pt`, `*.pth.tar`, `*.pkl.gz`; a `*.bin`, `*.sav`, `*.p`, `*.model` or `*.dat` member only
+when its bytes are a pickle), and every member of a `.tar` that is in fact a zip. It treats
+backslashes in member names as directory separators and drops trailing dots and spaces. In a
+plain `.zip`, it checks the first 4,096 bytes of up to 10,000 other members, within 64 MiB
+including local headers. In plain and compressed tars, an NPY or pickle `PROTO` start triggers a
+read under any name. Tar's 4,096-byte, 10,000-member and 64 MiB limits apply to names judged by
+content: no suffix, `.dat`, HDF5 suffixes (`.h5`, `.hdf5`, `.hdf`, `.weights`, `.tf`), codec
+suffixes and archive names. Other names stay outside that budget. Passing either archive-wide
+limit produces a coverage shortfall. A `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`
+or `.txz` is decompressed as `tar` decompresses it, as gzip, bz2 or xz by its first bytes and
+across streams written back to back, in memory and never to disk, and its members are read under
+the same bounds as those of a plain `.tar`.
+
+Under names judged by content, the rule reads on for a pickle of any protocol, a stream still
+parsing as a pickle at the end of the block, an array or an archive. Under archive names, it
+reads on only for pickles. It decompresses supported streams and clears those whose first 4,096
+decompressed bytes are plainly data without spending the decompression budget. First blocks
+judged by content and compressed members spend the archive's opcode budget. Budget exhaustion
+reports the archive as unscanned (exit `2`). Nested archives, zstd streams under names judged by
+content, unreadable judged zip members and sparse tar members the rule tries to read are
+coverage shortfalls.
+
+The rule checks the targets that archive readers and extraction tools open under the link's
+name. Tar links and linked directories are resolved once per archive. Compressed tars are read
+once forward, so a link can have a coverage shortfall if it needs an earlier target that started
+as a file a loader reads. For model names and names judged by content, unresolved links can
+produce coverage shortfalls. Paths over 4,096 bytes or 128 parts exceed the bounds, as do chains
+of 32 or more links in tar and more than 32 links in zip.
+
 If the pickle opcode bound is reached inside a member, the rule keeps listing the remaining
 headers for checks that use the full member list. It skips the remaining member data.
 At most 32 bytes

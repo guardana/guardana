@@ -18,6 +18,7 @@ import posixpath
 import re
 import struct
 import tarfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -47,7 +48,8 @@ TAR_SPARSE_MAP_MAX_ENTRIES = 100_000
 
 `tarfile` keeps a pair of numbers for each, and a file with holes lists a handful.
 """
-_MAX_LINK_HOPS = 32
+MAX_LINK_HOPS = 32
+"""Links followed for one path; fewer than a file system follows, which errs towards unread."""
 _END_OF_ARCHIVE_BYTES = 2 * tarfile.BLOCKSIZE
 _NOT_FILE_DATA = frozenset({tarfile.DIRTYPE, tarfile.CHRTYPE, tarfile.BLKTYPE, tarfile.FIFOTYPE})
 _PAX_TYPES = frozenset({tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE})
@@ -128,12 +130,73 @@ def _require_end_of_archive(archive: tarfile.TarFile) -> None:
         raise TarListingError(f"tar has a damaged header at byte {archive.offset}")
 
 
+_PATH_MAX = 4096
+"""The longest path a file system resolves; an unpacked link naming a longer one is not followed."""
+_MAX_PATH_PARTS = 128
+"""How many parts of an unpacked link's path are walked; a longer one is not followed."""
+
+
+@dataclass(frozen=True, slots=True)
+class Opened:
+    """The members readers may open for one tar member, and whether one may open another."""
+
+    members: tuple[tarfile.TarInfo, ...]
+    """Each member `tarfile` or an unpacked copy opens; the member itself when it is no link."""
+
+    unknown: bool
+    """Whether a reader may open bytes not among `members`, so the member is not read whole."""
+
+
+@dataclass(frozen=True, slots=True)
+class _LinkEnd:
+    """Where one way of resolving a link chain ends, after how many links."""
+
+    position: int | None
+    links: int
+    unknown: bool
+
+
+_UNKNOWN = _LinkEnd(None, MAX_LINK_HOPS, unknown=True)
+_MISSING = _LinkEnd(None, 0, unknown=False)
+
+
+@dataclass(slots=True, eq=False)
+class _Node:
+    """A path an unpacked copy of a tar writes to, with the members written at it."""
+
+    parent: "_Node | None"
+    children: dict[str, "_Node"] = field(default_factory=dict)
+    positions: list[int] = field(default_factory=list)
+    resolved: "_Node | _LinkEnd | None" = None
+    """Where a file system walking into this path as a directory arrives, once resolved."""
+    dotted: bool = False
+    """Whether a member named through `..` is written here, which extractors refuse or keep."""
+
+    @property
+    def contested(self) -> bool:
+        """Whether extractors may keep different members here, one named through `..`."""
+        return self.dotted and len(self.positions) > 1
+
+    def up(self) -> "_Node":
+        """Return the directory `..` leads to; the root's is the root."""
+        return self.parent or self
+
+
 @dataclass(slots=True)
 class TarListing:
-    """Every header of one tar, in order, with the positions each name occurs at."""
+    """Every header of one tar, in order, with the positions each name occurs at.
+
+    `resolve` and `opened` read the whole listing, so they are asked once it is complete.
+    """
 
     members: list[tarfile.TarInfo] = field(default_factory=list)
     _positions: dict[str, list[int]] = field(default_factory=dict)
+    _chains: dict[tuple[int, bool], _LinkEnd] = field(default_factory=dict)
+    _tree: _Node | None = None
+    _indexed: int = 0
+    _climbs: bool = False
+    """Whether a member's name climbs out of a directory with `..`."""
+    _symlinked: bool = False
 
     @classmethod
     def read(cls, archive: tarfile.TarFile) -> "TarListing":
@@ -146,10 +209,14 @@ class TarListing:
         while (entry := archive.next()) is not None:
             if len(listing.members) >= TAR_MAX_HEADERS:
                 raise TarListingError(f"tar holds more than {TAR_MAX_HEADERS} headers")
-            listing._positions.setdefault(_normalised(entry.name), []).append(len(listing.members))
-            listing.members.append(entry)
+            listing.add(entry)
         _require_end_of_archive(archive)
         return listing
+
+    def add(self, entry: tarfile.TarInfo) -> None:
+        """List `entry` after the headers already listed."""
+        self._positions.setdefault(_normalised(entry.name), []).append(len(self.members))
+        self.members.append(entry)
 
     def resolve(self, index: int) -> tarfile.TarInfo | None:
         """Return the member whose bytes `members[index]` reads as, following links.
@@ -158,22 +225,196 @@ class TarListing:
         directory, the last of that name, as `tarfile` resolves them. None when a link
         names no member, or the chain is longer than any loader would follow.
         """
+        chain = self._chain(index, unpacked=False)
+        if chain.position is None or chain.unknown:
+            return None
+        return self.members[chain.position]
+
+    def opened(self, index: int) -> Opened:
+        """Return the members a reader may open for `members[index]`, following links.
+
+        `tarfile` resolves a link as `resolve` does. An unpacked copy resolves a symbolic
+        link to an absolute path from the archive's root, through the directories the
+        archive links elsewhere, and a hard link to the bytes last written under its target's
+        name, which `tarfile` writes through the shared file. A hard link to a symbolic link
+        in another directory or standing for a directory, a cycle of directory links, and a
+        path longer than a file system resolves are resolved apart by different readers, so
+        the member is `unknown`.
+        """
+        entry = self.members[index]
+        if not (entry.islnk() or entry.issym()):
+            return Opened((entry,), unknown=False)
+        chains = (self._chain(index, unpacked=False), self._chain(index, unpacked=True))
+        ends = dict.fromkeys(chain.position for chain in chains if chain.position is not None)
+        return Opened(
+            tuple(self.members[end] for end in ends),
+            unknown=any(chain.unknown for chain in chains),
+        )
+
+    def _chain(self, index: int, *, unpacked: bool) -> _LinkEnd:
+        """Follow the links from `members[index]`, each link once per listing.
+
+        A chain longer than readers follow is unknown for every link on it, though one
+        starting further along may be short enough: that errs towards not reading.
+        """
+        trail: list[int] = []
         position = index
-        for _ in range(_MAX_LINK_HOPS):
+        while True:
+            cached = self._chains.get((position, unpacked))
+            if cached is not None:
+                end = cached
+                break
             entry = self.members[position]
             if not (entry.islnk() or entry.issym()):
-                return entry
-            if entry.islnk():
-                wanted, before = _normalised(entry.linkname), position
+                end = _LinkEnd(position, 0, unknown=False)
+                break
+            if len(trail) >= MAX_LINK_HOPS:
+                end = _UNKNOWN
+                break
+            trail.append(position)
+            step = self._step(position, unpacked=unpacked)
+            if isinstance(step, _LinkEnd):
+                end = step
+                break
+            position = step
+        links = end.links
+        for at in reversed(trail):
+            links += 1
+            unknown = end.unknown or links >= MAX_LINK_HOPS
+            self._chains[at, unpacked] = (
+                _UNKNOWN if unknown else _LinkEnd(end.position, links, False)
+            )
+        return self._chains.get((index, unpacked), end)
+
+    def _step(self, position: int, *, unpacked: bool) -> "int | _LinkEnd":
+        """Return the member one link leads to, or how its chain ends there."""
+        entry = self.members[position]
+        if entry.islnk() or (unpacked and entry.linkname.startswith("/")):
+            path = entry.linkname
+        else:
+            path = "/".join(filter(None, (posixpath.dirname(entry.name), entry.linkname)))
+        if unpacked:
+            unpacked_at = self._unpacked(path)
+            if isinstance(unpacked_at, _LinkEnd):
+                return unpacked_at
+            positions = unpacked_at
+        else:
+            positions = self._positions.get(_normalised(path), [])
+        before = (
+            bisect.bisect_left(positions, position)
+            if entry.islnk() and not unpacked
+            else len(positions)
+        )
+        if not before:
+            return _MISSING
+        target = positions[before - 1]
+        found = self.members[target]
+        if (
+            unpacked
+            and entry.islnk()
+            and found.issym()
+            and not found.linkname.startswith("/")
+            and posixpath.dirname(_normalised(found.name))
+            != posixpath.dirname(_normalised(entry.name))
+        ):
+            return _UNKNOWN
+        return target
+
+    def _root(self) -> _Node:
+        """Return the tree an unpacked copy writes, every member listed so far written in it."""
+        if self._tree is None:
+            self._tree = _Node(None)
+        for at in range(self._indexed, len(self.members)):
+            node = self._tree
+            member = self.members[at]
+            parts = member.name.split("/")
+            for part in parts:
+                if part == "..":
+                    self._climbs = self._climbs or node is not self._tree
+                    node = node.up()
+                elif part not in ("", "."):
+                    node = node.children.setdefault(part, _Node(node))
+            node.positions.append(at)
+            node.dotted = node.dotted or ".." in parts
+            self._symlinked = self._symlinked or member.issym()
+        self._indexed = len(self.members)
+        return self._tree
+
+    def _unpacked(self, path: str) -> "list[int] | _LinkEnd":
+        """Return the positions of the members a file system opening `path` from the root finds.
+
+        Each directory on the way is followed where the archive links it elsewhere.
+        """
+        parts = path.split("/")
+        if len(path) > _PATH_MAX or len(parts) > _MAX_PATH_PARTS:
+            return _UNKNOWN
+        last: str | None = parts.pop()
+        if last in ("", ".", ".."):
+            parts.append(last)
+            last = None
+        root = self._root()
+        if self._climbs and self._symlinked:
+            # A name climbing out of a directory the archive links elsewhere is written
+            # through that link by `tarfile`, where no lexical tree places it.
+            return _UNKNOWN
+        directory = self._directory_of(root, parts, 0)
+        if isinstance(directory, _LinkEnd):
+            return directory
+        if last is None:
+            return directory.positions
+        child = directory.children.get(last)
+        if child is not None and child.contested:
+            return _UNKNOWN
+        return [] if child is None else child.positions
+
+    def _directory_of(self, start: _Node, parts: Iterable[str], hops: int) -> "_Node | _LinkEnd":
+        """Return the directory a file system walks to from `start` through `parts`.
+
+        `hops` counts the directory links followed to get there.
+        """
+        node = start
+        for part in parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                node = node.up()
+                continue
+            child = node.children.get(part)
+            if child is None:
+                return _MISSING
+            found = self._directory(child, hops)
+            if isinstance(found, _LinkEnd):
+                return found
+            node = found
+        return node
+
+    def _directory(self, node: _Node, hops: int) -> "_Node | _LinkEnd":
+        """Return where walking into `node` as a directory arrives, resolving it once per listing.
+
+        One met again while it resolves is a cycle, a hard link standing for it is unpacked
+        differently by different readers, and one past the hop bound stays unknown for every
+        walk; each errs towards not reading.
+        """
+        if node.resolved is not None:
+            return node.resolved
+        node.resolved = _UNKNOWN
+        entry = self.members[node.positions[-1]] if node.positions else None
+        resolved: _Node | _LinkEnd = node
+        if node.contested or (entry is not None and entry.islnk()):
+            resolved = _UNKNOWN
+        elif entry is not None and entry.issym():
+            target = entry.linkname
+            if (
+                hops >= MAX_LINK_HOPS
+                or len(target) > _PATH_MAX
+                or target.count("/") >= _MAX_PATH_PARTS
+            ):
+                resolved = _UNKNOWN
             else:
-                joined = "/".join(filter(None, (posixpath.dirname(entry.name), entry.linkname)))
-                wanted, before = _normalised(joined), len(self.members)
-            positions = self._positions.get(wanted, [])
-            earlier = bisect.bisect_left(positions, before)
-            if earlier == 0:
-                return None
-            position = positions[earlier - 1]
-        return None
+                start = self._root() if target.startswith("/") else node.up()
+                resolved = self._directory_of(start, target.split("/"), hops + 1)
+        node.resolved = resolved
+        return resolved
 
 
 def _agreed_number(field: bytes) -> bool:

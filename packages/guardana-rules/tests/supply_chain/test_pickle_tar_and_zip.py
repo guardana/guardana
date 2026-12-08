@@ -75,7 +75,7 @@ def test_a_hard_link_is_read_through_to_the_member_it_names(tmp_path: Path) -> N
 
     _titles, details, _ctx = _run(tmp_path, "checkpoint.tar", content)
 
-    assert details == ["os.system in checkpoint.tar::pickle"]
+    assert details == ["os.system in checkpoint.tar::blob; os.system in checkpoint.tar::pickle"]
 
 
 def test_a_model_named_link_to_nothing_is_unread(tmp_path: Path) -> None:
