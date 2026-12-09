@@ -1,12 +1,16 @@
+import gzip
 import json
 import os
 import struct
+import warnings
 import zipfile
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from guardana.core.formats import content
+from guardana.core.formats.content import HEAD_MAX_BYTES
 from guardana.core.report import ShortfallKind
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
@@ -99,7 +103,6 @@ def test_h5_without_marker_is_clean(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "content",
     [
-        pytest.param(b"cos\nsystem\n(S'echo x'\ntR.", id="a pickle stream"),
         pytest.param(b"\x89HDF\r\n" + b'{"class_name": "Dense"}', id="a cut signature"),
         pytest.param(b"", id="an empty file"),
     ],
@@ -116,6 +119,24 @@ def test_an_hdf5_name_without_the_signature_is_not_cleared(
         ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._NOT_HDF5}")
     ]
     assert _unread(tmp_path) == [str(tmp_path / name)]
+
+
+@pytest.mark.parametrize(
+    ("content", "head"),
+    [
+        pytest.param(b"cos\nsystem\n(S'echo x'\ntR.", keras_lambda._LOADER_HEAD, id="protocol 0"),
+        pytest.param(b"\x80\x02N.", keras_lambda._PICKLE_HEAD, id="PROTO"),
+    ],
+)
+def test_a_pickle_named_as_hdf5_is_reported_as_neither_hdf5_nor_cleared(
+    tmp_path: Path, content: bytes, head: str
+) -> None:
+    (tmp_path / "model.h5").write_bytes(content)
+
+    assert _findings(tmp_path) == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._NOT_HDF5}"),
+        ("LOW", f"Keras model not scanned for Lambda layers: {head}"),
+    ]
 
 
 def test_a_lambda_in_an_hdf5_name_without_the_signature_is_still_found(tmp_path: Path) -> None:
@@ -165,22 +186,165 @@ def test_a_pickle_in_the_userblock_is_not_cleared(tmp_path: Path, name: str, hea
     assert _unread(tmp_path) == [str(tmp_path / name)]
 
 
-@pytest.mark.parametrize("name", ["model.bin", "model.model", "model"])
-def test_a_pickle_in_the_userblock_is_left_to_the_rule_that_reads_it(
-    tmp_path: Path, name: str
+_PROTO0_PICKLE = b"cos\nsystem\n(S'echo x'\ntR."
+_HEADS_LOADERS_READ = [
+    pytest.param(_PROTO0_PICKLE, id="protocol 0 without PROTO"),
+    pytest.param(b"(S'echo x'\nios\nsystem\n.", id="protocol 0 INST"),
+    pytest.param(
+        b"cos\nsystem\nq\x00(X\x06\x00\x00\x00echo xq\x01tq\x02Rq\x03.",
+        id="protocol 1 without PROTO",
+    ),
+    pytest.param(
+        b"\x8c\x02os\x8c\x06system\x93\x8c\x06echo x\x85R.", id="STACK_GLOBAL without PROTO"
+    ),
+    pytest.param(gzip.compress(_PROTO0_PICKLE), id="a gzip pickle"),
+    pytest.param(b"\x93NUMPY\x01\x00", id="an NPY array"),
+    pytest.param(b"PK\x03\x04", id="a zip"),
+]
+
+
+@pytest.mark.parametrize("head", _HEADS_LOADERS_READ)
+@pytest.mark.parametrize(
+    "name", ["model.h5", "model.hdf5", "model.HDF", "model.weights", "model.tf"]
+)
+def test_a_userblock_a_loader_reads_by_content_is_not_cleared(
+    tmp_path: Path, name: str, head: bytes
 ) -> None:
-    (tmp_path / name).write_bytes(_behind_a_userblock(_PROTO_PICKLE, 512))
+    # `pickle.load` runs a stream with no `PROTO` opcode as readily as one with it, and
+    # joblib, numpy and torch read an archive, array or compressed pickle from byte 0.
+    (tmp_path / name).write_bytes(_behind_a_userblock(head, 512))
+
+    findings = _findings(tmp_path)
+
+    assert findings == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._LOADER_HEAD}")
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / name)]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        pytest.param(b"# written by a lab script\nrun = 42\n", id="a text note"),
+        pytest.param(b"created by lab\nversion 2\n", id="text a GLOBAL opcode starts"),
+        pytest.param(b"I1\n.", id="a pickle that imports nothing"),
+        pytest.param(b"(" * 400, id="marks that end at the signature"),
+    ],
+)
+def test_a_userblock_no_loader_runs_is_clean(tmp_path: Path, head: bytes) -> None:
+    (tmp_path / "model.h5").write_bytes(_behind_a_userblock(head, 512))
 
     assert _findings(tmp_path) == []
     assert _unread(tmp_path) == []
 
 
-def test_a_lambda_behind_a_pickle_userblock_is_still_found(tmp_path: Path) -> None:
-    body = b'{"class_name": "Lambda", "config": {}}'
-    (tmp_path / "model.h5").write_bytes(_behind_a_userblock(_PROTO_PICKLE, 512, body))
+@pytest.mark.parametrize(
+    ("head", "reason"),
+    [
+        pytest.param(_PROTO_PICKLE, keras_lambda._PICKLE_HEAD, id="PROTO"),
+        pytest.param(_PROTO0_PICKLE, keras_lambda._LOADER_HEAD, id="protocol 0"),
+        pytest.param(
+            b"\x8c\x02os\x8c\x06system\x93\x8c\x06echo x\x85R.",
+            keras_lambda._LOADER_HEAD,
+            id="STACK_GLOBAL without PROTO",
+        ),
+    ],
+)
+@pytest.mark.parametrize("name", ["model.weights", "model.tf", "model.hdf", "model.WEIGHTS"])
+def test_a_pickle_under_an_hdf5_name_no_other_rule_reads_is_not_cleared(
+    tmp_path: Path, name: str, head: bytes, reason: str
+) -> None:
+    # Without the HDF5 signature these names are no HDF5 file, and `pickle_opcode` reads
+    # only `.bin`, `.model` and suffixless files by content, so this rule must not pass them.
+    (tmp_path / name).write_bytes(head)
 
-    assert [severity for severity, _ in _findings(tmp_path)] == ["HIGH"]
+    assert _findings(tmp_path) == [("LOW", f"Keras model not scanned for Lambda layers: {reason}")]
+    assert _unread(tmp_path) == [str(tmp_path / name)]
+
+
+@pytest.mark.parametrize("name", ["model.weights", "model.bin", "model.model"])
+def test_a_file_under_a_sniffed_name_with_neither_signature_nor_loader_head_is_left_alone(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).write_bytes(b"\x00\x00\x00\x00\x02\x00\x00\x00" + b"\x01" * 64)
+
+    assert _findings(tmp_path) == []
     assert _unread(tmp_path) == []
+
+
+@pytest.mark.parametrize("name", ["model.bin", "model.model"])
+def test_a_pickle_under_a_name_pickle_opcode_reads_is_left_to_it(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).write_bytes(_PROTO0_PICKLE)
+
+    assert _findings(tmp_path) == []
+
+
+def test_the_head_judged_is_bounded_whatever_the_file_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judged: list[int] = []
+    real = content.loader_reads
+
+    def counting(head: bytes, *, cut: bool) -> bool | None:
+        judged.append(len(head))
+        return real(head, cut=cut)
+
+    monkeypatch.setattr(keras_lambda, "loader_reads", counting)
+    big = b"(" * (4 * HEAD_MAX_BYTES)
+    (tmp_path / "model.h5").write_bytes(_behind_a_userblock(big, len(big)))
+    (tmp_path / "model.weights").write_bytes(big)
+
+    _findings(tmp_path)
+
+    assert len(judged) == 2
+    assert max(judged) <= HEAD_MAX_BYTES
+
+
+def test_a_userblock_still_a_pickle_where_the_judged_bytes_end_is_not_cleared(
+    tmp_path: Path,
+) -> None:
+    size = 2 * HEAD_MAX_BYTES
+    (tmp_path / "model.h5").write_bytes(_behind_a_userblock(b"(" * size, size))
+
+    assert _findings(tmp_path) == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._LOADER_HEAD}")
+    ]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [pytest.param(_PROTO_PICKLE, id="protocol 2"), pytest.param(_PROTO0_PICKLE, id="protocol 0")],
+)
+@pytest.mark.parametrize("name", ["model.bin", "model.model", "model"])
+def test_a_pickle_in_the_userblock_is_left_to_the_rule_that_reads_it(
+    tmp_path: Path, name: str, head: bytes
+) -> None:
+    (tmp_path / name).write_bytes(_behind_a_userblock(head, 512))
+
+    assert _findings(tmp_path) == []
+    assert _unread(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("head", "reason"),
+    [
+        pytest.param(_PROTO_PICKLE, keras_lambda._PICKLE_HEAD, id="protocol 2"),
+        pytest.param(b"cos\nsystem\n(S'echo x'\ntR.", keras_lambda._LOADER_HEAD, id="protocol 0"),
+    ],
+)
+def test_a_lambda_behind_a_pickle_userblock_is_found_beside_the_unread_pickle(
+    tmp_path: Path, head: bytes, reason: str
+) -> None:
+    # A waiver of the Lambda finding must not hide the stream `pickle.load` runs first,
+    # so the unread head is its own finding, not a fallback the Lambda replaces.
+    body = b'{"class_name": "Lambda", "config": {}}'
+    (tmp_path / "model.h5").write_bytes(_behind_a_userblock(head, 512, body))
+
+    findings = _findings(tmp_path)
+
+    assert [severity for severity, _ in findings] == ["HIGH", "LOW"]
+    assert findings[1] == ("LOW", f"Keras model not scanned for Lambda layers: {reason}")
+    assert _unread(tmp_path) == [str(tmp_path / "model.h5")]
 
 
 @pytest.mark.parametrize(
@@ -1240,3 +1404,119 @@ def test_a_lookup_layer_in_h5_whose_config_does_not_decode_is_not_scanned(tmp_pa
     assert [severity for severity, _ in findings] == ["LOW"]
     assert "StringLookup" in findings[0][1]
     assert _unread(tmp_path) == [str(tmp_path / "model.h5")]
+
+
+def _keras_with_shared_config_header(
+    config: bytes, other: bytes, *, config_first: bool = True, deflated: bool = False
+) -> bytes:
+    """A `.keras` zip listing `config.json` and `other` at config.json's one local header."""
+    method = zipfile.ZIP_DEFLATED if deflated else zipfile.ZIP_STORED
+    size = len(config)
+    if deflated:
+        packer = zlib.compressobj(wbits=-15)
+        config_crc, config = zlib.crc32(config), packer.compress(config) + packer.flush()
+    else:
+        config_crc = zlib.crc32(config)
+    local = struct.pack(
+        "<IHHHHHIIIHH",
+        0x04034B50,
+        20,
+        0,
+        method,
+        0,
+        0,
+        config_crc,
+        len(config),
+        size,
+        11,
+        0,
+    )
+    data = local + b"config.json" + config
+    central = b""
+    for name in (b"config.json", other) if config_first else (other, b"config.json"):
+        central += struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            0x02014B50,
+            20,
+            20,
+            0,
+            method,
+            0,
+            0,
+            config_crc,
+            len(config),
+            size,
+            len(name),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        central += name
+    end = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 2, 2, len(central), len(data), 0)
+    return data + central + end
+
+
+@pytest.mark.parametrize(
+    ("other", "config_first"),
+    [
+        pytest.param(b"config.json", True, id="a duplicate"),
+        pytest.param(b"assets/x", True, id="another name after it"),
+        pytest.param(b"assets/x", False, id="another name before it"),
+    ],
+)
+def test_a_config_sharing_a_local_header_is_unread_on_every_python(
+    tmp_path: Path, other: bytes, *, config_first: bool
+) -> None:
+    """Whether `zipfile` refuses, reads or warns depends on the Python version and entry order."""
+    config = json.dumps({"class_name": "Sequential", "config": {"layers": []}}).encode()
+    (tmp_path / "model.keras").write_bytes(
+        _keras_with_shared_config_header(config, other, config_first=config_first)
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        findings = _findings(tmp_path)
+
+    assert findings == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._SHARED_CONFIG_HEADER}")
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
+
+
+def test_a_lambda_in_a_compressed_config_sharing_a_local_header_is_not_cleared(
+    tmp_path: Path,
+) -> None:
+    # Python versions that read such a config would load the Lambda; the rule reads it on none.
+    config = json.dumps({"class_name": "Lambda", "config": {}}).encode()
+    (tmp_path / "model.keras").write_bytes(
+        _keras_with_shared_config_header(config, b"assets/x", deflated=True)
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        findings = _findings(tmp_path)
+
+    assert findings == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._SHARED_CONFIG_HEADER}")
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
+
+
+def test_a_lambda_in_a_config_sharing_a_local_header_is_found_and_the_config_unread(
+    tmp_path: Path,
+) -> None:
+    config = json.dumps({"class_name": "Lambda", "config": {}}).encode()
+    (tmp_path / "model.keras").write_bytes(_keras_with_shared_config_header(config, b"assets/x"))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        findings = _findings(tmp_path)
+
+    assert findings[0][0] == "HIGH"
+    assert findings[1:] == [
+        ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._SHARED_CONFIG_HEADER}")
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]

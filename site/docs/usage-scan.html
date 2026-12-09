@@ -15,7 +15,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="w">
 <a class="logo" href="../index.html"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 4.5 5.6v6.1c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V5.6z"/><path d="m8.6 12.1 2.4 2.4 4.5-4.8"/></svg><span>guard<b>ana</b></span></a>
-<a class="vlink" href="https://github.com/guardana/guardana/releases"><span class="ver mono">v1.6.0</span></a>
+<a class="vlink" href="https://github.com/guardana/guardana/releases"><span class="ver mono">v1.6.1</span></a>
 <nav class="links" aria-label="Primary">
 <a href="../docs/index.html" class="sm-keep">Docs</a>
 <a href="../docs/rules/index.html" class="sm-keep">Rules</a>
@@ -650,8 +650,15 @@ a Git LFS pointer is reported with its LFS reason. A <code>.h5</code>, <code>.hd
 <code>.tf</code> file whose first bytes are a pickle <code>PROTO</code> opcode (<code>0x80</code> followed by a protocol byte
 from <code>0</code> to <code>5</code>) is also reported as not scanned, with the reason &quot;begins with a pickle stream,
 which a pickle loader reads whatever follows it&quot;, even when an HDF5 signature follows in a
-userblock: <code>pickle.load</code> stops at the end of the pickle stream without reaching the HDF5 data,
-and a Lambda marker in the file is still a <code>high</code> finding. An HDF5 model saved with no
+userblock: <code>pickle.load</code> stops at the end of the pickle stream without reaching the HDF5 data.
+For the same suffixes, a file whose first 64 KiB read as a pickle stream without <code>PROTO</code> that
+imports a callable, an NPY array, a zip, 7z, lz4, zstd or tar archive, a gzip, bzip2, xz,
+LZMA or zlib stream holding a tar or such a pickle, or a gzip, bzip2 or xz stream that does
+not decompress, or that still read as a pickle where they end, is reported as not scanned with
+the reason &quot;begins with bytes a loader that opens files by content reads as a pickle stream,
+an array or an archive, whatever follows them&quot;. Either reason is reported beside a <code>high</code>
+finding for a Lambda marker in the file, and beside the missing-signature reason, so a waiver
+of the other finding does not hide it. An HDF5 model saved with no
 suffix behind a userblock that ends past its first 64 KiB is neither listed nor read. An
 HDF5 file holding a fractal heap stored compressed, where an attribute such as the model
 config is kept as bytes no search can read, is reported as not scanned. A <code>TFOpLambda</code> or
@@ -691,19 +698,35 @@ them. <code>PrintV2</code> is a <code>medium</code> lead only when the graph als
 the text form, a <code>file://</code> string attribute), the output stream it writes to. The operator and
 the string are not tied through the graph: a constant naming a file elsewhere beside an op
 that reads another file is reported, and a path the graph builds from pieces none of which
-looks like one, or a constant of fewer than five characters, is not. <code>pickle_opcode</code> also reads a <code>.tar</code> or <code>.zip</code> by its content: the members named like
-a model (<code>pickle</code>, <code>data.pkl</code>, <code>*.pt</code>, <code>*.pth.tar</code>, <code>*.pkl.gz</code>; a <code>*.bin</code>, <code>*.sav</code>, <code>*.p</code>,
-<code>*.model</code> or <code>*.dat</code> member only when its bytes are a pickle), every member of a <code>.zip</code>
-whose first bytes are an NPY array or a pickle <code>PROTO</code> opcode whatever its name, and every member
-of a <code>.tar</code> that is in fact a zip. The first bytes of a <code>.zip</code>'s other members are read for
-the first 10,000 of them, and for no more than 64 MiB of local headers and first blocks;
-the members past either bound are a coverage shortfall that counts them. A member of a plain
-<code>.tar</code> with no suffix and no legacy torch name (<code>pickle</code>, <code>storages</code>, <code>tensors</code>) is not read,
-so a pickle saved under such a name inside one is not found. A <code>.tar.gz</code>, <code>.tgz</code>, <code>.tar.bz2</code>,
-<code>.tbz2</code>, <code>.tbz</code>, <code>.tar.xz</code> or <code>.txz</code> is decompressed as <code>tar</code> decompresses it, as gzip, bz2 or
-xz by its first bytes and across streams written back to back, in memory and never to disk,
-and its members are read like those of a plain <code>.tar</code>, under the same bounds.
-If the pickle opcode bound is reached inside a member, the rule keeps listing the remaining
+looks like one, or a constant of fewer than five characters, is not.</p>
+<p><code>pickle_opcode</code> reads members named like a model in a <code>.tar</code> or <code>.zip</code> (<code>pickle</code>, <code>data.pkl</code>,
+<code>*.pt</code>, <code>*.pth.tar</code>, <code>*.pkl.gz</code>; a <code>*.bin</code>, <code>*.sav</code>, <code>*.p</code>, <code>*.model</code> or <code>*.dat</code> member only
+when its bytes are a pickle), and every member of a <code>.tar</code> that is in fact a zip. It treats
+backslashes in member names as directory separators and drops trailing dots and spaces. In a
+plain <code>.zip</code>, it checks the first 4,096 bytes of up to 10,000 other members, within 64 MiB
+including local headers. In plain and compressed tars, an NPY or pickle <code>PROTO</code> start triggers a
+read under any name. Tar's 4,096-byte, 10,000-member and 64 MiB limits apply to names judged by
+content: no suffix, <code>.dat</code>, HDF5 suffixes (<code>.h5</code>, <code>.hdf5</code>, <code>.hdf</code>, <code>.weights</code>, <code>.tf</code>), codec
+suffixes and archive names. Other names stay outside that budget. Passing either archive-wide
+limit produces a coverage shortfall. A <code>.tar.gz</code>, <code>.tgz</code>, <code>.tar.bz2</code>, <code>.tbz2</code>, <code>.tbz</code>, <code>.tar.xz</code>
+or <code>.txz</code> is decompressed as <code>tar</code> decompresses it, as gzip, bz2 or xz by its first bytes and
+across streams written back to back, in memory and never to disk, and its members are read under
+the same bounds as those of a plain <code>.tar</code>.</p>
+<p>Under names judged by content, the rule reads on for a pickle of any protocol, a stream still
+parsing as a pickle at the end of the block, an array or an archive. Under archive names, it
+reads on only for pickles. It decompresses supported streams and clears those whose first 4,096
+decompressed bytes are plainly data without spending the decompression budget. First blocks
+judged by content and compressed members spend the archive's opcode budget. Budget exhaustion
+reports the archive as unscanned (exit <code>2</code>). Nested archives, zstd streams under names judged by
+content, unreadable judged zip members and sparse tar members the rule tries to read are
+coverage shortfalls.</p>
+<p>The rule checks the targets that archive readers and extraction tools open under the link's
+name. Tar links and linked directories are resolved once per archive. Compressed tars are read
+once forward, so a link can have a coverage shortfall if it needs an earlier target that started
+as a file a loader reads. For model names and names judged by content, unresolved links can
+produce coverage shortfalls. Paths over 4,096 bytes or 128 parts exceed the bounds, as do chains
+of 32 or more links in tar and more than 32 links in zip.</p>
+<p>If the pickle opcode bound is reached inside a member, the rule keeps listing the remaining
 headers for checks that use the full member list. It skips the remaining member data.
 At most 32 bytes
 are decompressed for each byte of the file, and at least 64 MiB; a compressed tar past that
@@ -777,6 +800,10 @@ rule's <code>config.json</code> too.
 When central-directory entries of a zip share a local header, <code>pickle_opcode</code> reports them as
 unread without opening them and reads the other entries. This coverage shortfall does not depend
 on the Python version.
+The Keras rule skips opening such a <code>config.json</code> and reports a <code>LOW</code> &quot;Keras model not scanned&quot;
+finding and an <code>unexamined_component</code> coverage shortfall because &quot;its config.json shares a local
+header with another zip entry, which <code>zipfile</code> refuses on some Python versions and reads on
+others&quot;. The rule still searches the file's first bytes for the Lambda marker.
 For <code>.zip</code>, <code>.tar</code>, <code>.tar.gz</code>,
 <code>.tgz</code>, <code>.tar.bz2</code>, <code>.tbz2</code>, <code>.tbz</code>, <code>.tar.xz</code>, <code>.txz</code>, <code>.tar.zst</code>, <code>.tar.zstd</code> and <code>.tzst</code>, in
 any case, another codec or

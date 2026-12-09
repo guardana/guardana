@@ -4,7 +4,7 @@ import os
 import re
 import struct
 import zipfile
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -14,6 +14,7 @@ from guardana.core.formats import (
     find_hdf5_signature,
     find_hdf5_signature_in_head,
 )
+from guardana.core.formats.content import HEAD_MAX_BYTES, loader_reads
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -409,6 +410,14 @@ _UNREADABLE = object()
 _PARTLY_READ = f"only the first {_MAX_CONFIG_BYTES} bytes were read"
 _NOT_HDF5 = "not an HDF5 file: the HDF5 signature is neither at its start nor after a userblock"
 _PICKLE_HEAD = "begins with a pickle stream, which a pickle loader reads whatever follows it"
+_SHARED_CONFIG_HEADER = (
+    "its config.json shares a local header with another zip entry, which `zipfile` refuses on "
+    "some Python versions and reads on others"
+)
+_LOADER_HEAD = (
+    "begins with bytes a loader that opens files by content reads as a pickle stream, an array "
+    "or an archive, whatever follows them"
+)
 # `pickle_opcode` reads `.bin`, `.model` and files with no suffix by content, so a pickle
 # at the head of those is examined there; under these names nothing else reads it.
 _PICKLE_UNREAD_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".weights", ".tf"})
@@ -645,8 +654,12 @@ class KerasLambdaRule(ArtifactRule):
             yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
             ctx.examined(path)
         for path in target.iter_files(_HDF5_SNIFFED_SUFFIXES):
-            if _holds_hdf5_signature(path):
+            signature, head = _hdf5_signature_or_loader_head(path)
+            if signature:
                 yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
+                ctx.examined(path)
+            elif head is not None:
+                yield self._unscanned(path, head, ctx)
                 ctx.examined(path)
         for path in target.iter_files(_NO_SUFFIX):
             if _hdf5_in_head(path):
@@ -664,9 +677,11 @@ class KerasLambdaRule(ArtifactRule):
     def _scan_keras(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         refusal, config = _checked_keras_config(path)
         if refusal is not None:
-            # Listing an archive that declares this much costs more than any model does,
-            # so it is never opened; its first bytes are still searched for the marker.
-            yield from self._byte_scan(path, ctx, fallback_reason=refusal)
+            # An archive whose listing costs more than any model does, or whose config entry
+            # `zipfile` reads differently across Python versions, is not opened for its config;
+            # its first bytes are still searched for the marker, and the refusal is reported
+            # whatever they show, so a waiver of a marker finding cannot hide the unread config.
+            yield from self._byte_scan(path, ctx, fallback_reason=refusal, whole=True)
             return
         if isinstance(config, _OversizedConfig):
             # A prefix that parses is not the document Keras parses, which may go on to
@@ -737,16 +752,26 @@ class KerasLambdaRule(ArtifactRule):
             )
 
     def _byte_scan(
-        self, path: Path, ctx: RuleContext, *, fallback_reason: str | None, hdf5: bool = False
+        self,
+        path: Path,
+        ctx: RuleContext,
+        *,
+        fallback_reason: str | None,
+        hdf5: bool = False,
+        whole: bool = False,
     ) -> Iterator[Finding]:
         """Search a file's first bytes for the class markers.
+
+        A `whole` fallback reason holds for the file whatever the search finds, so it is
+        reported beside a finding too.
 
         An `hdf5` file holding a compressed heap, where an attribute is stored as bytes no
         search can read, is reported unread beside whatever the search found. An `hdf5` file
         read whole without the HDF5 signature is no model the library opens, so a search
-        that found nothing in it is reported unread, never clean. Neither is one that begins
-        with a pickle `PROTO` opcode: its userblock is a stream `pickle.load` runs before it
-        ever reaches the HDF5 data.
+        that found nothing in it is reported unread, never clean. One whose first bytes a
+        loader that opens files by content reads, before any HDF5 data, is reported unread
+        whatever the search finds: a Lambda finding says nothing about the stream that loader
+        runs, and a waiver of that finding must not hide it.
         """
         prefix = read_bytes_bounded(path, _MAX_CONFIG_BYTES)
         if prefix is None:
@@ -755,15 +780,22 @@ class KerasLambdaRule(ArtifactRule):
         data, truncated = prefix
         if hdf5 and not truncated and find_hdf5_signature_in_head(data) is None:
             fallback_reason = _NOT_HDF5
-        elif hdf5 and path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES and _starts_as_pickle(data):
-            fallback_reason = _PICKLE_HEAD
-        yield from self._judge_bytes(
+        reported = yield from self._judge_bytes(
             path,
             data,
             ctx,
             fallback_reason=fallback_reason,
             cut=_PARTLY_READ if truncated else None,
         )
+        if whole and fallback_reason is not None and not reported:
+            yield self._unscanned(path, fallback_reason, ctx)
+        head = (
+            _loader_head(data, cut=truncated)
+            if hdf5 and path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES
+            else None
+        )
+        if head is not None:
+            yield self._unscanned(path, head, ctx)
         if hdf5 and _FILTERED_HEAP.search(data) is not None:
             yield self._unscanned(
                 path,
@@ -779,13 +811,14 @@ class KerasLambdaRule(ArtifactRule):
         *,
         fallback_reason: str | None,
         cut: str | None,
-    ) -> Iterator[Finding]:
+    ) -> Generator[Finding, None, bool]:
         """Search bytes read from `path` for class markers; `cut` says why the rest was not read.
 
         A Lambda found in the part read says nothing about the part that was not, so a cut
-        is reported beside the finding.
+        is reported beside the finding. Returns whether `fallback_reason` was reported.
         """
         found = _CLASS_MARKER.search(data) is not None
+        reported = False
         # A Lambda layer holds its own marshalled function, so the other markers are
         # read only where no Lambda layer already accounts for them.
         callables = [] if found else _marked_load_callables(data)
@@ -805,9 +838,11 @@ class KerasLambdaRule(ArtifactRule):
             yield self._unscanned(path, LFS_POINTER_REASON, ctx)
         elif fallback_reason is not None:
             yield self._unscanned(path, fallback_reason, ctx)
+            reported = True
         yield from self._judge_marked_layers(path, data, ctx)
         if cut is not None and (found or callables or fallback_reason is None):
             yield self._unscanned(path, cut, ctx)
+        return reported
 
     def _judge_marked_layers(self, path: Path, data: bytes, ctx: RuleContext) -> Iterator[Finding]:
         """Judge the TF call, TFSMLayer and lookup layers whose markers the bytes hold."""
@@ -941,9 +976,20 @@ def _directory_configs(target: FileReader) -> list[Path]:
     ]
 
 
-def _starts_as_pickle(data: bytes) -> bool:
-    """Whether `data` opens with a `PROTO` opcode `pickle.load` accepts."""
-    return data.startswith(_PICKLE_PROTO_HEADS)
+def _loader_head(data: bytes, *, cut: bool) -> str | None:
+    """Why a loader that opens a file by content reads its first bytes `data`, or None.
+
+    `pickle.load` runs a stream whether or not it opens with `PROTO`, and joblib, numpy and
+    torch open an archive, an array or a compressed pickle from the first byte, so none of
+    them reaches HDF5 data behind a userblock. A head that still reads as a pickle where the
+    bytes judged end is not cleared, since only more of it could tell.
+    """
+    if data.startswith(_PICKLE_PROTO_HEADS):
+        return _PICKLE_HEAD
+    head = data[:HEAD_MAX_BYTES]
+    if loader_reads(head, cut=cut or len(data) > len(head)) is not False:
+        return _LOADER_HEAD
+    return None
 
 
 def _hdf5_in_head(path: Path) -> bool:
@@ -952,20 +998,27 @@ def _hdf5_in_head(path: Path) -> bool:
     return head is not None and find_hdf5_signature_in_head(head[0]) is not None
 
 
-def _holds_hdf5_signature(path: Path) -> bool:
-    """Whether the HDF5 library would open `path`, wherever its userblock puts the signature.
+def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None]:
+    """Whether the HDF5 library would open `path`, and else why a loader reads its first bytes.
 
     A signature past the read bound still counts: the byte scan then reports the file
-    as read only in part instead of passing over it.
+    as read only in part instead of passing over it. Without one, a name `pickle_opcode`
+    does not read by content is judged by its first bytes here, from the same open.
     """
     try:
         if not path.is_file():
-            return False
+            return False, None
         with path.open("rb") as handle:
             size = os.fstat(handle.fileno()).st_size
-            return find_hdf5_signature(handle, size) is not None
+            if find_hdf5_signature(handle, size) is not None:
+                return True, None
+            if path.suffix.lower() not in _PICKLE_UNREAD_SUFFIXES:
+                return False, None
+            handle.seek(0)
+            head = handle.read(HEAD_MAX_BYTES + 1)
     except OSError:
-        return False
+        return False, None
+    return False, _loader_head(head, cut=len(head) > HEAD_MAX_BYTES)
 
 
 def _read_json_file(path: Path) -> object:
@@ -995,25 +1048,36 @@ def _checked_keras_config(path: Path) -> tuple[str | None, object]:
             )
             if refusal is not None:
                 return refusal, _UNREADABLE
-            return None, _read_keras_config(handle)
+            return _read_keras_config(handle)
     except (OSError, ValueError, OverflowError, struct.error):
         return None, _UNREADABLE
 
 
-def _read_keras_config(handle: BinaryIO) -> object:
-    """Read and parse `config.json` from a `.keras` archive; see `_checked_keras_config`."""
+def _read_keras_config(handle: BinaryIO) -> tuple[str | None, object]:
+    """Read and parse `config.json` from a `.keras` archive; see `_checked_keras_config`.
+
+    A `config.json` entry that points to a local header another entry points to is never
+    opened: `zipfile` refuses it on some Python versions and reads it with a warning on
+    others, so it is refused on every version.
+    """
     try:
         with zipfile.ZipFile(handle) as archive:
             if "config.json" not in archive.namelist():
-                return _UNREADABLE
-            if archive.getinfo("config.json").compress_type == ZSTD_METHOD:
-                return _UNREADABLE
-            with archive.open("config.json") as member:
+                return None, _UNREADABLE
+            info = archive.getinfo("config.json")
+            if any(
+                other is not info and other.header_offset == info.header_offset
+                for other in archive.infolist()
+            ):
+                return _SHARED_CONFIG_HEADER, _UNREADABLE
+            if info.compress_type == ZSTD_METHOD:
+                return None, _UNREADABLE
+            with archive.open(info) as member:
                 raw = member.read(_MAX_CONFIG_BYTES + 1)
         if len(raw) > _MAX_CONFIG_BYTES:
-            return _OversizedConfig(raw[:_MAX_CONFIG_BYTES])
+            return None, _OversizedConfig(raw[:_MAX_CONFIG_BYTES])
         parsed: object = json.loads(raw)
     except (*ZIP_ERRORS, RecursionError):
-        return _UNREADABLE
+        return None, _UNREADABLE
     else:
-        return parsed
+        return None, parsed
