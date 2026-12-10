@@ -63,7 +63,9 @@ def read_garak(text: str, path: Path) -> ObservationRead:
     metadata = 0
     version: str | None = None
     recorded: datetime | None = None
-    for number, line in enumerate(text.splitlines(), start=1):
+    # JSON allows U+2028, U+2029 and U+0085 unescaped inside a string, and `splitlines` would
+    # cut a record there; a JSONL record ends only at a line feed.
+    for number, line in enumerate(text.split("\n"), start=1):
         stripped = line.strip()
         if not stripped:
             continue

@@ -254,7 +254,8 @@ with <code>kind: content</code>, so <code>sha256sum</code> on the file you kept 
 <h2 id="three-formats">Three formats</h2>
 <p>Detected from the file's structure rather than its name; <code>--producer</code> overrides.</p>
 <h3 id="garak">garak</h3>
-<p>A <code>*.report.jsonl</code> file. <code>eval</code> records are the verdicts.</p>
+<p>A <code>*.report.jsonl</code> file. <code>eval</code> records are the verdicts. A record ends at a line break
+(<code>LF</code>, <code>CRLF</code> or <code>CR</code>); <code>U+2028</code>, <code>U+2029</code> and <code>U+0085</code> inside a string do not end it.</p>
 <ul>
 <li><code>fails &gt; 0</code> → one claim, <code>failed</code>. A record from garak before 0.14 states <code>passed</code> and
 <code>total</code> instead; <code>total</code> counts passed and failed outputs, so the failures are the
