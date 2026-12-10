@@ -275,6 +275,14 @@ def _rearm_judges(registry: Registry, profile: Profile) -> JudgeMeters:
     return wire_config_evaluators(registry, profile, profile.budgets)
 
 
+def _refuse_an_unusable_interval(interval: float) -> None:
+    """Refuse an interval the wait between cycles could not keep, before anything is sent."""
+    try:
+        MonitorConfig(interval_seconds=interval)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="'--interval'") from exc
+
+
 def monitor(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is the command's surface
     url: UrlOption = None,
     model: ModelOption = None,
@@ -339,6 +347,7 @@ def monitor(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this i
     ] = [],  # noqa: B006 — typer builds the option from a literal default
 ) -> None:
     """Continuously sample a live endpoint and alert on new findings."""
+    _refuse_an_unusable_interval(interval)
     refuse_installed_reporter(reporter, MONITOR_REFUSAL)
     check_reporter_url(reporter)
     prof = resolve_profile(profile, preset)

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Read observation results files once.** When `--producer` was omitted, `guardana import-observations` read the file twice, so a rewrite between reads could make format detection use different bytes from the import and digest. A single read under the existing size ceiling now supplies the bytes for format detection, the digest and the import, with or without `--producer`. Gate exit codes, report fields and the digest format stay the same, and files that stay unchanged during the run produce the same results.
+- **Reject invalid `--interval` values in `guardana monitor` (#454).** The command rejects negative values, `NaN`, infinity, and values above `31536000` (365 days). It accepts finite values from `0` through `31536000` seconds, and `guardana.core.monitor.MonitorConfig` raises `ValueError` for the same values. Gate impact: a watch given an invalid interval now exits `3` (invalid usage) before sending any request. Before, it failed after its first cycle, usually with exit `5` ("internal error"), and a watch with `--max-cycles` `0` or `1`, which never waits, exited as its cycle did.
 
 ## [1.6.1] - 2026-12-08 — the tenth patch release
 

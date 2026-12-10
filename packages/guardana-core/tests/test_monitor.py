@@ -1,6 +1,9 @@
+import math
+
+import pytest
 from guardana.core.evaluator import Verdict
 from guardana.core.gate import GateOutcome
-from guardana.core.monitor import Alert, Monitor, MonitorConfig
+from guardana.core.monitor import MAX_INTERVAL_SECONDS, Alert, Monitor, MonitorConfig
 from guardana.core.profile import FailOn, Policy
 from guardana.core.report import CheckError, Evidence, Finding, ScanResult
 from guardana.core.report.skipped import SkippedRule, SkipReason
@@ -297,3 +300,17 @@ def test_an_alert_carries_the_gate_it_was_raised_on() -> None:
 
     assert alert.reason == "gate failed"
     assert alert.gate is GateOutcome.INDETERMINATE
+
+
+@pytest.mark.parametrize(
+    "seconds",
+    [-1.0, math.nan, math.inf, -math.inf, math.nextafter(MAX_INTERVAL_SECONDS, math.inf), 1e300],
+)
+def test_a_monitor_refuses_an_interval_it_cannot_wait(seconds: float) -> None:
+    with pytest.raises(ValueError, match="not a number of seconds a monitor can wait"):
+        MonitorConfig(interval_seconds=seconds)
+
+
+@pytest.mark.parametrize("seconds", [0, 0.0, 60.0, MAX_INTERVAL_SECONDS])
+def test_a_monitor_accepts_an_interval_from_zero_to_a_year(seconds: float) -> None:
+    assert MonitorConfig(interval_seconds=seconds).interval_seconds == seconds
