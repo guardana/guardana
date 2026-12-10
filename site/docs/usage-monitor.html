@@ -268,7 +268,7 @@
 <tr>
 <td><code>--interval FLOAT</code></td>
 <td><code>60.0</code></td>
-<td>Seconds between sampling cycles</td>
+<td>Seconds between sampling cycles. Accepts finite values from <code>0</code> through <code>31536000</code> (365 days). Values outside this range are refused with exit <code>3</code> before any request is sent.</td>
 </tr>
 <tr>
 <td><code>--max-cycles INTEGER</code></td>

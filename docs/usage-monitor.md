@@ -25,7 +25,7 @@ guardana monitor (--url <base-url> --model <name> | --target <scheme://locator>)
 | `--provider [openai\|ollama\|tgi]` | `openai` | Endpoint wire protocol — same meaning as on `probe`; any other name is refused (exit `3`) |
 | `--adapter PATH` | none | Adapter file for a guarded endpoint — same file and same refusals as on [`probe`](usage-probe.md#probing-a-guarded-endpoint); cannot be combined with `--provider` or `--api-key-env` |
 | `--system-prompt-file PATH` | none | File containing the system prompt already deployed in front of the model — same meaning as on `probe`; a file that cannot be read is refused (exit `3`) |
-| `--interval FLOAT` | `60.0` | Seconds between sampling cycles |
+| `--interval FLOAT` | `60.0` | Seconds between sampling cycles. Accepts finite values from `0` through `31536000` (365 days). Values outside this range are refused with exit `3` before any request is sent. |
 | `--max-cycles INTEGER` | none (run forever) | Stop after this many cycles — mainly for testing/demos |
 | `--concurrency INTEGER` | `4` | How many rules may query the model at once, per cycle — same meaning as on `probe` |
 | `--trials INTEGER` | `1` (or `trials:` in the profile) | Independent attempts per case in every cycle, for rules that grade a sampled reply — same meaning as on `probe`, see [`usage-probe.md`](usage-probe.md#repeated-trials). A cycle costs its requests times this |

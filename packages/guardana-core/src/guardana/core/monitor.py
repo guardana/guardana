@@ -1,3 +1,4 @@
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -44,12 +45,29 @@ failure one cycle proved stays proven whatever cut a later cycle short.
 """
 
 
+MAX_INTERVAL_SECONDS = 365 * 24 * 60 * 60
+"""The longest wait between cycles a monitor accepts: a year, far inside what a sleep can keep.
+
+A wait near the clock's range is not safe: where the sleep runs to an absolute deadline, the
+deadline overflows and the wait fails after the first cycle has already probed.
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class MonitorConfig:
     """How often to sample, and (in tests/CI) when to stop."""
 
     interval_seconds: float
     max_cycles: int | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse an interval the wait between cycles could not keep, before the first cycle."""
+        seconds = self.interval_seconds
+        if not (math.isfinite(seconds) and 0 <= seconds <= MAX_INTERVAL_SECONDS):
+            raise ValueError(
+                f"{seconds} is not a number of seconds a monitor can wait between cycles; give "
+                f"a finite value from 0 to {MAX_INTERVAL_SECONDS}"
+            )
 
 
 @dataclass(frozen=True, slots=True)

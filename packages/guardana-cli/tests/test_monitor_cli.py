@@ -1,4 +1,6 @@
 import io
+import math
+import re
 from collections.abc import Sequence
 from email.message import Message
 from pathlib import Path
@@ -14,6 +16,7 @@ from guardana.cli._probe_run import Connection, ProbeOutcome, run_probe
 from guardana.cli.exit_codes import ExitCode
 from guardana.cli.main import app
 from guardana.cli.monitor import run_monitor
+from guardana.core.monitor import MAX_INTERVAL_SECONDS
 from guardana.core.plugins import PluginMode, PluginTrust
 from guardana.core.profile import default_profile
 from guardana.core.registry import Registry
@@ -103,6 +106,75 @@ def test_monitor_unreachable_endpoint_exits_four(monkeypatch: pytest.MonkeyPatch
         )
 
     assert exc_info.value.exit_code == _ENDPOINT_UNREACHABLE
+
+
+class _CountedRefusals(RefusingTransport):
+    """A refusing model that counts every request it is sent."""
+
+    sent = 0
+
+    def send(
+        self, base_url: str, model: str, messages: Sequence[ChatMessage], api_key: str | None
+    ) -> str:
+        """Count the request, then refuse it."""
+        type(self).sent += 1
+        return super().send(base_url, model, messages, api_key)
+
+
+def _flat(text: str) -> str:
+    return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", text).split())
+
+
+_PAST_THE_CEILING = str(math.nextafter(MAX_INTERVAL_SECONDS, math.inf))
+
+
+@pytest.mark.parametrize("interval", ["-1", "nan", "inf", "-inf", _PAST_THE_CEILING, "1e300"])
+def test_monitor_refuses_an_interval_it_cannot_wait_before_sending_anything(
+    monkeypatch: pytest.MonkeyPatch, interval: str
+) -> None:
+    monkeypatch.setattr(_CountedRefusals, "sent", 0)
+    monkeypatch.setattr(endpoint_module, "transport_factory", _CountedRefusals)
+
+    result = runner.invoke(
+        app,
+        [
+            "monitor",
+            "--url",
+            "http://fake",
+            "--model",
+            "m",
+            "--max-cycles",
+            "1",
+            f"--interval={interval}",
+        ],
+    )
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "Invalid value for '--interval'" in _flat(result.output)
+    assert _CountedRefusals.sent == 0
+
+
+def _sent(monkeypatch: pytest.MonkeyPatch, *args: str) -> int:
+    monkeypatch.setattr(_CountedRefusals, "sent", 0)
+    monkeypatch.setattr(endpoint_module, "transport_factory", _CountedRefusals)
+    result = runner.invoke(app, ["monitor", "--url", "http://fake", "--model", "m", *args])
+    assert result.exit_code == ExitCode.OK, result.output
+    return _CountedRefusals.sent
+
+
+@pytest.mark.parametrize(
+    "interval", [(), ("--interval", str(MAX_INTERVAL_SECONDS))], ids=["default", "ceiling"]
+)
+def test_monitor_accepts_the_default_and_the_ceiling(
+    monkeypatch: pytest.MonkeyPatch, interval: tuple[str, ...]
+) -> None:
+    assert _sent(monkeypatch, "--max-cycles", "1", *interval) > 0
+
+
+def test_monitor_waits_a_zero_interval_and_samples_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    one = _sent(monkeypatch, "--max-cycles", "1", "--interval", "0")
+    assert one > 0
+    assert _sent(monkeypatch, "--max-cycles", "2", "--interval", "0") == 2 * one
 
 
 def test_monitor_command_bounded_run_reports_alert(monkeypatch: pytest.MonkeyPatch) -> None:
