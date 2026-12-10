@@ -24,6 +24,7 @@ from guardana.server.db.migrations import (
     read_state,
     roll_back,
 )
+from guardana.server.postgres_store import _PINNED_SOURCES, _UNPINNED_SOURCES
 from guardana.server.tenancy import create_organization, create_project
 
 _SHIPPED = load_migrations()
@@ -551,6 +552,70 @@ def test_the_unpinned_read_index_survives_the_environment_one(connection: DbConn
         names = {str(row[0]) for row in cursor.fetchall()}
     assert "submissions_project_received_idx" in names
     assert "submissions_project_environment_idx" in names
+
+
+_SOURCES_INDEX = "submissions_project_environment_source_idx"
+
+
+def _scanned_by(plan: object) -> set[str]:
+    """Every index a plan reads, or `"table"` for a node that scans the table itself."""
+    if isinstance(plan, list):
+        return set().union(*(_scanned_by(item) for item in plan))
+    if not isinstance(plan, dict):
+        return set()
+    node = plan.get("Node Type")
+    found = {"table"} if node in {"Seq Scan", "Bitmap Heap Scan"} else set()
+    if isinstance(plan.get("Index Name"), str):
+        found.add(plan["Index Name"])
+    return found.union(*(_scanned_by(value) for value in plan.values()))
+
+
+def _index_names(connection: DbConnection) -> set[str]:
+    with connection.cursor() as cursor:
+        cursor.execute("select indexname from pg_indexes where tablename = 'submissions'")
+        return {str(row[0]) for row in cursor.fetchall()}
+
+
+def test_the_source_index_leads_with_the_project_and_goes_with_its_rollback(
+    connection: DbConnection,
+) -> None:
+    apply_pending(connection)
+    with connection.cursor() as cursor:
+        cursor.execute("select indexdef from pg_indexes where indexname = %s", (_SOURCES_INDEX,))
+        row = cursor.fetchone()
+    assert row is not None
+    assert "(project_id, environment, source)" in str(row[0])
+
+    roll_back(connection, steps=1)
+
+    assert _SOURCES_INDEX not in _index_names(connection)
+    assert "submissions_project_source_idx" in _index_names(connection)
+
+
+@pytest.mark.parametrize(
+    ("environment", "index"),
+    [(None, "submissions_project_source_idx"), ("production", _SOURCES_INDEX)],
+)
+def test_each_step_of_a_source_listing_is_an_index_probe(
+    database_url: str, environment: str | None, index: str
+) -> None:
+    """The listing must cost what the sources do; a scan of the submissions would not."""
+    with psycopg.connect(database_url) as connection:
+        apply_pending(connection)
+        create_organization(connection, "acme", "Acme")
+        project = create_project(connection, "acme", "web", "Web").id
+    statement = _UNPINNED_SOURCES if environment is None else _PINNED_SOURCES
+
+    with psycopg.connect(database_url) as connection, connection.cursor() as cursor:
+        cursor.execute("set enable_seqscan = off")
+        cursor.execute(
+            f"explain (format json) {statement}",
+            {"project": project, "environment": environment, "limit": 10},
+        )
+        row = cursor.fetchone()
+    assert row is not None
+
+    assert _scanned_by(row[0]) == {index}
 
 
 _RUN_COLUMNS = frozenset(

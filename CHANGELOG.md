@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Add the opt-in `--require-run-digest` flag to `guardana grade` (#439).** Use it to grade a recording only when at least one saved run beside it records the exact same exchanges digest. If no saved run supplies a match, `grade` prints an error to stderr and exits `3` before grading, writing a report, or contacting a judge. Gate impact: none without the flag.
+- **Distinguish sources outside the collector stats window (#441).** The `/stats` response lists sources with only older submissions in `window.sources_outside`, so readers can distinguish them from sources that have never submitted, and sets `window.sources_outside_complete` to `false` when that list may be incomplete. The dashboard shows those sources below the counted ones and flags an incomplete list. After upgrading, run `guardana-collector migrate` to apply migration `0010`, which adds the index used to list sources for environment-pinned keys; `/readyz` returns `503` until then, and the index build blocks writes to stored submissions while it runs. A custom implementation of the collector's `Store` protocol passed to `create_app` must add `sources(scope, limit)`, which `/stats` calls. Gate impact: none (the change is limited to the collector's `/stats` response and dashboard).
 
 ### Changed
 
