@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from guardana.server import create_app
 from guardana.server.envelope import Submission
 from guardana.server.rule_catalog import rule_catalog
-from guardana.server.stats import STATS_WINDOW
+from guardana.server.stats import STATS_SOURCES, STATS_WINDOW
 from guardana.server.store import InMemoryStore, StoredSubmission
 from guardana.server.tenancy import TenantScope
 
@@ -88,17 +88,22 @@ def test_stats_reflects_stored_findings() -> None:
 
 
 class _RecordingStore(InMemoryStore):
-    """An in-memory store that remembers the bound every `records` call asked for."""
+    """An in-memory store that remembers the bound every read asked for."""
 
     def __init__(self) -> None:
         super().__init__()
         self.limits: list[int | None] = []
+        self.source_limits: list[int] = []
 
     def records(
         self, scope: TenantScope, source: str | None = None, limit: int | None = None
     ) -> list[StoredSubmission]:
         self.limits.append(limit)
         return super().records(scope, source, limit)
+
+    def sources(self, scope: TenantScope, limit: int) -> list[str]:
+        self.source_limits.append(limit)
+        return super().sources(scope, limit)
 
 
 def test_stats_never_asks_the_store_for_the_whole_history() -> None:
@@ -111,6 +116,8 @@ def test_stats_never_asks_the_store_for_the_whole_history() -> None:
 
     assert store.limits
     assert all(limit is not None and limit <= STATS_WINDOW + 1 for limit in store.limits)
+    assert store.source_limits
+    assert all(limit <= STATS_SOURCES + 1 for limit in store.source_limits)
 
 
 def test_stats_says_when_it_aggregated_only_the_newest_window() -> None:
@@ -124,8 +131,60 @@ def test_stats_says_when_it_aggregated_only_the_newest_window() -> None:
     body = client.get("/stats").json()
 
     assert body["totals"]["submissions"] == STATS_WINDOW
-    assert body["window"] == {"limit": STATS_WINDOW, "complete": False}
+    # One source more than `/stats` checks, so it cannot say none is missing.
+    assert body["window"] == {
+        "limit": STATS_WINDOW,
+        "complete": False,
+        "sources_outside": ["agent-0"],
+        "sources_outside_complete": False,
+    }
     assert "agent-0" not in {source["source"] for source in body["by_source"]}
+
+
+def test_stats_tells_a_source_with_only_older_runs_from_one_that_never_ran(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("guardana.server.app.STATS_WINDOW", 2)
+    store = InMemoryStore()
+    scope = TenantScope.unauthenticated()
+    for source in ("retired", "app", "app"):
+        store.add(scope, Submission(source=source, schema_version=5))
+    client = TestClient(create_app(store, dashboard=True, allow_unauthenticated=True))
+
+    body = client.get("/stats").json()
+
+    assert [source["source"] for source in body["by_source"]] == ["app"]
+    assert body["window"]["sources_outside"] == ["retired"]
+    assert "never-ran" not in body["window"]["sources_outside"]
+    assert body["window"]["sources_outside_complete"] is True
+
+
+def test_stats_says_when_it_stopped_checking_sources_at_its_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("guardana.server.app.STATS_WINDOW", 1)
+    monkeypatch.setattr("guardana.server.app.STATS_SOURCES", 2)
+    store = InMemoryStore()
+    scope = TenantScope.unauthenticated()
+    for source in ("a", "b", "c", "z"):
+        store.add(scope, Submission(source=source, schema_version=5))
+    client = TestClient(create_app(store, dashboard=True, allow_unauthenticated=True))
+
+    window = client.get("/stats").json()["window"]
+
+    assert window["sources_outside"] == ["a", "b"]
+    assert window["sources_outside_complete"] is False
+
+
+def test_the_page_lists_sources_with_only_older_runs_apart_from_counted_ones() -> None:
+    from guardana.server.dashboard import render_dashboard  # noqa: PLC0415
+
+    page = render_dashboard(30)
+
+    assert "renderSources(s.by_source, s.window)" in page
+    assert "w.sources_outside_complete === false" in page
+    assert "only older submissions</td>" in page
+    assert "more sources may hold only older submissions" in page
 
 
 def test_the_page_says_when_the_counts_cover_only_the_newest_window() -> None:

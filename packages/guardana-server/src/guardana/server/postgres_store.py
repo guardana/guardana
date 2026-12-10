@@ -140,6 +140,41 @@ def _deployment(row: tuple[Any, ...]) -> DeploymentIn | None:
     )
 
 
+# `rank` stops the recursion at `limit` itself, rather than relying on the outer query
+# reading only as many rows as it needs.
+_UNPINNED_SOURCES = """
+    with recursive found(source, rank) as (
+        (select source, 1 from submissions
+         where project_id = %(project)s
+         order by source limit 1)
+        union all
+        select (select later.source from submissions later
+                where later.project_id = %(project)s and later.source > found.source
+                order by later.source limit 1),
+               found.rank + 1
+        from found
+        where found.source is not null and found.rank < %(limit)s
+    )
+    select source from found where source is not null and rank <= %(limit)s
+"""
+_PINNED_SOURCES = """
+    with recursive found(source, rank) as (
+        (select source, 1 from submissions
+         where project_id = %(project)s and environment = %(environment)s
+         order by source limit 1)
+        union all
+        select (select later.source from submissions later
+                where later.project_id = %(project)s and later.environment = %(environment)s
+                      and later.source > found.source
+                order by later.source limit 1),
+               found.rank + 1
+        from found
+        where found.source is not null and found.rank < %(limit)s
+    )
+    select source from found where source is not null and rank <= %(limit)s
+"""
+
+
 class PostgresStore:
     """Keeps submissions in PostgreSQL. The durable half of the `Store` protocol.
 
@@ -394,6 +429,23 @@ class PostgresStore:
             rows = list(reversed(cursor.fetchall()))
             by_submission = self._findings_for(cursor, [int(row[0]) for row in rows])
         return [_record(row, by_submission.get(int(row[0]), {})) for row in rows]
+
+    def sources(self, scope: TenantScope, limit: int) -> list[str]:
+        """Return the first `limit` sources, by name, this tenant holds submissions from.
+
+        Each step asks an index for the next name after the last one, so the work grows
+        with the sources listed and never with the submissions behind them.
+        """
+        project = scope.require_project()
+        # Two statements rather than one `(%s is null or environment = %s)`: a plan
+        # prepared for either case must still step through the index that case needs.
+        statement = _UNPINNED_SOURCES if scope.environment is None else _PINNED_SOURCES
+        with self._connection() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                statement,
+                {"project": project, "environment": scope.environment, "limit": limit},
+            )
+            return [str(row[0]) for row in cursor.fetchall()]
 
     @staticmethod
     def _findings_for(

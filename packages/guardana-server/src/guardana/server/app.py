@@ -33,7 +33,12 @@ from guardana.server.security import (
     guard,
     require_authentication,
 )
-from guardana.server.stats import STATS_WINDOW, compute_stats
+from guardana.server.stats import (
+    STATS_SOURCES,
+    STATS_WINDOW,
+    compute_stats,
+    with_sources_outside,
+)
 from guardana.server.store import Added, ConflictingRunError, InMemoryStore, Store
 from guardana.server.tenancy import TenantScope, UnscopedQueryError
 from pydantic import BaseModel
@@ -406,10 +411,11 @@ def _mount_dashboard(
     """Add the read-only dashboard page and its aggregated `/stats` data endpoint.
 
     The page itself is static HTML and carries no findings; `/stats` aggregates the
-    tenant's newest `STATS_WINDOW` submissions, so that is where the key is
-    required. `reading` is FastAPI's `Depends` marker rather than an identity —
-    typed as such, because annotating a dependency marker as the value it
-    eventually produces reads as a lie to everybody except the type checker.
+    tenant's newest `STATS_WINDOW` submissions and names the sources it holds only
+    older ones from, so that is where the key is required. `reading` is FastAPI's
+    `Depends` marker rather than an identity — typed as such, because annotating a
+    dependency marker as the value it eventually produces reads as a lie to
+    everybody except the type checker.
     """
     page = render_dashboard(refresh_seconds)
     headers = dashboard_headers(page)
@@ -422,10 +428,15 @@ def _mount_dashboard(
 
     @app.get("/stats", **read_docs)
     def get_stats(identity: reading) -> dict[str, object]:  # type: ignore[valid-type]
-        # One past the window, so the answer can say whether older submissions
-        # were left out rather than presenting a capped aggregate as the whole.
-        held = store.records(_scope_of(identity), limit=STATS_WINDOW + 1)
-        return asdict(compute_stats(held, window=STATS_WINDOW))
+        scope = _scope_of(identity)
+        # One past each bound, so the answer can say what it left out rather than
+        # presenting a capped aggregate as the whole. Sources are listed first: a
+        # source whose first run lands between the reads is then counted in the
+        # window, never reported as holding only older submissions.
+        sources = store.sources(scope, limit=STATS_SOURCES + 1)
+        held = store.records(scope, limit=STATS_WINDOW + 1)
+        stats = compute_stats(held, window=STATS_WINDOW)
+        return asdict(with_sources_outside(stats, sources, STATS_SOURCES))
 
     @app.get("/catalog")
     def get_catalog() -> dict[str, dict[str, str]]:

@@ -138,6 +138,14 @@ class Store(Protocol):
         """Return this tenant's submissions with their receive time — raw data for stats."""
         raise NotImplementedError
 
+    def sources(self, scope: TenantScope, limit: int) -> list[str]:
+        """Return the first `limit` sources, by name, this tenant holds submissions from.
+
+        Bounded like `submissions`, and for the same reason: a durable store's history
+        has no upper size, so the listing must cost what the sources do, not the runs.
+        """
+        raise NotImplementedError
+
 
 class InMemoryStore:
     """Default `Store`: keeps the most recent submissions for the process lifetime.
@@ -220,6 +228,10 @@ class InMemoryStore:
         if source is not None:
             held = [record for record in held if record.submission.source == source]
         return held if limit is None else held[-limit:]
+
+    def sources(self, scope: TenantScope, limit: int) -> list[str]:
+        """Return the first `limit` sources, by name, this tenant holds submissions from."""
+        return sorted({record.submission.source for record in self._snapshot(scope)})[:limit]
 
     def _snapshot(self, scope: TenantScope) -> list[StoredSubmission]:
         with self._lock:
