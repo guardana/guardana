@@ -32,7 +32,7 @@ guardana monitor (--url <base-url> --model <name> | --target <scheme://locator>)
 | `--profile PATH` | none (built-in default profile) | Path to a `guardana.yaml` policy file |
 | `--preset [ci\|pre-training\|monitor\|release]` | none | Named policy preset (mutually exclusive with `--profile`); `--preset monitor` fails on HIGH **and** on inconclusive — see [`profiles.md`](profiles.md#named-presets---preset) |
 | `--rules PATH` | none | Directory or file of custom YAML rules; repeatable. Combined with the profile's `rules.paths` — see [`writing-rules.md`](writing-rules.md). A malformed rule file is a warning, never an abort. |
-| `--reporter TEXT` | none | Forward each **alert's** findings to a collector, e.g. `server://https://collector.example.com`; an [installed reporter](outputs.md) needs a saved run, so `<name>://` is refused with exit `3` |
+| `--reporter TEXT` | none | Forward each **alert's** findings and the gate the watch reached for its cycle to a collector, e.g. `server://https://collector.example.com`; an [installed reporter](outputs.md) needs a saved run, so `<name>://` is refused with exit `3` |
 | `--ai-system TEXT` | none | Which AI system this watch verifies, e.g. `support-agent`, sent with each forwarded alert. Never guessed. |
 | `--environment TEXT` | none | Where it runs, e.g. `production`. Never guessed from a branch name. |
 | `--deployment-id TEXT` | none | Which version of it, if you have an identifier. |
@@ -161,6 +161,12 @@ needs `plant_system_prompt` is not among the skipped rules:
 guardana monitor --url http://localhost:11434 --model llama3 --reporter server://https://collector.example.com
 ```
 
+With `--reporter`, each alert is sent as it fires with its findings, its cycle's `run`
+block and a source tag of `<url>#<model>` or the target's reference when `--target` is
+used. The block's gate is the worse of the cycle's own gate, which the printed alert
+shows, and its comparison with the first cycle, the pair a bounded watch's exit code
+counts. The collector's `/stats` counts each alert under that gate in `by_gate`.
+
 ## Trying it without a live model
 
 `monitor` needs a running OpenAI-compatible endpoint — if `--url` is
@@ -175,6 +181,3 @@ guardana monitor --url http://localhost:11434 --model llama3 --max-cycles 1
 
 Any other OpenAI-compatible local server (vLLM, HF-TGI, LM Studio, etc.)
 works the same way — just point `--url`/`--model` at it.
-
-Each alert's `ScanResult` is submitted to the collector as it fires, tagged
-with `<url>#<model>` as the source.

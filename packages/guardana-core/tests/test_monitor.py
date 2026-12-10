@@ -1,4 +1,5 @@
 import math
+from datetime import UTC, datetime
 
 import pytest
 from guardana.core.evaluator import Verdict
@@ -314,3 +315,43 @@ def test_a_monitor_refuses_an_interval_it_cannot_wait(seconds: float) -> None:
 @pytest.mark.parametrize("seconds", [0, 0.0, 60.0, MAX_INTERVAL_SECONDS])
 def test_a_monitor_accepts_an_interval_from_zero_to_a_year(seconds: float) -> None:
     assert MonitorConfig(interval_seconds=seconds).interval_seconds == seconds
+
+
+def test_an_alert_says_when_the_cycle_it_was_raised_on_began() -> None:
+    scanned: list[datetime] = []
+
+    def scan() -> ScanResult:
+        scanned.append(datetime.now(UTC))
+        return _result(Severity.HIGH)
+
+    alerts: list[Alert] = []
+    Monitor(scan=scan, policy=Policy(), config=MonitorConfig(interval_seconds=0, max_cycles=2)).run(
+        alerts.append, sleep=lambda _s: None
+    )
+
+    first, second = alerts
+    assert (first.gate, second.gate) == (GateOutcome.FAIL, GateOutcome.FAIL)
+    assert first.started_at is not None
+    assert first.started_at <= scanned[0]
+    assert second.started_at is not None
+    assert scanned[0] <= second.started_at <= scanned[1]
+
+
+def test_an_alert_the_comparison_raised_carries_the_verdict_the_watch_counts() -> None:
+    lost = _watch(
+        _cycle(ran=("guardana.ep.watched", "guardana.ep.other", _STEADY)),
+        _cycle(ran=("guardana.ep.watched", _STEADY)),
+        policy=_lenient(),
+    )
+    incomparable = _watch(
+        _cycle(ran=("guardana.ep.watched",)),
+        _cycle(ran=("guardana.ep.somethingelse",)),
+        policy=_lenient(),
+    )
+    below_the_bar = _watch(_cycle(), _cycle(severity=Severity.LOW), policy=_lenient())
+
+    assert [(a.gate, a.verdict) for a in lost] == [(GateOutcome.PASS, GateOutcome.FAIL)]
+    assert [(a.gate, a.verdict) for a in incomparable] == [
+        (GateOutcome.PASS, GateOutcome.INDETERMINATE)
+    ]
+    assert [(a.gate, a.verdict) for a in below_the_bar] == [(GateOutcome.PASS, GateOutcome.PASS)]
