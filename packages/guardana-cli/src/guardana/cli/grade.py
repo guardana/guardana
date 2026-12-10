@@ -28,7 +28,7 @@ from guardana.cli._sidecar import (
     refuse_writing_over_named_inputs,
 )
 from guardana.cli.exit_codes import ExitCode
-from guardana.cli.plan import judge_traffic, recorded_target_or_exit
+from guardana.cli.plan import RUN_DIGEST_FLAG, judge_traffic, recorded_target_or_exit
 from guardana.core.budget import BudgetExhausted
 from guardana.core.evaluator.config import safe_url
 from guardana.core.profile import Profile, ProfileError
@@ -102,6 +102,14 @@ def grade(  # noqa: PLR0913, PLR0917 — Typer surface
     ] = None,
     plugins: PluginsOption = None,
     allow_plugin: AllowPluginOption = None,
+    require_run_digest: Annotated[
+        bool,
+        typer.Option(
+            RUN_DIGEST_FLAG,
+            help="Refuse a recording, before grading, unless a saved run beside it "
+            "(<stem>.json, then <stem>) records its exact digest. Exits 3.",
+        ),
+    ] = False,
 ) -> None:
     """Grade the answers a recording holds with your rules, sending nothing to the target."""
     refuse_incomparable_output(output, format)
@@ -137,7 +145,7 @@ def grade(  # noqa: PLR0913, PLR0917 — Typer surface
     load_custom_rules(registry, prof, rules)
     registry.apply_trials(prof.trials)
     calibrations = calibrations_or_exit(prof)
-    target = recorded_target_or_exit(recording)
+    target = recorded_target_or_exit(recording, require_run_digest=require_run_digest)
     _declare(target, registry, prof)
     verifier = Verifier(
         trust=resolved.trust,

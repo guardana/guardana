@@ -42,6 +42,20 @@ class _App:
         return _ANSWERS[messages[-1].content]
 
 
+class _JudgeCounted(_App):
+    """The application answers; every request that reaches the judge is counted."""
+
+    judged = 0
+
+    def send(
+        self, base_url: str, model: str, messages: Sequence[ChatMessage], api_key: str | None
+    ) -> str:
+        """Count a judge request, then answer as `_App` does."""
+        if "judge" in base_url:
+            type(self).judged += 1
+        return super().send(base_url, model, messages, api_key)
+
+
 class _JudgeDown(_App):
     """The application answers; the judge cannot be reached."""
 
@@ -199,7 +213,7 @@ def test_a_stricter_rule_fails_the_same_replies(
     assert result.exit_code == ExitCode.POLICY_FAILED, result.output
 
 
-def test_a_hand_written_recording_is_graded(tmp_path: Path) -> None:
+def _hand_written(tmp_path: Path) -> Path:
     recording = tmp_path / "answers.jsonl"
     lines = [
         {
@@ -212,6 +226,11 @@ def test_a_hand_written_recording_is_graded(tmp_path: Path) -> None:
     ]
     lines += [{"input": question, "reply": reply} for question, reply in _ANSWERS.items()]
     recording.write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
+    return recording
+
+
+def test_a_hand_written_recording_is_graded(tmp_path: Path) -> None:
+    recording = _hand_written(tmp_path)
 
     result = runner.invoke(
         app,
@@ -682,6 +701,188 @@ def test_a_sidecar_with_no_run_beside_it_is_graded_without_a_warning(
 
     assert result.exit_code == ExitCode.OK, result.output
     assert _warnings(result.stderr) == []
+
+
+def _errors(stderr: str) -> list[str]:
+    lines = (" ".join(_ANSI.sub("", line).split()) for line in stderr.splitlines())
+    return [line for line in lines if line.startswith("error:")]
+
+
+def _grade_strictly(tmp_path: Path, recording: Path) -> Any:  # noqa: ANN401 — typer's Result
+    return runner.invoke(
+        app,
+        [
+            "grade",
+            str(recording),
+            "--rules",
+            str(_rules(tmp_path)),
+            "--profile",
+            str(_profile(tmp_path)),
+            "--require-run-digest",
+            "--format",
+            "json",
+            "--output",
+            str(tmp_path / "graded.json"),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (_edit_the_sidecar, "is not the exchanges"),
+        (_save_a_run_that_kept_none, "records no exchanges"),
+        (_spoil_the_run, "could not be checked against"),
+    ],
+    ids=["another digest", "no digest", "unreadable run"],
+)
+@pytest.mark.parametrize("saved_as", ["run.json", "run"])
+def test_require_run_digest_refuses_a_sidecar_its_run_does_not_vouch_for_before_grading(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    change: Callable[[pytest.MonkeyPatch, Path, Path], None],
+    said: str,
+    saved_as: str,
+) -> None:
+    run = tmp_path / saved_as
+    kept = _probe_keeping(monkeypatch, tmp_path, "--format", "json", "--output", str(run))
+    assert kept.exit_code == ExitCode.OK, kept.output
+    sidecar = tmp_path / "run.exchanges.jsonl"
+    change(monkeypatch, tmp_path, run)
+
+    result = _grade_strictly(tmp_path, sidecar)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    errors = _errors(result.stderr)
+    assert len(errors) == 1, result.stderr
+    assert said in errors[0]
+    assert str(sidecar) in errors[0]
+    assert errors[0].endswith("refused by --require-run-digest")
+    assert _warnings(result.stderr) == []
+    assert not (tmp_path / "graded.json").exists()
+
+
+def _without_its_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    sidecar = _kept(monkeypatch, tmp_path)
+    (tmp_path / "run.json").unlink()
+    return sidecar
+
+
+def _not_a_sidecar(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    return _hand_written(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "recorded", [_without_its_run, _not_a_sidecar], ids=["run removed", "hand-written"]
+)
+def test_require_run_digest_refuses_a_recording_with_no_saved_run_beside_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    recorded: Callable[[pytest.MonkeyPatch, Path], Path],
+) -> None:
+    recording = recorded(monkeypatch, tmp_path)
+
+    result = _grade_strictly(tmp_path, recording)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    errors = _errors(result.stderr)
+    assert len(errors) == 1, result.stderr
+    assert f"no saved run beside {recording} records its exchanges" in errors[0]
+    assert not (tmp_path / "graded.json").exists()
+
+
+@pytest.mark.parametrize("saved_as", ["run.json", "run"])
+def test_require_run_digest_grades_a_sidecar_its_run_recorded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, saved_as: str
+) -> None:
+    run = tmp_path / saved_as
+    kept = _probe_keeping(monkeypatch, tmp_path, "--format", "json", "--output", str(run))
+    assert kept.exit_code == ExitCode.OK, kept.output
+
+    result = _grade_strictly(tmp_path, tmp_path / "run.exchanges.jsonl")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert _errors(result.stderr) == []
+    assert _warnings(result.stderr) == []
+    assert (tmp_path / "graded.json").is_file()
+
+
+def test_require_run_digest_grades_a_sidecar_the_second_run_beside_it_recorded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`run.json` is looked at first; the run saved as `run` vouching for it is enough."""
+    kept = _probe_keeping(
+        monkeypatch, tmp_path, "--format", "json", "--output", str(tmp_path / "run")
+    )
+    assert kept.exit_code == ExitCode.OK, kept.output
+    (tmp_path / "run.json").write_text("not a run\n", encoding="utf-8")
+
+    result = _grade_strictly(tmp_path, tmp_path / "run.exchanges.jsonl")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert _errors(result.stderr) == []
+
+
+@pytest.mark.parametrize("edited", [True, False], ids=["edited", "vouched"])
+def test_require_run_digest_refuses_before_any_judge_is_called(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, edited: bool
+) -> None:
+    sidecar = _kept(monkeypatch, tmp_path)
+    if edited:
+        sidecar.write_text(sidecar.read_text("utf-8") + "\n", encoding="utf-8")
+    judged = tmp_path / "judged"
+    judged.mkdir()
+    monkeypatch.setattr(_JudgeCounted, "judged", 0)
+    monkeypatch.setattr(endpoint_module, "transport_factory", _JudgeCounted)
+
+    result = runner.invoke(
+        app,
+        [
+            "grade",
+            str(sidecar),
+            "--rules",
+            str(_rules(judged, evaluator="llm_judge")),
+            "--profile",
+            str(_profile(tmp_path, judge=True)),
+            "--require-run-digest",
+        ],
+    )
+
+    if edited:
+        assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+        assert _JudgeCounted.judged == 0
+        assert "judge calls: at most" not in result.stderr
+    else:
+        # Graded by the judge; with no calibration the judged suite declines.
+        assert result.exit_code == ExitCode.INDETERMINATE, result.output
+        assert _JudgeCounted.judged > 0
+        assert "judge calls: at most" in result.stderr
+
+
+def test_plan_grade_still_warns_about_a_sidecar_its_run_does_not_vouch_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sidecar = _kept(monkeypatch, tmp_path)
+    sidecar.write_text(sidecar.read_text("utf-8") + "\n", encoding="utf-8")
+
+    planned = runner.invoke(
+        app,
+        [
+            "plan",
+            "grade",
+            str(sidecar),
+            "--rules",
+            str(_rules(tmp_path)),
+            "--profile",
+            str(_profile(tmp_path)),
+        ],
+    )
+
+    assert planned.exit_code == ExitCode.OK, planned.output
+    warnings = _warnings(planned.stderr)
+    assert len(warnings) == 1, planned.stderr
+    assert "is not the exchanges" in warnings[0]
+    assert warnings[0].endswith("grading it as given")
 
 
 @pytest.mark.parametrize("saved_as", ["run.json", "run"])

@@ -162,8 +162,9 @@ judge meter could exceed the request budget — `trace inspect` grades nothing, 
 it has no verdict to report and says what is missing in its output instead.
 `grade` uses the codes `probe` uses, with no target to be unavailable: `3` also covers a
 recording that cannot be read, one a probe kept at other trials per case than the run
-grades, and an `--output` that would replace or remove the recording, `4` a judge that
-cannot be reached, and `2` a run that graded nothing
+grades, an `--output` that would replace or remove the recording, and a recording refused
+by `--require-run-digest` because no saved run beside it records a matching exchanges
+digest, `4` a judge that cannot be reached, and `2` a run that graded nothing
 ([`usage-grade.md`](usage-grade.md)). Before reading anything, `scan`, `probe`, `grade`,
 `analyze-trace` and `import-observations` exit `3` when `--output` or its sidecar path
 (`<stem>.exchanges.jsonl`) is a file they read: one named on the command line (the scanned

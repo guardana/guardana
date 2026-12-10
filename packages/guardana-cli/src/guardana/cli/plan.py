@@ -58,7 +58,7 @@ from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._run_meta import calibrations_or_exit
 from guardana.cli._safety_flags import parse_impact
-from guardana.cli._sidecar import warn_unless_its_run_recorded
+from guardana.cli._sidecar import refusal_unless_its_run_recorded, warn_unless_its_run_recorded
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted, Budgets
@@ -86,6 +86,9 @@ from guardana.core.target.recorded import RecordedTarget
 from guardana.core.verify import RecordingRefusedError, refuse_other_trials
 
 PLAN_SCHEMA_VERSION = 4
+
+RUN_DIGEST_FLAG = "--require-run-digest"
+"""The `grade` flag that refuses a recording no saved run beside it vouches for."""
 
 plan_app = typer.Typer(
     help="Estimate what a run would cost, without sending a single request.",
@@ -742,18 +745,23 @@ def _retries_per_request(target: Target) -> int:
     return RETRIES_PER_REQUEST if isinstance(endpoint, EndpointTarget) else 0
 
 
-def recorded_target_or_exit(path: Path) -> RecordedTarget:
+def recorded_target_or_exit(path: Path, *, require_run_digest: bool = False) -> RecordedTarget:
     """Read a recording into a target, or exit `3` naming what makes it unreadable.
 
     A probe's sidecar whose run beside it records other exchanges, or none, is read with
-    a warning.
+    a warning. With `require_run_digest` it exits `3` instead, as it does for a recording
+    with no saved run beside it.
     """
     try:
         recording = read_recording(path)
     except RecordingError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
-    warn_unless_its_run_recorded(path, recording)
+    if not require_run_digest:
+        warn_unless_its_run_recorded(path, recording)
+    elif (refusal := refusal_unless_its_run_recorded(path, recording)) is not None:
+        typer.echo(f"error: {refusal}; refused by {RUN_DIGEST_FLAG}", err=True)
+        raise typer.Exit(code=ExitCode.INVALID_USAGE)
     return RecordedTarget(recording)
 
 

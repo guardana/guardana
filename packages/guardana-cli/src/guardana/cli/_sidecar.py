@@ -123,11 +123,31 @@ def warn_unless_its_run_recorded(path: Path, recording: Recording) -> None:
     is named. A warning and never a refusal: the recording is graded as given, and one with
     no run beside it is read as any recording is.
     """
-    read = recording.digest
-    digest = read.digest if read is not None else "not digested"
-    problems = [_problem(path, run, digest) for run in runs_beside(path)]
+    problems = _problems(path, recording)
     if problems and all(problem is not None for problem in problems):
         _warn(str(problems[0]))
+
+
+def refusal_unless_its_run_recorded(path: Path, recording: Recording) -> str | None:
+    """Say why no saved run beside `path` vouches for its exchanges, or None when one does.
+
+    Unlike the warning, a recording with no run beside it is refused as well: the check was
+    asked for, and nothing it could compare against is there.
+    """
+    problems = _problems(path, recording)
+    if not problems:
+        return (
+            f"no saved run beside {path} records its exchanges; a probe keeps them in "
+            f"<stem>.exchanges.jsonl beside the run it saved as <stem>.json or <stem>"
+        )
+    return None if None in problems else problems[0]
+
+
+def _problems(path: Path, recording: Recording) -> list[str | None]:
+    """Say, for each saved run beside `path`, why it does not vouch for the recording."""
+    read = recording.digest
+    digest = read.digest if read is not None else "not digested"
+    return [_problem(path, run, digest) for run in runs_beside(path)]
 
 
 def _problem(path: Path, run: Path, digest: str) -> str | None:
