@@ -213,12 +213,16 @@ instead. [`guardana scan`](usage-scan.md) lists every bound.
 
 Archive link resolution does not account for file systems that ignore case. A link to
 `P.TXT` can open `p.txt` after extraction on such a file system, while the rule misses
-that target in the archive. Targets outside the archive remain unread. An archive nested
-under an archive name remains unopened. OCI image layouts and `docker save` tars hold
-suffixless tar blobs, which the rule reports as nested archives not scanned (exit `2`).
-Exclude affected archives with `rules.paths_exclude` (the target's `.guardanaignore`
-cannot exclude an archive), or scan the directory they unpack to instead. [`guardana
-scan`](usage-scan.md) lists every bound.
+that target in the archive. Targets outside the archive remain unread. A nested archive
+under an archive name, such as `inner.zip` or `inner.tar.gz`, stays unopened, and
+`guardana scan` can exit `0` without reporting that its contents went unscanned. A
+nested archive under a model name, or under a name judged by content that is not an
+archive name, such as a suffixless name, is a coverage shortfall (exit `2`). OCI image
+layouts and `docker save` tars hold suffixless tar blobs, which the rule reports as
+nested archives not scanned (exit `2`). Exclude affected archives with
+`rules.paths_exclude` (the target's `.guardanaignore` cannot exclude an archive), or
+scan the directory they unpack to instead. [`guardana scan`](usage-scan.md) lists every
+bound.
 
 ### Zstandard-compressed files are not decompressed
 

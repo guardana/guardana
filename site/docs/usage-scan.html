@@ -717,9 +717,15 @@ parsing as a pickle at the end of the block, an array or an archive. Under archi
 reads on only for pickles. It decompresses supported streams and clears those whose first 4,096
 decompressed bytes are plainly data without spending the decompression budget. First blocks
 judged by content and compressed members spend the archive's opcode budget. Budget exhaustion
-reports the archive as unscanned (exit <code>2</code>). Nested archives, zstd streams under names judged by
-content, unreadable judged zip members and sparse tar members the rule tries to read are
-coverage shortfalls.</p>
+reports the archive as unscanned (exit <code>2</code>). Under names judged by content other than archive
+names, nested archives and zstd streams are coverage shortfalls (exit <code>2</code>), and so are nested
+archives under model names, unreadable judged <code>zip</code> members and sparse <code>tar</code> members the rule
+tries to read. Exclude such an archive with <code>rules.paths_exclude</code> (the target's
+<code>.guardanaignore</code> cannot exclude an archive) or scan the directory it unpacks to. Under archive
+names (<code>.zip</code>, <code>.tar</code>, <code>.tar.gz</code>, <code>.tgz</code>, <code>.tar.bz2</code>, <code>.tbz2</code>, <code>.tbz</code>, <code>.tar.xz</code>, <code>.txz</code>,
+<code>.tar.zst</code>, <code>.tar.zstd</code> and <code>.tzst</code>), a nested archive is never opened, so a pickle inside it is
+not read and the scan can exit <code>0</code> without reporting the gap; scan the directory the archive
+unpacks to instead.</p>
 <p>The rule checks the targets that archive readers and extraction tools open under the link's
 name. Tar links and linked directories are resolved once per archive. Compressed tars are read
 once forward, so a link can have a coverage shortfall if it needs an earlier target that started
