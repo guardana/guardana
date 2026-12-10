@@ -322,9 +322,11 @@ def update(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is
     somebody makes rather than something an update does on their behalf.
 
     A waiver is removed only when this run could have reported its finding: its rule
-    ran and, for a file run, its file was listed or, when a path was scanned, no longer
-    exists under that path. Any other waiver is kept and named, because a check that
-    did not look cannot say the finding is gone.
+    ran without reporting its file as unverified and, for a file run, its file was
+    listed or, when a path was scanned, no longer exists under that path. A waiver that
+    names no location stays while its rule reports any file as unverified. Any other
+    waiver is kept and named, because a check that did not look cannot say the finding
+    is gone.
     """
     if target is not None and path is not None:
         raise typer.BadParameter("pass either a path or --target, not both")
@@ -454,10 +456,9 @@ def _not_examined(waiver: Waiver, result: ScanResult, root: Path | None) -> str 
 
     `root` is the path a path run scanned, and None for a `--target` run.
     """
-    if not waiver.rule:
-        return "it names no rule, so no run can show its finding is gone"
-    if waiver.rule not in result.rules_run:
-        return f"{waiver.rule} did not run"
+    why = _rule_could_not_say(waiver, result)
+    if why is not None:
+        return why
     if result.scope is None or not waiver.location:
         return None
     heads = [split_ref(location)[0].split("#", 1)[0] for location in _locations(waiver)]
@@ -467,6 +468,36 @@ def _not_examined(waiver: Waiver, result: ScanResult, root: Path | None) -> str 
     if _deleted_from(waiver, root) is not None:
         return None
     return f"this run did not list {heads[0]}"
+
+
+def _rule_could_not_say(waiver: Waiver, result: ScanResult) -> str | None:
+    """Say why `waiver`'s rule could not have shown its finding gone, or None when it could."""
+    if not waiver.rule:
+        return "it names no rule, so no run can show its finding is gone"
+    if waiver.rule not in result.rules_run:
+        return f"{waiver.rule} did not run"
+    unread = _left_unverified(waiver, result)
+    return None if unread is None else f"{waiver.rule} reported {unread} as unverified"
+
+
+def _left_unverified(waiver: Waiver, result: ScanResult) -> str | None:
+    """Return a ref `waiver`'s rule reported as unverified where its finding may be, else None.
+
+    A waiver that names no location may be about any of them, and one inside a reported
+    file, such as an archive member, is as unread as the file.
+    """
+    unread = [
+        split_ref(f.target_ref)[0].split("#", 1)[0]
+        for f in result.unverified
+        if f.rule_id == waiver.rule
+    ]
+    if not waiver.location:
+        return unread[0] if unread else None
+    heads = [split_ref(location)[0].split("#", 1)[0] for location in _locations(waiver)]
+    return next(
+        (ref for ref in unread for head in heads if head == ref or head.startswith(f"{ref}:")),
+        None,
+    )
 
 
 def _deleted_from(waiver: Waiver, root: Path | None) -> str | None:
