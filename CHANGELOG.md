@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`guardana.testing.assert_target_conforms` reports when the suffix-case check has no files to sample (#438).** When `iter_files()` lists no file with a suffix, the helper emits a `UserWarning` or includes the same message as a note in `TargetContractError` if the target fails the contract. Gate impact: suites using `-W error` or pytest's `filterwarnings = error` may now fail on otherwise conforming targets that list no file with a suffix.
 
+- **Update the development dependency `hypothesis`.** In `uv.lock`, `hypothesis` moves from `6.170.27` to `6.170.29`. The workspace's `dev` dependency group in `pyproject.toml` now requires `hypothesis>=6.170.29`. No Guardana distribution depends on `hypothesis` at runtime, and neither `deploy/docker/cli-requirements.txt` nor `deploy/docker/collector-requirements.txt` changes. No package is added to or removed from `uv.lock`. This update came from Dependabot pull request #434. `typer` stays at `0.27.3` because `0.29` requires `pydantic`, which would add five packages to every `guardana-cli` install and to the CLI image, so #427 stays open. Gate impact: none.
+
 ### Fixed
 
 - **Read observation results files once.** When `--producer` was omitted, `guardana import-observations` read the file twice, so a rewrite between reads could make format detection use different bytes from the import and digest. A single read under the existing size ceiling now supplies the bytes for format detection, the digest and the import, with or without `--producer`. Gate exit codes, report fields and the digest format stay the same, and files that stay unchanged during the run produce the same results.
