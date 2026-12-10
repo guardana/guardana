@@ -67,7 +67,8 @@ Detected from the file's structure rather than its name; `--producer` overrides.
 
 ### garak
 
-A `*.report.jsonl` file. `eval` records are the verdicts.
+A `*.report.jsonl` file. `eval` records are the verdicts. A record ends at a line break
+(`LF`, `CRLF` or `CR`); `U+2028`, `U+2029` and `U+0085` inside a string do not end it.
 
 - `fails > 0` → one claim, `failed`. A record from garak before 0.14 states `passed` and
   `total` instead; `total` counts passed and failed outputs, so the failures are the

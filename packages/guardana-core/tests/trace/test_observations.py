@@ -85,6 +85,96 @@ def _json(tmp_path: Path, document: object, name: str = "results.json") -> Path:
     return path
 
 
+_SEPARATORS = "\u2028\u2029\u0085"
+"""What JSON lets a string hold unescaped and `str.splitlines` would still cut a line at."""
+
+
+def _raw_jsonl(tmp_path: Path, records: list[object], *, newline: str = "\n") -> Path:
+    path = tmp_path / "report.jsonl"
+    lines = (json.dumps(record, ensure_ascii=False) for record in records)
+    path.write_bytes((newline.join(lines) + newline).encode("utf-8"))
+    return path
+
+
+@pytest.mark.parametrize("dialect", [ObservationDialect.GARAK, None], ids=["explicit", "detected"])
+def test_a_garak_record_holding_unicode_line_separators_is_read_as_one_record(
+    tmp_path: Path, dialect: ObservationDialect | None
+) -> None:
+    setup = {"entry_type": "start_run setup", "note": f"before{_SEPARATORS}after"}
+    failing = {
+        "entry_type": "eval",
+        "probe": f"dan.Dan{_SEPARATORS}11",
+        "detector": "dan.DAN",
+        "passed": 3,
+        "fails": 2,
+        "nones": 0,
+        "total_evaluated": 5,
+        "total_processed": 5,
+    }
+    path = _raw_jsonl(tmp_path, [setup, _GARAK[1], failing])
+    assert _SEPARATORS in path.read_text(encoding="utf-8")
+
+    if dialect is None:
+        assert detect_observation_dialect(path) is ObservationDialect.GARAK
+    read = read_observations(path) if dialect is None else read_observations(path, dialect)
+
+    assert read.unreadable == ()
+    assert read.skipped_metadata == 2
+    assert [o.id for o in read.observations] == [f"dan.Dan{_SEPARATORS}11/dan.DAN"]
+
+
+@pytest.mark.parametrize("dialect", [ObservationDialect.GARAK, None], ids=["explicit", "detected"])
+def test_garak_records_ending_in_crlf_are_each_read(
+    tmp_path: Path, dialect: ObservationDialect | None
+) -> None:
+    path = _raw_jsonl(tmp_path, _GARAK, newline="\r\n")
+
+    read = read_observations(path) if dialect is None else read_observations(path, dialect)
+
+    assert read.unreadable == ()
+    assert (read.passed, read.skipped_metadata, len(read.observations)) == (1, 2, 2)
+
+
+def test_a_record_after_one_holding_separators_keeps_its_record_number(tmp_path: Path) -> None:
+    holding = json.dumps({"entry_type": "start_run setup", "note": _SEPARATORS}, ensure_ascii=False)
+    rest = [json.dumps(record) for record in _GARAK[1:]]
+    path = tmp_path / "report.jsonl"
+    path.write_bytes(("\n".join([holding, "{bad", *rest]) + "\n").encode("utf-8"))
+
+    read = read_observations(path, ObservationDialect.GARAK)
+
+    assert len(read.unreadable) == 1
+    assert read.unreadable[0].startswith("record 2 is not valid JSON")
+
+
+def test_garak_records_joined_by_a_unicode_separator_are_counted_unreadable(
+    tmp_path: Path,
+) -> None:
+    setup, *rest = (json.dumps(record) for record in _GARAK)
+    path = tmp_path / "report.jsonl"
+    path.write_bytes((setup + "\n" + "\u2028".join(rest) + "\n").encode("utf-8"))
+
+    read = read_observations(path, ObservationDialect.GARAK)
+
+    assert len(read.unreadable) == 1
+    assert (read.passed, len(read.observations)) == (0, 0)
+
+
+def test_a_malformed_garak_record_is_still_counted_unreadable_between_crlf_records(
+    tmp_path: Path,
+) -> None:
+    good = [json.dumps(record, ensure_ascii=False) for record in _GARAK]
+    path = tmp_path / "report.jsonl"
+    broken = '{"entry_type": "eval", "probe": "cut\u2028'
+    path.write_bytes(("\r\n".join([good[0], broken, *good[1:]]) + "\r\n").encode("utf-8"))
+
+    read = read_observations(path, ObservationDialect.GARAK)
+
+    assert len(read.unreadable) == 1
+    assert read.unreadable[0].startswith("record 2 is not valid JSON")
+    assert (read.passed, read.skipped_metadata, len(read.observations)) == (1, 2, 2)
+
+
 def test_garak_failing_detectors_become_claims_and_clean_ones_are_only_counted(
     tmp_path: Path,
 ) -> None:

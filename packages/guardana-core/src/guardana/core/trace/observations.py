@@ -200,7 +200,7 @@ def _first_object(text: str, path: Path) -> Mapping[str, Any]:
     A single JSON object and a JSONL stream whose first record is an object are both
     valid inputs, and telling them apart is exactly what detection is for.
     """
-    for candidate in (text, text.splitlines()[0] if text.splitlines() else ""):
+    for candidate in (text, text.split("\n", 1)[0]):
         try:
             parsed = json.loads(candidate)
         except json.JSONDecodeError:
