@@ -737,9 +737,12 @@ transport can offer tools; one that replaces <code>offer_tools</code> must decla
 <p>For a <code>FileReader</code> it also asks <code>iter_files</code> for the suffixes of up to five of the
 target's own files, in lowercase and in capitals, and fails when a file is left out:
 a target that filters <code>.pkl</code> by exact case hands <code>model.PKL</code> to no rule.
-Point the target at a directory that holds a file, as above: the check samples the
-files the target lists, so over an empty or missing root it has nothing to sample
-and passes without having looked.</p>
+The check samples the files the target lists. If none has a suffix, or the root is
+empty or missing, a conforming target passes with a <code>UserWarning</code> that says &quot;the
+suffix-case check exercised no files&quot; (<code>Added in Guardana Unreleased</code>). If the target
+also fails the contract, <code>TargetContractError</code> carries the same message as a note
+instead. To supply a sample, point the target at a directory holding a file with a
+suffix that the target lists, as the example above does.</p>
 <p>A file run records every path <code>iter_files()</code> listed, so <code>diff</code> can tell a file that
 left the scan from one that was fixed. A target that applies its own excludes can say
 which by implementing <code>file_scope()</code> (<code>guardana.core.target.scope.ReportsFileScope</code>);

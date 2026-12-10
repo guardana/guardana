@@ -515,9 +515,12 @@ transport can offer tools; one that replaces `offer_tools` must declare it.
 For a `FileReader` it also asks `iter_files` for the suffixes of up to five of the
 target's own files, in lowercase and in capitals, and fails when a file is left out:
 a target that filters `.pkl` by exact case hands `model.PKL` to no rule.
-Point the target at a directory that holds a file, as above: the check samples the
-files the target lists, so over an empty or missing root it has nothing to sample
-and passes without having looked.
+The check samples the files the target lists. If none has a suffix, or the root is
+empty or missing, a conforming target passes with a `UserWarning` that says "the
+suffix-case check exercised no files" (`Added in Guardana Unreleased`). If the target
+also fails the contract, `TargetContractError` carries the same message as a note
+instead. To supply a sample, point the target at a directory holding a file with a
+suffix that the target lists, as the example above does.
 
 A file run records every path `iter_files()` listed, so `diff` can tell a file that
 left the scan from one that was fixed. A target that applies its own excludes can say

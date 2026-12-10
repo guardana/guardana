@@ -232,7 +232,7 @@ what its row says. It proves nothing else.</p>
 <tr>
 <td><code>guardana.testing.assert_target_conforms</code></td>
 <td>a target implements every capability it declares and declares every capability it implements, has a <code>ref</code>, and finds its files in any suffix case</td>
-<td>that it reads the right data or reaches the right address; over an empty root it has no file to sample</td>
+<td>that it reads the right data or reaches the right address; it warns when <code>iter_files()</code> lists no file with a suffix to sample</td>
 </tr>
 <tr>
 <td><code>ScriptedMcpServer</code>, <code>ScriptedA2aAgent</code> (via <code>McpServerTarget</code> or <code>A2aAgentTarget</code>, both outside the supported surface)</td>
