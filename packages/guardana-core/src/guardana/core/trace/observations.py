@@ -105,6 +105,8 @@ class ObservationRead:
     passed: int = 0
     skipped_metadata: int = 0
     unreadable: tuple[str, ...] = ()
+    target: str | None = None
+    """What the document as a whole says the producer was pointed at; None when it names nothing."""
 
 
 def detect_observation_dialect(path: Path) -> ObservationDialect:

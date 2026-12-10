@@ -297,7 +297,9 @@ decide the outcome; <code>testCase.metadata.pluginId</code> becomes the category
 </code></pre>
 <p>Versioned like a trace: a version this build cannot read is refused rather than partially
 imported. An observation with no <code>outcome</code>, or one this build does not know, is reported as
-unreadable — not assumed to be a pass.</p>
+unreadable — not assumed to be a pass. The document's top-level <code>target</code> names the saved run
+unless <code>--target</code> is given. A URL there is saved without userinfo or a fragment and with its
+query replaced by a digest placeholder.</p>
 <h2 id="options">Options</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -313,7 +315,7 @@ unreadable — not assumed to be a pass.</p>
 </tr>
 <tr>
 <td><code>--target REF</code></td>
-<td>What the other tool was pointed at, when the file does not say</td>
+<td>Sets <code>run.target.ref</code> and overrides the document's top-level <code>target</code>. If omitted, the import uses the declared <code>target</code> when present and <code>&lt;producer&gt;:&lt;file&gt;</code> otherwise.</td>
 </tr>
 <tr>
 <td><code>--format</code>, <code>--output</code></td>

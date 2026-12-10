@@ -33,10 +33,10 @@ from guardana.core._path_spelling import portable_ref
 from guardana.core.gate import gate_outcome
 from guardana.core.manifest import SourceKind, TargetIdentity
 from guardana.core.plugins import PluginMode, PluginTrust
-from guardana.core.redaction import EvidenceRedactor
+from guardana.core.redaction import EvidenceRedactor, RedactionPolicy, at_redacted_mode
 from guardana.core.registry import Registry
 from guardana.core.report import CheckError, ScanResult
-from guardana.core.target import TargetKind
+from guardana.core.target import TargetKind, display_url
 from guardana.core.trace import (
     ObservationDialect,
     ObservationRead,
@@ -60,7 +60,10 @@ def import_observations(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI 
     ] = None,
     target: Annotated[
         str | None,
-        typer.Option("--target", help="What the other tool was pointed at, if the file omits it."),
+        typer.Option(
+            "--target",
+            help="What the other tool was pointed at; overrides the document's top-level target.",
+        ),
     ] = None,
     profile: Annotated[Path | None, typer.Option(help="guardana.yaml path")] = None,
     preset: Annotated[str | None, typer.Option(help=PRESET_HELP)] = None,
@@ -100,7 +103,11 @@ def import_observations(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI 
     warn_without_a_reporter(prof.delivery_required, reporter)
     read = _read_or_exit(results, producer)
     started_at = datetime.now(UTC)
-    reference = target or f"{read.provenance.producer}:{portable_ref(str(results))}"
+    reference = (
+        target
+        or _declared_target(read, prof.privacy)
+        or f"{read.provenance.producer}:{portable_ref(str(results))}"
+    )
     result = ScanResult(
         findings=(),
         rules_run=(),
@@ -153,6 +160,27 @@ def import_observations(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI 
     # Always non-zero, and always this code. No rule ran, so "the policy passed" is a
     # sentence this run is not entitled to — see the module docstring.
     raise typer.Exit(code=ExitCode.INDETERMINATE)
+
+
+def _declared_target(read: ObservationRead, privacy: RedactionPolicy) -> str | None:
+    """Spell the target the document declares as a probe records a URL, without its secrets.
+
+    The document is a third party's and no plugin owns its scheme, so any `scheme://` value
+    is read as a URL and loses its userinfo, fragment and query as `display_url` drops them
+    from http(s). Any other span a pattern recognises is redacted.
+    """
+    if read.target is None:
+        return None
+    named = read.target
+    scheme, separator, rest = named.partition("://")
+    if separator:
+        shown = display_url(f"https://{rest}")
+        named = (
+            f"{scheme}://{shown.removeprefix('https://')}"
+            if shown.startswith("https://")
+            else shown
+        )
+    return at_redacted_mode(privacy).redact_spans(named)
 
 
 def _read_or_exit(path: Path, dialect: ObservationDialect | None) -> ObservationRead:

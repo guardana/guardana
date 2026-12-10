@@ -127,6 +127,89 @@ def test_the_target_the_other_tool_was_pointed_at_can_be_declared(tmp_path: Path
     assert document["run"]["target"]["fingerprint_inputs"] == []
 
 
+def _generic(**overrides: object) -> dict[str, object]:
+    document: dict[str, object] = {
+        "guardana_observations": 1,
+        "producer": {"name": "internal-harness"},
+        "target": "https://llm.internal/v1",
+        "observations": [{"id": "t1", "title": "leaked", "outcome": "failed"}],
+    }
+    document.update(overrides)
+    return document
+
+
+def _run_target(tmp_path: Path, document: dict[str, object], *flags: str) -> str:
+    output = tmp_path / "run.json"
+    result = _run(
+        str(_json(tmp_path, document)), *flags, "--format", "json", "--output", str(output)
+    )
+    assert output.is_file(), result.output
+    ref: str = json.loads(output.read_text(encoding="utf-8"))["run"]["target"]["ref"]
+    return ref
+
+
+def test_a_document_s_declared_target_names_the_run_without_a_flag(tmp_path: Path) -> None:
+    assert _run_target(tmp_path, _generic()) == "https://llm.internal/v1"
+
+
+def test_the_target_flag_overrides_the_document_s_declaration(tmp_path: Path) -> None:
+    flagged = _run_target(tmp_path, _generic(), "--target", "https://staging.internal/v1")
+    assert flagged == "https://staging.internal/v1"
+
+
+def test_a_document_that_declares_no_target_names_the_run_by_producer_and_file(
+    tmp_path: Path,
+) -> None:
+    document = _generic()
+    del document["target"]
+    assert (
+        _run_target(tmp_path, document)
+        == f"internal-harness:{_path_spelling.portable_ref(str(tmp_path / 'results.json'))}"
+    )
+
+
+_KEY = "sk-proj-" + "A" * 24
+
+
+def test_a_declared_url_names_the_run_without_its_credentials(tmp_path: Path) -> None:
+    declared = f"https://user:hunter2@llm.internal/v1?api_key={_KEY}#section"
+
+    ref = _run_target(tmp_path, _generic(target=declared))
+
+    assert ref.startswith("https://llm.internal/v1?[redacted:query:"), ref
+    for withheld in ("hunter2", _KEY, "section", "user"):
+        assert withheld not in ref
+
+
+def test_a_declared_url_of_any_scheme_names_the_run_without_its_credentials(
+    tmp_path: Path,
+) -> None:
+    ref = _run_target(tmp_path, _generic(target="wss://u:hunter2@host.internal/x?token=abc#f"))
+
+    assert ref.startswith("wss://host.internal/x?[redacted:query:"), ref
+    assert "hunter2" not in ref
+
+
+def test_a_declared_name_that_is_not_a_url_is_kept_as_written(tmp_path: Path) -> None:
+    assert _run_target(tmp_path, _generic(target="model:gpt-4o")) == "model:gpt-4o"
+
+
+def test_a_declared_value_holding_a_key_is_redacted_in_the_run_name(tmp_path: Path) -> None:
+    ref = _run_target(tmp_path, _generic(target=f"bot-{_KEY}"))
+
+    assert _KEY not in ref
+    assert ref.startswith("bot-[redacted:"), ref
+
+
+def test_a_declared_target_of_only_whitespace_names_the_run_by_producer_and_file(
+    tmp_path: Path,
+) -> None:
+    named = _run_target(tmp_path, _generic(target="   "))
+    assert (
+        named == f"internal-harness:{_path_spelling.portable_ref(str(tmp_path / 'results.json'))}"
+    )
+
+
 def test_a_file_no_producer_wrote_exits_three_rather_than_importing_nothing(
     tmp_path: Path,
 ) -> None:
