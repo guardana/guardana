@@ -98,6 +98,7 @@ from guardana.rules.supply_chain._unpacking import (
     UNPACKING_PROBE_BYTES,
     archive_first,
     codec_first,
+    folded,
     gnu_header_offset,
     gnu_reads_as_tar,
     member_through_link,
@@ -1974,7 +1975,9 @@ class _ZipEnd(Enum):
     """Nothing `unzip` restores is there, or a directory is."""
 
     UNKNOWN = "unknown"
-    """A cycle, a path or chain longer than this follows, or a link that cannot be read."""
+    """A cycle, a path or chain longer than this follows, a link that cannot be read, or a
+    name more than one restored path answers to on a file system that folds case and
+    Unicode form."""
 
 
 @dataclass(slots=True, eq=False)
@@ -1989,6 +1992,8 @@ class _ZipNode:
     contested: bool = False
     """Whether more than one member is written here: `unzip` keeps the first unless told to
     overwrite, other extractors the last."""
+    by_folded_name: "dict[str, list[_ZipNode]] | None" = None
+    """The children by their names folded for case and Unicode, built on the first lookup."""
 
     def up(self) -> "_ZipNode":
         """Return the directory `..` leads to; the root's is the root."""
@@ -2000,7 +2005,9 @@ class _ZipLinks:
 
     A member's name is read with a backslash kept and read as a slash, as its flags and as
     UTF-8 say, and without a root or the `..` parts `unzip` drops. A link's path is walked
-    part by part as a file system walks it, through the links it meets, each resolved once.
+    part by part as a file system walks it, through the links it meets, each resolved once,
+    and each part finds a path that differs only in case or Unicode normalization, as a file
+    system that folds them finds it.
     """
 
     def __init__(self, archive: zipfile.ZipFile, members: Iterable[zipfile.ZipInfo]) -> None:
@@ -2100,11 +2107,11 @@ class _ZipLinks:
             start = self._root if spelled.startswith("/") else base
             directory = self._directory_of(start, parts, hops)
             child = (
-                None
+                _ZipEnd.MISSING
                 if isinstance(directory, _ZipEnd) or last in ("", ".", "..")
-                else directory.children.get(last)
+                else self._child(directory, last)
             )
-            opened = _ZipEnd.MISSING if child is None else self._file(child, hops)
+            opened = child if isinstance(child, _ZipEnd) else self._file(child, hops)
             if _ZipEnd.UNKNOWN in (directory, opened):
                 return _ZipEnd.UNKNOWN
             if not isinstance(opened, _ZipEnd):
@@ -2122,14 +2129,31 @@ class _ZipLinks:
             if part == "..":
                 node = node.up()
                 continue
-            child = node.children.get(part)
-            if child is None:
-                return _ZipEnd.MISSING
+            child = self._child(node, part)
+            if isinstance(child, _ZipEnd):
+                return child
             found = self._directory(child, hops)
             if isinstance(found, _ZipEnd):
                 return found
             node = found
         return node
+
+    @staticmethod
+    def _child(node: _ZipNode, part: str) -> "_ZipNode | _ZipEnd":
+        """Return the path `part` names in `node` where case and Unicode form may be folded.
+
+        Paths that fold alike are written over one another where case is folded and are
+        apart where it is not, so a name more than one of them answers to opens either.
+        """
+        index = node.by_folded_name
+        if index is None:
+            index = node.by_folded_name = {}
+            for name, child in node.children.items():
+                index.setdefault(folded(name), []).append(child)
+        found = index.get(folded(part), [])
+        if len(found) > 1:
+            return _ZipEnd.UNKNOWN
+        return found[0] if found else _ZipEnd.MISSING
 
     def _directory(self, node: _ZipNode, hops: int) -> "_ZipNode | _ZipEnd":
         """Return where walking into `node` as a directory arrives, resolving it once.
@@ -2454,11 +2478,15 @@ def _peeks_tar_member(
 
 
 def _opened_picks(listing: TarListing, indices: Iterable[int]) -> Iterator[_TarPick]:
-    """Pick each member a reader may open for each of `indices`, and it unopened if not known."""
+    """Pick each member a reader may open for each of `indices`, and it unopened if not known.
+
+    One that readers telling case apart find nothing for is also picked unopened, since an
+    unpacked copy may open a file outside the archive for it.
+    """
     for index in indices:
         opened = listing.opened(index)
         yield from (_TarPick(index, target) for target in opened.members)
-        if opened.unknown or not opened.members:
+        if opened.unknown or opened.dangling:
             yield _TarPick(index, None)
 
 
