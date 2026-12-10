@@ -58,6 +58,11 @@ You will also see `2` when either run recorded an error — a refused pack, a ru
 raised, a file nobody could read. Those checks never ran, so a finding missing from that
 run is unknown rather than fixed, and the error's source is named.
 
+You will also see `2` when either run contains a quality suite that declined to
+conclude and no baseline accepted that suite. The suite's decision is unknown, so the
+comparison cannot treat its result as clean. The message names the suite and
+identifies the first or second run.
+
 You will also see `2` when a rule made a different number of attempts per case in the
 two runs — `trials changed 1 → 5` names it. More attempts find more failures, so the
 difference is sampling, not a regression, and the rule is left out of the comparison

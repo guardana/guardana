@@ -14,6 +14,7 @@ from pathlib import PurePosixPath
 from guardana.core.diff.errors import IncomparableRunsError
 from guardana.core.diff.measurement import measure
 from guardana.core.diff.model import Change, ChangeKind, CheckState, Outcome, RunDiff
+from guardana.core.gate import declined_suites
 from guardana.core.redaction import is_redaction_of
 from guardana.core.report import (
     Finding,
@@ -361,6 +362,10 @@ def _incomplete(before: ScanResult, after: ScanResult) -> tuple[str, ...]:
     regression" over a run that is `indeterminate` on its own. That is the false
     green this project refuses from every direction, including from a comparison.
 
+    **So does a suite that declined to conclude** and no baseline accepted: one run holding
+    it is `indeterminate` whatever `fail_on_*` says, and two runs declining the same suite
+    leave identical unverified results, so subtracting them shows nothing.
+
     **So does a recorded error**, with no policy switch in front of it: a refused pack
     or a rule that raised left its findings out of the run, and the comparison cannot
     tell those absent findings from fixed ones. **And so does a run whose every rule
@@ -380,6 +385,13 @@ def _incomplete(before: ScanResult, after: ScanResult) -> tuple[str, ...]:
             f"that evidence is unknown rather than clean"
             for label, result in sides
             if result.coverage_shortfall
+        ),
+        *(
+            f"the {label} run holds {len(declined)} suite(s) that declined to conclude and "
+            f"that no baseline accepted ({', '.join(declined)}), so what they would have "
+            f"decided is unknown rather than clean"
+            for label, result in sides
+            if (declined := declined_suites(result))
         ),
         *(
             f"the {label} run recorded {len(result.errors)} error(s) "
