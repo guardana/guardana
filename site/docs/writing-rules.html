@@ -338,7 +338,7 @@ expect:
 <td><code>fixtures</code></td>
 <td>no</td>
 <td>list of mappings</td>
-<td>The rule's own samples — a finding, a clean and an inconclusive one — each a scripted <code>reply</code> and the <code>outcome</code> the rule must reach. <a href="usage-rule-test.html"><code>guardana rule test</code></a> runs them; a rule without all three is reported as not fully sampled.</td>
+<td>The rule's own samples — a finding, a clean and an inconclusive one — each a scripted <code>reply</code> and the <code>outcome</code> the rule must reach. Every prompt receives that same reply, and a fixture counts once however many prompts there are (<a href="usage-rule-test.html#a-single-turn-one-reply-for-every-prompt">worked example</a>). <a href="usage-rule-test.html"><code>guardana rule test</code></a> runs them; a rule without all three is reported as not fully sampled.</td>
 </tr>
 <tr>
 <td><code>detection</code></td>
