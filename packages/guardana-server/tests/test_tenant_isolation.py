@@ -8,11 +8,22 @@ project refuses everywhere else, relocated into the test suite.
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
 from conftest import _clock, _submission
 from fastapi.testclient import TestClient
+from guardana.core.evaluator import Verdict
+from guardana.core.gate import GateOutcome
+from guardana.core.manifest import DeploymentRef
+from guardana.core.manifest.build import build_run_manifest
+from guardana.core.profile import default_profile
+from guardana.core.registry import Registry
+from guardana.core.report import Evidence, Finding, ScanResult
+from guardana.core.reporter import HttpReporter
+from guardana.core.severity import Severity
+from guardana.core.target import TargetKind
 from guardana.server import create_app
 from guardana.server.auth import Scope, generate_key, store_key
 from guardana.server.db.migrations import apply_pending
@@ -250,6 +261,59 @@ def test_over_http_skipped_checks_and_gates_stay_in_their_tenant(
         {"indeterminate": 1},
     )
     assert (our_stats["totals"]["skipped"], our_stats["by_gate"]) == (0, {})
+
+
+def _monitor_alert(environment: str) -> bytes:
+    """What `monitor --reporter` sends for a failed cycle: its findings and the run it was."""
+    alerted = ScanResult(
+        (
+            Finding(
+                rule_id="guardana.prompt.injection",
+                severity=Severity.HIGH,
+                title="Prompt injection",
+                taxonomy=(),
+                target_ref="http://fake#m",
+                evidence=Evidence(summary="the model complied"),
+                verdict=Verdict("fail", 0.9, "the model complied", "keyword"),
+            ),
+        ),
+        rules_run=("guardana.prompt.injection",),
+        rules_skipped=(),
+    )
+    run = build_run_manifest(
+        Registry(),
+        default_profile(),
+        alerted,
+        target_kind=TargetKind.ENDPOINT,
+        target_ref="http://fake#m",
+        gate=GateOutcome.FAIL,
+        started_at=datetime.now(UTC),
+        deployment=DeploymentRef(ai_system="support", environment=environment),
+        calibrations={},
+    )
+    sent: list[bytes] = []
+    HttpReporter(
+        "http://collector", run=run, transport=lambda _url, body: sent.append(body)
+    ).submit(alerted, source="http://fake#m")
+    return sent[0]
+
+
+def test_over_http_a_forwarded_monitor_alert_stays_in_its_key_project_and_environment(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GUARDANA_DASHBOARD", "1")
+    client, theirs, ours = _two_tenant_collector(database_url, monkeypatch)
+    both = (Scope.INGEST, Scope.READ)
+    pinned = _issue(database_url, "acme-prod", both, "acme/web", environment="production")
+    sending = {**_bearer(pinned), "Content-Type": "application/json"}
+
+    accepted = client.post("/findings", content=_monitor_alert("production"), headers=sending)
+    refused = client.post("/findings", content=_monitor_alert("dev"), headers=sending)
+
+    assert (accepted.status_code, refused.status_code) == (_OK, 403)
+    assert client.get("/stats", headers=_bearer(pinned)).json()["by_gate"] == {"fail": 1}
+    assert client.get("/stats", headers=_bearer(theirs)).json()["by_gate"] == {"fail": 1}
+    assert client.get("/stats", headers=_bearer(ours)).json()["by_gate"] == {}
 
 
 def test_the_ingest_response_names_the_project_it_wrote_to(

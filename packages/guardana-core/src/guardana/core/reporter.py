@@ -338,9 +338,8 @@ class HttpReporter:
         # and `monitor` reuses one across repeated runs of the *same* target, so
         # the constructor is the honest home for it either way.
         # Taken from the manifest when there is one, so the block on the wire cannot
-        # disagree with the run record it came from. `monitor` has a deployment and
-        # no manifest — its cycles are not saved runs — which is the only reason
-        # both are accepted.
+        # disagree with the run record it came from; a caller with no manifest can
+        # still declare where it ran.
         self._deployment = run.deployment if run is not None else deployment
         self._run = run
         self._transport = transport if transport is not None else self._default_transport
