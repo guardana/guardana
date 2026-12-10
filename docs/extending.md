@@ -517,7 +517,7 @@ target's own files, in lowercase and in capitals, and fails when a file is left 
 a target that filters `.pkl` by exact case hands `model.PKL` to no rule.
 The check samples the files the target lists. If none has a suffix, or the root is
 empty or missing, a conforming target passes with a `UserWarning` that says "the
-suffix-case check exercised no files" (`Added in Guardana Unreleased`). If the target
+suffix-case check exercised no files" (`Added in Guardana 1.7.0`). If the target
 also fails the contract, `TargetContractError` carries the same message as a note
 instead. To supply a sample, point the target at a directory holding a file with a
 suffix that the target lists, as the example above does.

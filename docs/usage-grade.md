@@ -36,7 +36,7 @@ exchanges or an unreadable run triggers a warning on stderr. The recording is re
 given and the exit code does not change. With no saved run beside it, the recording is
 read as any recording. Use `guardana grade RECORDING --require-run-digest` to require an
 exact exchanges digest match from at least one of those saved runs before grading
-(`Added in Guardana Unreleased`). If no run supplies a match, including for recordings
+(`Added in Guardana 1.7.0`). If no run supplies a match, including for recordings
 whose names lack the `.exchanges.jsonl` suffix, `grade` prints an error to stderr and
 exits `3` before grading, writing a report, or contacting a judge. An `--output` that is
 the recording or whose sidecar path is the recording is refused with exit `3` before
@@ -152,7 +152,7 @@ the sections above and below; the remaining flags are:
 | `--concurrency INTEGER` | `4` | How many rules may grade at once |
 | `--plugins [all\|builtins\|allowlist\|disabled]` | `builtins`, or the profile's `plugins:` | Which installed plugins to load — same meaning as on `probe` |
 | `--allow-plugin TEXT` | none | Distribution to trust; repeatable, needs `--plugins allowlist` |
-| `--require-run-digest` | off | Require an exact exchanges digest match from a saved run beside the recording. If no match is found, exit `3` before grading (`Added in Guardana Unreleased`). |
+| `--require-run-digest` | off | Require an exact exchanges digest match from a saved run beside the recording. If no match is found, exit `3` before grading (`Added in Guardana 1.7.0`). |
 
 ## Traffic and budgets
 

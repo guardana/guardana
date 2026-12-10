@@ -536,7 +536,7 @@ out. `guardana-collector run list --limit N` still lists the older runs.
 
 The list of sources with only older submissions and its completeness flag are
 `window.sources_outside` and `window.sources_outside_complete`
-(`Added in Guardana Unreleased`). The list is sorted by name and is empty when
+(`Added in Guardana 1.7.0`). The list is sorted by name and is empty when
 `window.complete` is `true`. A source that has never submitted appears in neither
 `by_source` nor `window.sources_outside`. The flag is `false` when the collector
 stops at its limit of checking the first 1,000 source names in name order, so the
