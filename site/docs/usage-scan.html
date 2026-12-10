@@ -407,7 +407,8 @@ with <code>.guardanaignore</code> or <code>rules.paths_exclude</code>.</p>
 <code>tokenizer_config.json</code>, <code>chat_template.json</code> or <code>processor_config.json</code> (a string or a list
 of named templates); a <code>.jinja</code> or <code>.j2</code> file whose name starts with <code>chat_template</code>; and
 every <code>.jinja</code> or <code>.j2</code> file in an <code>additional_chat_templates/</code> directory. Transformers 5
-loads these directory files as named templates and uses <code>default</code> ahead of the rest.</p>
+loads these directory files as named templates and uses <code>default</code> ahead of the rest.
+<code>chat_template</code> reads GGUF metadata from <code>.gguf</code> files and from files that start with <code>GGUF</code> and have a <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> suffix or no suffix. The rule reports a file as not scanned if a metadata key contains a NUL byte (&quot;GGUF metadata key holds a NUL byte&quot;) or a key appears twice (&quot;GGUF metadata holds the same key twice&quot;), which loaders resolve differently, or if <code>tokenizer.chat_template</code> or <code>tokenizer.chat_template.&lt;name&gt;</code> holds a value other than a string (&quot;&lt;key&gt; is not stored as a string&quot;). A GGUF saved under a name the table below does not list, such as <code>model.Q4_K_M</code>, is neither listed nor read, so the run can end clean even if llama.cpp opens the file.</p>
 <p><code>remote_code_config</code> reads every <code>*config.json</code>. A Hub kernel repository named in
 <code>_attn_implementation_internal</code> or <code>_attn_implementation</code> is <code>critical</code>. Transformers sets
 either field from the config without consulting <code>trust_remote_code</code>, then downloads and
@@ -589,7 +590,7 @@ and in CI. A format name (<code>tflite</code>) is not a path and stays as it is.
 <td><code>guardana.supply_chain.keras_lambda</code>, and <code>guardana.supply_chain.pickle_opcode</code> for the members of a <code>.keras</code></td>
 </tr>
 <tr>
-<td><code>.gguf</code></td>
+<td><code>.gguf</code>; a <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code>, or a file with no suffix, that starts with <code>GGUF</code></td>
 <td><code>guardana.supply_chain.chat_template</code></td>
 </tr>
 <tr>
@@ -631,7 +632,8 @@ A <code>.dat</code>, a file with no suffix or a file named only by
 a codec costs <code>pickle_opcode</code> one read of its first 64 KiB, and a file with no suffix the same one read for
 <code>keras_lambda</code>: a pickle, a compressed pickle, an NPY array or an archive holding a model is
 read on, and anything else, an unreadable file, a Git LFS pointer or a 7z archive among
-them, is left alone without a result. A zip or tar under such a name is read like a plain
+them, is left alone without a result. A <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> file or a file with no suffix also costs <code>chat_template</code> one read of its first four bytes, and the rule reads further only if the file starts with <code>GGUF</code>.
+A zip or tar under such a name is read like a plain
 <code>.zip</code> or <code>.tar</code>. The inventory reads each plain archive once per scan without extracting members, using a zip's end records and central directory or a tar's headers and decompressing compressed tars up to the first member named as a model, the end or the bound. <code>pickle_opcode</code> reads the archive separately.
 Zstandard (zstd) data is never decompressed, on any Python version: such a
 file whose first bytes are a zstd frame or a zstd skippable frame is a coverage shortfall.

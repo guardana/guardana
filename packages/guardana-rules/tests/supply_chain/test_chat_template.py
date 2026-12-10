@@ -8,6 +8,7 @@ from guardana.core.rule import RuleContext
 from guardana.core.severity import Severity
 from guardana.core.target import ArtifactTarget, EndpointTarget
 from guardana.core.testing import RefusingTransport, build_gguf
+from guardana.rules.supply_chain import _reading, chat_template
 from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES
 from guardana.rules.supply_chain.chat_template import ChatTemplateRule
 from guardana.rules.supply_chain.model_format import ModelFormatRule
@@ -332,3 +333,153 @@ def test_a_tokenizer_config_past_the_read_bound_says_so(tmp_path: Path) -> None:
 
     assert [f.severity for f in findings] == [Severity.LOW]
     assert "read bound" in findings[0].evidence.summary
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param(_KEY, (_PAYLOAD,), id="array of strings"),
+        pytest.param(f"{_KEY}.tool_use", (_PAYLOAD,), id="named variant as an array"),
+        pytest.param(_KEY, 7, id="number"),
+    ],
+)
+def test_a_template_not_stored_as_a_string_is_reported_unread(
+    tmp_path: Path, key: str, value: object
+) -> None:
+    """A template key holding another type is a value the rule never read, so it is reported."""
+    (tmp_path / "m.gguf").write_bytes(build_gguf({key: value}))  # type: ignore[dict-item]
+
+    findings = _run(tmp_path)
+
+    assert [f.evidence.summary for f in findings] == [
+        f"chat template not scanned: {key} is not stored as a string"
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / "m.gguf")]
+
+
+def test_a_long_template_key_is_shown_cut(tmp_path: Path) -> None:
+    """A key can run to megabytes, and each result naming it would repeat all of it."""
+    key = f"{_KEY}.{'x' * 5000}"
+    (tmp_path / "m.gguf").write_bytes(build_gguf({key: (_PAYLOAD,)}))
+    shown = f"{key[:200]}... [cut from {len(key)} characters]"
+
+    findings = _run(tmp_path)
+
+    assert [f.evidence.summary for f in findings] == [
+        f"chat template not scanned: {shown} is not stored as a string"
+    ]
+
+
+def test_a_gadget_under_a_long_named_template_key_names_it_cut(tmp_path: Path) -> None:
+    key = f"{_KEY}.{'x' * 5000}"
+    (tmp_path / "m.gguf").write_bytes(build_gguf({key: _PAYLOAD}))
+
+    findings = _run(tmp_path)
+
+    assert [f.severity for f in findings] == [Severity.CRITICAL]
+    assert f"source={key[:200]}... [cut from {len(key)} characters] " in findings[0].evidence.detail
+
+
+def _gguf_with(pairs: list[tuple[str, str]]) -> bytes:
+    """A GGUF whose metadata holds `pairs` in order, so one key may be given twice."""
+    header = build_gguf({})
+    bodies = b"".join(build_gguf({key: value})[len(header) :] for key, value in pairs)
+    return header[:-8] + len(pairs).to_bytes(8, "little") + bodies
+
+
+@pytest.mark.parametrize(
+    ("pairs", "reason"),
+    [
+        pytest.param([(f"{_KEY}\x00x", _PAYLOAD)], "key holds a NUL byte", id="nul-key"),
+        pytest.param(
+            [(f"{_KEY}\x00x", _PAYLOAD), (_KEY, _REAL_TEMPLATE)],
+            "key holds a NUL byte",
+            id="nul-key-before-a-clean-template",
+        ),
+        pytest.param(
+            [(_KEY, _PAYLOAD), (_KEY, _REAL_TEMPLATE)],
+            "holds the same key twice",
+            id="template-twice",
+        ),
+        pytest.param(
+            [(f"{_KEY}.tool_use", _PAYLOAD), (f"{_KEY}.tool_use", _REAL_TEMPLATE)],
+            "holds the same key twice",
+            id="named-template-twice",
+        ),
+    ],
+)
+def test_a_template_key_loaders_resolve_differently_is_reported_unread(
+    tmp_path: Path, pairs: list[tuple[str, str]], reason: str
+) -> None:
+    """A loader may render the entry this rule would not, so the file is never cleared."""
+    (tmp_path / "m.gguf").write_bytes(_gguf_with(pairs))
+
+    findings = _run(tmp_path)
+
+    assert [f.evidence.summary for f in findings] == [
+        f"chat template not scanned: GGUF metadata {reason}"
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / "m.gguf")]
+
+
+_CONTENT_NAMES = ("model.dat", "llm.model", "weights.sav", "weights.p", "sha256-0123abcd")
+
+
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_a_gguf_under_a_name_judged_by_content_is_read(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).write_bytes(build_gguf({_KEY: _PAYLOAD}))
+    ctx = RuleContext()
+
+    findings = list(ChatTemplateRule().run(ArtifactTarget(tmp_path), ctx))
+
+    assert [f.severity for f in findings] == [Severity.CRITICAL]
+    assert str(tmp_path / name) in ctx.examined_paths()
+
+
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_a_plain_gguf_under_a_name_judged_by_content_is_examined_and_clean(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).write_bytes(build_gguf({_KEY: "{{ messages }}"}))
+    ctx = RuleContext()
+
+    assert list(ChatTemplateRule().run(ArtifactTarget(tmp_path), ctx)) == []
+    assert str(tmp_path / name) in ctx.examined_paths()
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        pytest.param("weights.dat", b"\x80\x04K\x01.", id="pickle"),
+        pytest.param("README", b"a model card\n", id="text"),
+        pytest.param("notes.model", b"GGU", id="short of the magic"),
+        pytest.param("empty.sav", b"", id="empty"),
+    ],
+)
+def test_a_name_judged_by_content_that_is_no_gguf_is_left_alone(
+    tmp_path: Path, name: str, content: bytes
+) -> None:
+    (tmp_path / name).write_bytes(content)
+    ctx = RuleContext()
+
+    assert list(ChatTemplateRule().run(ArtifactTarget(tmp_path), ctx)) == []
+    assert ctx.examined_paths() == frozenset()
+
+
+def test_each_name_judged_by_content_costs_one_bounded_read_of_its_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[int] = []
+    real = _reading.read_bytes_bounded
+
+    def counting(path: Path, limit: int = MAX_SCAN_BYTES) -> tuple[bytes, bool] | None:
+        reads.append(limit)
+        return real(path, limit)
+
+    monkeypatch.setattr(chat_template, "read_bytes_bounded", counting)
+    files = 200
+    for index in range(files):
+        (tmp_path / f"blob{index}").write_bytes(b"\x7fELF" + bytes(4096))
+
+    assert _run(tmp_path) == []
+    assert reads == [len(b"GGUF")] * files
