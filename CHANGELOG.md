@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Use the generic document's declared `target` to name the saved observation run (#456).** `guardana import-observations` sets `run.target.ref` from `--target REF` if given, otherwise from the document's top-level `target` if present, and otherwise from `<producer>:<file>`. A declared URL is saved without userinfo or a fragment and with its query replaced by a digest placeholder, and other secret-shaped spans are redacted. garak and promptfoo files have no document-level target and keep their existing run names. Gate impact: exit codes are unchanged, and a `target` that is only whitespace now names nothing.
 - **Fix garak imports that split records at Unicode line breaks inside JSON strings (#457).** `guardana import-observations` now reads records containing `U+2028`, `U+2029`, or `U+0085` as single records with `--producer garak` or automatic dialect detection. Malformed records still count as unreadable. Gate impact: claims stay `unverified` and exit codes are unchanged.
 
+### Documentation
+
+- **Clarify nested archive coverage in the scan documentation (#460).** A nested archive under an archive name, such as `inner.zip`, is never opened, so a pickle inside it can leave the scan at exit `0` without reporting the gap. A nested archive under a model name, or under a name judged by content that is not an archive name, such as a suffixless name, is a coverage shortfall (exit `2`). No behaviour changes.
+
 ## [1.6.1] - 2026-12-08 — the tenth patch release
 
 ### Changed
