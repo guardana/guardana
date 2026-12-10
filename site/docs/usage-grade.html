@@ -232,12 +232,17 @@ guardana grade run.exchanges.jsonl --rules rules/ --format json --output regrade
 guardana plan grade answers.jsonl --rules rules/      # what it would cost: judge calls only
 </code></pre>
 <p>For a probe's <code>&lt;stem&gt;.exchanges.jsonl</code>, <code>guardana grade</code>, <code>guardana plan grade</code> and
-<code>guardana recipe run</code> compare the recording with the exchanges digest recorded by a saved
-run beside it (<code>&lt;stem&gt;.json</code>, then <code>&lt;stem&gt;</code>). A different digest, no recorded exchanges
-or an unreadable run warns on stderr; the recording is read as given and the exit code
-does not change. With no saved run beside it, the recording is read as any recording.
-An <code>--output</code> that is the recording or whose sidecar path is the recording is refused
-with exit <code>3</code> before grading, because the report would replace or remove it.</p>
+<code>guardana recipe run</code> compare the recording's digest with the exchanges digest recorded by
+a saved run beside it (<code>&lt;stem&gt;.json</code>, then <code>&lt;stem&gt;</code>). A different digest, no recorded
+exchanges or an unreadable run triggers a warning on stderr. The recording is read as
+given and the exit code does not change. With no saved run beside it, the recording is
+read as any recording. Use <code>guardana grade RECORDING --require-run-digest</code> to require an
+exact exchanges digest match from at least one of those saved runs before grading
+(<code>Added in Guardana Unreleased</code>). If no run supplies a match, including for recordings
+whose names lack the <code>.exchanges.jsonl</code> suffix, <code>grade</code> prints an error to stderr and
+exits <code>3</code> before grading, writing a report, or contacting a judge. An <code>--output</code> that is
+the recording or whose sidecar path is the recording is refused with exit <code>3</code> before
+grading, because the report would replace or remove it.</p>
 <h2 id="a-recording">A recording</h2>
 <p>A recording is a JSONL file. Its first non-blank line is the header; every other non-blank
 line answers one question. The <a href="https://guardana.dev/schemas/recording/v3.schema.json">JSON Schema</a>
@@ -427,6 +432,11 @@ the sections above and below; the remaining flags are:</p>
 <td>none</td>
 <td>Distribution to trust; repeatable, needs <code>--plugins allowlist</code></td>
 </tr>
+<tr>
+<td><code>--require-run-digest</code></td>
+<td>off</td>
+<td>Require an exact exchanges digest match from a saved run beside the recording. If no match is found, exit <code>3</code> before grading (<code>Added in Guardana Unreleased</code>).</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="traffic-and-budgets">Traffic and budgets</h2>
@@ -497,7 +507,7 @@ Worth knowing
 </tr>
 <tr>
 <td><code>3</code></td>
-<td>Invalid usage: an unreadable recording, other trials than the probe kept, a bad profile or flag, or an <code>--output</code> that would replace or remove the recording.</td>
+<td>Invalid usage: an unreadable recording, other trials than the probe kept, a recording refused by <code>--require-run-digest</code>, a bad profile or flag, or an <code>--output</code> that would replace or remove the recording.</td>
 </tr>
 <tr>
 <td><code>4</code></td>

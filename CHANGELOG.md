@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Add the opt-in `--require-run-digest` flag to `guardana grade` (#439).** Use it to grade a recording only when at least one saved run beside it records the exact same exchanges digest. If no saved run supplies a match, `grade` prints an error to stderr and exits `3` before grading, writing a report, or contacting a judge. Gate impact: none without the flag.
+
 ### Changed
 
 - **`guardana.testing.assert_target_conforms` reports when the suffix-case check has no files to sample (#438).** When `iter_files()` lists no file with a suffix, the helper emits a `UserWarning` or includes the same message as a note in `TargetContractError` if the target fails the contract. Gate impact: suites using `-W error` or pytest's `filterwarnings = error` may now fail on otherwise conforming targets that list no file with a suffix.

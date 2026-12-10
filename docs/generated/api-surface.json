@@ -1213,6 +1213,19 @@
         ],
         "required": false,
         "secondary_opts": []
+      },
+      {
+        "flag": true,
+        "has_default": true,
+        "hidden": false,
+        "kind": "option",
+        "multiple": false,
+        "name": "require_run_digest",
+        "opts": [
+          "--require-run-digest"
+        ],
+        "required": false,
+        "secondary_opts": []
       }
     ],
     "guardana import-observations": [

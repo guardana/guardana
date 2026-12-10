@@ -30,12 +30,17 @@ guardana plan grade answers.jsonl --rules rules/      # what it would cost: judg
 ```
 
 For a probe's `<stem>.exchanges.jsonl`, `guardana grade`, `guardana plan grade` and
-`guardana recipe run` compare the recording with the exchanges digest recorded by a saved
-run beside it (`<stem>.json`, then `<stem>`). A different digest, no recorded exchanges
-or an unreadable run warns on stderr; the recording is read as given and the exit code
-does not change. With no saved run beside it, the recording is read as any recording.
-An `--output` that is the recording or whose sidecar path is the recording is refused
-with exit `3` before grading, because the report would replace or remove it.
+`guardana recipe run` compare the recording's digest with the exchanges digest recorded by
+a saved run beside it (`<stem>.json`, then `<stem>`). A different digest, no recorded
+exchanges or an unreadable run triggers a warning on stderr. The recording is read as
+given and the exit code does not change. With no saved run beside it, the recording is
+read as any recording. Use `guardana grade RECORDING --require-run-digest` to require an
+exact exchanges digest match from at least one of those saved runs before grading
+(`Added in Guardana Unreleased`). If no run supplies a match, including for recordings
+whose names lack the `.exchanges.jsonl` suffix, `grade` prints an error to stderr and
+exits `3` before grading, writing a report, or contacting a judge. An `--output` that is
+the recording or whose sidecar path is the recording is refused with exit `3` before
+grading, because the report would replace or remove it.
 
 ## A recording
 
@@ -147,6 +152,7 @@ the sections above and below; the remaining flags are:
 | `--concurrency INTEGER` | `4` | How many rules may grade at once |
 | `--plugins [all\|builtins\|allowlist\|disabled]` | `builtins`, or the profile's `plugins:` | Which installed plugins to load — same meaning as on `probe` |
 | `--allow-plugin TEXT` | none | Distribution to trust; repeatable, needs `--plugins allowlist` |
+| `--require-run-digest` | off | Require an exact exchanges digest match from a saved run beside the recording. If no match is found, exit `3` before grading (`Added in Guardana Unreleased`). |
 
 ## Traffic and budgets
 
@@ -209,7 +215,7 @@ Worth knowing
 | `0` | The gate passed. |
 | `1` | The gate failed. |
 | `2` | Indeterminate: a check errored, a suite declined, nothing was graded, the recording's origin was stopped, or `--preset release` met a skip. |
-| `3` | Invalid usage: an unreadable recording, other trials than the probe kept, a bad profile or flag, or an `--output` that would replace or remove the recording. |
+| `3` | Invalid usage: an unreadable recording, other trials than the probe kept, a recording refused by `--require-run-digest`, a bad profile or flag, or an `--output` that would replace or remove the recording. |
 | `4` | A judge configured under `evaluators:` could not be reached. |
 | `5` | An internal error. |
 | `6` | A judge's budget ran out. |

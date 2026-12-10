@@ -429,6 +429,12 @@ def _recorded_checks(venv: Path, workspace: Path) -> list[Check]:
         ),
         Check("grade of a missing recording", [guardana, "grade", "/no/such.jsonl"], 3),
         Check(
+            "grade --require-run-digest refuses answers no saved run vouches for",
+            [guardana, "grade", str(recording), *selection, "--require-run-digest"],
+            3,
+            expect=("no saved run beside", "refused by --require-run-digest"),
+        ),
+        Check(
             "recipe lock pins a recording recipe and each directory install by its RECORD",
             [guardana, "recipe", "lock", str(_recipe(profile))],
             0,
