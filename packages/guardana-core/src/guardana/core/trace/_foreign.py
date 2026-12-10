@@ -381,6 +381,7 @@ def read_generic(text: str, path: Path) -> ObservationRead:
     observations: list[ImportedObservation] = []
     unreadable: list[str] = []
     passed = 0
+    declared = _named_target(document)
     for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             unreadable.append(f"observation {index} is not a JSON object")
@@ -399,7 +400,7 @@ def read_generic(text: str, path: Path) -> ObservationRead:
                 severity=_severity(optional_text(row, "severity")),
                 category=optional_text(row, "category"),
                 detail=optional_text(row, "detail"),
-                target=optional_text(row, "target") or optional_text(document, "target"),
+                target=_named_target(row) or declared,
             )
         )
     return ObservationRead(
@@ -413,7 +414,14 @@ def read_generic(text: str, path: Path) -> ObservationRead:
         ),
         passed=passed,
         unreadable=tuple(unreadable),
+        target=declared,
     )
+
+
+def _named_target(fields: Mapping[str, Any]) -> str | None:
+    """Read the `target` a record names; None when it names none or only whitespace."""
+    named = optional_text(fields, "target")
+    return named if named is not None and named.strip() else None
 
 
 def _generic_outcome(

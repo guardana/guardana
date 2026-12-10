@@ -284,6 +284,30 @@ def test_a_generic_document_is_read_with_its_producer_and_target(tmp_path: Path)
     assert read.observations[0].target == "https://llm.internal/v1"
 
 
+def test_a_generic_document_says_what_it_declares_it_was_pointed_at(tmp_path: Path) -> None:
+    assert read_observations(_json(tmp_path, _generic())).target == "https://llm.internal/v1"
+
+
+def test_a_target_only_one_observation_names_is_not_the_document_s(tmp_path: Path) -> None:
+    document = _generic(
+        observations=[{"id": "t1", "title": "leaked", "outcome": "failed", "target": "bot-a"}]
+    )
+    del document["target"]
+
+    read = read_observations(_json(tmp_path, document))
+
+    assert read.observations[0].target == "bot-a"
+    assert read.target is None
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_a_target_of_only_whitespace_names_nothing(tmp_path: Path, blank: str) -> None:
+    read = read_observations(_json(tmp_path, _generic(target=blank)))
+
+    assert read.target is None
+    assert read.observations[0].target is None
+
+
 def test_a_generic_version_this_build_cannot_read_is_refused(tmp_path: Path) -> None:
     with pytest.raises(TraceLoadError, match="version 9"):
         read_observations(_json(tmp_path, _generic(guardana_observations=9)))
