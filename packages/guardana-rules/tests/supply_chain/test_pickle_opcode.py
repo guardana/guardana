@@ -27,9 +27,20 @@ from guardana.rules.supply_chain.pickle_opcode import PickleOpcodeRule, _scan_op
 def _zip_with(member_name: str, payload: bytes) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as zf:
-        zf.writestr("archive/version", b"3")
-        zf.writestr(member_name, payload)
+        zf.writestr(_fixed_entry("archive/version"), b"3")
+        zf.writestr(_fixed_entry(member_name), payload)
     return buffer.getvalue()
+
+
+def _fixed_entry(name: str) -> zipfile.ZipInfo:
+    """An entry as `writestr` makes one for a name, at a fixed time.
+
+    A zip read back as a pickle stream parses its entry times as opcodes, so a current time
+    would make the verdict depend on the minute the test runs.
+    """
+    info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+    info.external_attr = 0o600 << 16
+    return info
 
 
 def test_scans_pickle_inside_a_zip_based_pt(tmp_path: Path) -> None:
