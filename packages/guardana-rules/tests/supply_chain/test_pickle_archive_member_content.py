@@ -588,9 +588,9 @@ def test_each_link_is_followed_once_however_many_links_reach_it(
     steps: list[int] = []
     real = _tar.TarListing._step
 
-    def counting(self: _tar.TarListing, position: int, *, unpacked: bool) -> object:
+    def counting(self: _tar.TarListing, position: int, *, unpacked: bool, fold: bool) -> object:
         steps.append(position)
-        return real(self, position, unpacked=unpacked)
+        return real(self, position, unpacked=unpacked, fold=fold)
 
     monkeypatch.setattr(_tar.TarListing, "_step", counting)
     hops, links = 20, 300
@@ -602,7 +602,7 @@ def test_each_link_is_followed_once_however_many_links_reach_it(
     findings, _ctx = _scan(tmp_path)
 
     assert findings == []
-    assert len(steps) <= 2 * (hops + links)
+    assert len(steps) <= 3 * (hops + links)
 
 
 @pytest.mark.parametrize(("mode", "verdict"), [("w", _CRITICAL), ("w:gz", _UNSCANNED)])
@@ -1009,9 +1009,11 @@ def test_each_directory_link_is_resolved_once_however_many_links_pass_it(
     walks: list[int] = []
     real = _tar.TarListing._directory_of
 
-    def counting(self: _tar.TarListing, start: object, parts: object, hops: int) -> object:
+    def counting(
+        self: _tar.TarListing, start: object, parts: object, hops: int, *, fold: bool
+    ) -> object:
         walks.append(hops)
-        return real(self, start, parts, hops)  # type: ignore[arg-type]
+        return real(self, start, parts, hops, fold=fold)  # type: ignore[arg-type]
 
     monkeypatch.setattr(_tar.TarListing, "_directory_of", counting)
     depth, links = 20, 400
@@ -1023,7 +1025,7 @@ def test_each_directory_link_is_resolved_once_however_many_links_pass_it(
     findings, _ctx = _scan(tmp_path)
 
     assert findings == []
-    assert len(walks) <= 2 * (links + depth)
+    assert len(walks) <= 3 * (links + depth)
 
 
 @pytest.mark.parametrize("mode", ["w", "w:gz"])

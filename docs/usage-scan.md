@@ -430,7 +430,12 @@ name. Tar links and linked directories are resolved once per archive. Compressed
 once forward, so a link can have a coverage shortfall if it needs an earlier target that started
 as a file a loader reads. For model names and names judged by content, unresolved links can
 produce coverage shortfalls. Paths over 4,096 bytes or 128 parts exceed the bounds, as do chains
-of 32 or more links in tar and more than 32 links in zip.
+of 32 or more links in tar and more than 32 links in zip. For symbolic links in zip and tar
+archives, the rule checks for an exact target name first and falls back to matching each part of
+the target path, including directories, by folding case and Unicode normalization. If the rule
+finds a single match only after folding, it follows the link and also judges it as a link to
+nothing, reporting both results. Several folded matches leave the link unresolved even if one
+matches exactly, which produces a coverage shortfall for model names and names judged by content.
 
 If the pickle opcode bound is reached inside a member, the rule keeps listing the remaining
 headers for checks that use the full member list. It skips the remaining member data.

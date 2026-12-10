@@ -419,10 +419,8 @@ command finds further into the file is not checked. Exclude affected archives wi
 <code>rules.paths_exclude</code> (the target's
 <code>.guardanaignore</code> cannot exclude an archive), or scan the directory they unpack to
 instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every bound.</p>
-<h3 id="case-insensitive-links-and-nested-archives-have-coverage-limits">Case-insensitive links and nested archives have coverage limits</h3>
-<p>Archive link resolution does not account for file systems that ignore case. A link to
-<code>P.TXT</code> can open <code>p.txt</code> after extraction on such a file system, while the rule misses
-that target in the archive. Targets outside the archive remain unread. A nested archive
+<h3 id="link-targets-outside-an-archive-and-nested-archives-have-coverage-limits">Link targets outside an archive and nested archives have coverage limits</h3>
+<p>Link targets outside an archive remain unread. A nested archive
 under an archive name, such as <code>inner.zip</code> or <code>inner.tar.gz</code>, stays unopened, and
 <code>guardana scan</code> can exit <code>0</code> without reporting that its contents went unscanned. A
 nested archive under a model name, or under a name judged by content that is not an
