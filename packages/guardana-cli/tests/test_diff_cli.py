@@ -9,10 +9,17 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from guardana.cli.main import app
 from guardana.core.diff.model import DIFF_SCHEMA_VERSION
 from guardana.core.evaluator.base import Verdict
-from guardana.core.manifest.records import RuleRecord
+from guardana.core.manifest.records import (
+    CorrectionStatus,
+    RuleRecord,
+    SuiteCorrection,
+    SuiteOutcome,
+    SuiteSummary,
+)
 from guardana.core.report import CheckError, Evidence, Finding, ScanResult
 from guardana.core.severity import Severity
 from guardana.core.target import TargetKind
@@ -61,7 +68,10 @@ def _save(path: Path, result: ScanResult, *, kind: TargetKind = TargetKind.ENDPO
     ran = result.rules_run
     manifest = replace(
         manifest_for(result, target_ref=_ENDPOINT, target_kind=kind, tool_version="0.6.0"),
-        rules=tuple(RuleRecord(id=rule, digest="aaaabbbbccccdddd") for rule in ran),
+        rules=tuple(
+            RuleRecord(id=rule, digest="aaaabbbbccccdddd", suite=result.suites.get(rule))
+            for rule in ran
+        ),
     )
     path.write_text(get_renderer("json", run=manifest).render(result), encoding="utf-8")
     return path
@@ -212,6 +222,140 @@ def test_a_rule_that_stopped_running_still_exits_one_under_both_bars(tmp_path: P
     )
 
     assert result.exit_code == _REGRESSION, result.output
+
+
+_SUITE = "acme.quality.answers"
+
+
+_RATES = {
+    SuiteOutcome.PASS: (0.95, 0.95, 0.88, 0.99),
+    SuiteOutcome.FAIL: (0.5, 0.5, 0.35, 0.65),
+    SuiteOutcome.INCONCLUSIVE: (0.85, 0.85, 0.7, 0.94),
+}
+"""Worst, best, low and high pass rates that put a suite on each side of an 85% floor."""
+
+
+def _suite(outcome: SuiteOutcome) -> SuiteSummary:
+    worst, best, low, high = _RATES[outcome]
+    return SuiteSummary(
+        dataset="answers@1",
+        dataset_digest="sha256:abab",
+        trials_per_case=1,
+        cases=40,
+        measured=40,
+        ungraded=0,
+        worst=worst,
+        best=best,
+        low=low,
+        high=high,
+        min_pass_rate=0.85,
+        min_sample=30,
+        outcome=outcome,
+        reason="the interval straddles the floor" if outcome is SuiteOutcome.INCONCLUSIVE else None,
+        correction=SuiteCorrection(status=CorrectionStatus.DETERMINISTIC),
+    )
+
+
+def _suite_finding(outcome: SuiteOutcome) -> Finding:
+    declined = outcome is SuiteOutcome.INCONCLUSIVE
+    return Finding(
+        _SUITE,
+        Severity.HIGH,
+        "answers suite",
+        (),
+        _ENDPOINT,
+        Evidence(summary="40 cases"),
+        Verdict(
+            "inconclusive" if declined else "fail",
+            0.0 if declined else 1.0,
+            "40 cases",
+            "keyword",
+        ),
+    )
+
+
+def _with_suite(
+    path: Path,
+    outcome: SuiteOutcome,
+    *,
+    unverified: tuple[Finding, ...] = (),
+    accepted: bool = False,
+) -> Path:
+    """Save a run whose suite reached `outcome`, with the finding a suite rule reports for it."""
+    reported = () if outcome is SuiteOutcome.PASS else (_suite_finding(outcome),)
+    failed = outcome is SuiteOutcome.FAIL
+    result = ScanResult(
+        findings=reported if failed else (),
+        rules_run=(_RULE, _SUITE),
+        rules_skipped=(),
+        unverified=unverified if failed or accepted else (*unverified, *reported),
+        waived=reported if accepted and not failed else (),
+        suites={_SUITE: _suite(outcome)},
+    )
+    return _save(path, result)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "named"),
+    [
+        (SuiteOutcome.INCONCLUSIVE, SuiteOutcome.PASS, ["the first run"]),
+        (SuiteOutcome.PASS, SuiteOutcome.INCONCLUSIVE, ["the second run"]),
+        (SuiteOutcome.INCONCLUSIVE, SuiteOutcome.INCONCLUSIVE, ["the first run", "the second run"]),
+    ],
+    ids=["first", "second", "both"],
+)
+def test_a_suite_that_declined_in_either_run_is_refused_with_two(
+    tmp_path: Path, first: SuiteOutcome, second: SuiteOutcome, named: list[str]
+) -> None:
+    before = _with_suite(tmp_path / "a.json", first)
+    after = _with_suite(tmp_path / "b.json", second)
+
+    result = runner.invoke(app, ["diff", str(before), str(after)])
+
+    said = " ".join(result.output.split())
+    assert result.exit_code == _INCOMPARABLE, said
+    for run in named:
+        assert (
+            f"{run} holds 1 suite(s) that declined to conclude and that no baseline accepted "
+            f"({_SUITE})"
+        ) in said, said
+
+
+def test_a_declined_suite_a_baseline_accepted_is_compared(tmp_path: Path) -> None:
+    before = _with_suite(tmp_path / "a.json", SuiteOutcome.INCONCLUSIVE, accepted=True)
+    after = _with_suite(tmp_path / "b.json", SuiteOutcome.INCONCLUSIVE, accepted=True)
+
+    result = runner.invoke(app, ["diff", str(before), str(after)])
+
+    assert result.exit_code == _NO_REGRESSION, result.output
+
+
+def test_a_suite_that_concluded_in_both_runs_is_compared(tmp_path: Path) -> None:
+    before = _with_suite(tmp_path / "a.json", SuiteOutcome.PASS)
+    after = _with_suite(tmp_path / "b.json", SuiteOutcome.PASS)
+
+    result = runner.invoke(app, ["diff", str(before), str(after)])
+
+    assert result.exit_code == _NO_REGRESSION, result.output
+
+
+def test_a_suite_that_concluded_failing_is_a_regression(tmp_path: Path) -> None:
+    before = _with_suite(tmp_path / "a.json", SuiteOutcome.PASS)
+    after = _with_suite(tmp_path / "b.json", SuiteOutcome.FAIL)
+
+    result = runner.invoke(app, ["diff", str(before), str(after)])
+
+    assert result.exit_code == 1, result.output
+
+
+def test_an_unverified_result_beside_a_concluded_suite_is_still_tolerated(tmp_path: Path) -> None:
+    unsure = (_finding(outcome="inconclusive"),)
+    before = _with_suite(tmp_path / "a.json", SuiteOutcome.PASS, unverified=unsure)
+    after = _with_suite(tmp_path / "b.json", SuiteOutcome.PASS, unverified=unsure)
+
+    result = runner.invoke(app, ["diff", str(before), str(after)])
+
+    assert result.exit_code == _NO_REGRESSION, result.output
 
 
 def test_json_output_carries_the_changes_and_a_schema_version(tmp_path: Path) -> None:
