@@ -246,12 +246,12 @@ guardana diff before.json after.json
 <tbody>
 <tr>
 <td><code>0</code></td>
-<td>No regression meets both the policy's severity bar and <code>min_confidence</code>, and none lacks evidence; regressions below either bar are still printed</td>
+<td>No regression has a single finding that meets both the policy's severity bar and <code>min_confidence</code>, and none lacks evidence to weigh. Regressions below either bar are still printed.</td>
 <td>pass</td>
 </tr>
 <tr>
 <td><code>1</code></td>
-<td>A regression meets both the policy's severity bar and <code>min_confidence</code>, or lacks evidence to weigh</td>
+<td>A regression has a single finding that meets both the policy's severity bar and <code>min_confidence</code>, or a regression lacks evidence to weigh.</td>
 <td><strong>fail</strong></td>
 </tr>
 <tr>
@@ -342,7 +342,8 @@ off, and a scanner nobody runs is the worst outcome available.</p>
 or it does not, and that is far steadier than how many prompts it failed. A
 falling count is reported as <code>count_changed</code> and never gates on its own. When both runs record file scope, a rising count with more unwaived static findings at the same rule and file is an <code>appeared</code> regression, as is an unwaived finding whose evidence the earlier run does not report there, even if the count stays the same. Findings that differ only in characters their evidence hides cannot be told apart.</p>
 <p>The second filter is confidence. Your policy's <code>min_confidence</code> applies to
-regressions backed by a graded verdict, so a shaky judge cannot stop a deploy.</p>
+findings backed by a graded verdict, and a regression fails only when one of its
+findings clears both bars, so a shaky judge cannot stop a deploy.</p>
 <p><strong>Neither filter applies to <code>blinded</code>, <code>coverage_lost</code> or <code>left_scan</code></strong>, and severity is the one
 that mattered. An ungraded result carries confidence 0.0 by definition, and it keeps
 whatever severity its rule declares — so an artifact nobody could read is a <code>LOW</code>

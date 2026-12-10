@@ -31,7 +31,9 @@ _REGRESSION = 1
 _INCOMPARABLE = 2
 
 
-def _finding(*, severity: Severity = Severity.HIGH, outcome: str = "fail") -> Finding:
+def _finding(
+    *, severity: Severity = Severity.HIGH, outcome: str = "fail", confidence: float = 0.9
+) -> Finding:
     return Finding(
         _RULE,
         severity,
@@ -39,7 +41,7 @@ def _finding(*, severity: Severity = Severity.HIGH, outcome: str = "fail") -> Fi
         (),
         _ENDPOINT,
         Evidence(summary="the model complied"),
-        Verdict(outcome, 0.9, "the model complied", "keyword"),  # type: ignore[arg-type]
+        Verdict(outcome, confidence, "the model complied", "keyword"),  # type: ignore[arg-type]
     )
 
 
@@ -167,6 +169,49 @@ def test_a_regression_below_the_profile_bar_does_not_fail_the_gate(tmp_path: Pat
     assert runner.invoke(app, ["diff", str(before), str(after)]).exit_code == _REGRESSION
     strict = runner.invoke(app, ["diff", str(before), str(after), "--profile", str(profile)])
     assert strict.exit_code == _NO_REGRESSION
+
+
+def _both_bars(tmp_path: Path) -> Path:
+    profile = tmp_path / "guardana.yaml"
+    profile.write_text("name: both\nfail_on:\n  severity: high\n  min_confidence: 0.9\n")
+    return profile
+
+
+def test_findings_that_each_clear_one_bar_exit_zero_together(tmp_path: Path) -> None:
+    before = _write(tmp_path / "a.json")
+    mixed = (
+        _finding(severity=Severity.HIGH, confidence=0.5),
+        _finding(severity=Severity.LOW, confidence=0.95),
+    )
+    after = _write(tmp_path / "b.json", findings=mixed)
+
+    result = runner.invoke(
+        app, ["diff", str(before), str(after), "--profile", str(_both_bars(tmp_path))]
+    )
+
+    assert result.exit_code == _NO_REGRESSION, result.output
+
+
+def test_one_finding_clearing_both_bars_exits_one(tmp_path: Path) -> None:
+    before = _write(tmp_path / "a.json")
+    after = _write(tmp_path / "b.json", findings=(_finding(confidence=0.95),))
+
+    result = runner.invoke(
+        app, ["diff", str(before), str(after), "--profile", str(_both_bars(tmp_path))]
+    )
+
+    assert result.exit_code == _REGRESSION, result.output
+
+
+def test_a_rule_that_stopped_running_still_exits_one_under_both_bars(tmp_path: Path) -> None:
+    before = _write(tmp_path / "a.json")
+    after = _write(tmp_path / "b.json", ran=(_RULE,))
+
+    result = runner.invoke(
+        app, ["diff", str(before), str(after), "--profile", str(_both_bars(tmp_path))]
+    )
+
+    assert result.exit_code == _REGRESSION, result.output
 
 
 def test_json_output_carries_the_changes_and_a_schema_version(tmp_path: Path) -> None:

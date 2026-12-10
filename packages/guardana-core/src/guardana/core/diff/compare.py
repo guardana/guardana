@@ -495,6 +495,7 @@ def _state(entries: list[tuple[Finding, bool, Outcome]]) -> CheckState:
         count=len(relevant),
         waived=all(w for _f, w in relevant),
         unwaived=sum(1 for _f, w in relevant if not w),
+        graded=tuple(sorted((f.severity, _confidence(f)) for f, _w in relevant)),
         evidence=tuple(sorted((f.evidence.summary, w) for f, w in relevant)),
     )
 
