@@ -5,6 +5,7 @@ Every test here inverts a *behaviour*. The point is not that the protocols exist
 lies about itself is caught rather than quietly running nothing.
 """
 
+import warnings
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -174,6 +175,68 @@ def test_the_conformance_kit_refuses_a_target_that_filters_suffixes_by_case(
         TargetContractError, match=r"iter_files\(\('\.pkl',\)\) leaves out model\.PKL"
     ):
         assert_target_conforms(_ExactCaseTarget(tmp_path))
+
+
+def test_the_conformance_kit_warns_when_the_target_lists_no_file_to_sample(
+    tmp_path: Path,
+) -> None:
+    """Over an empty root even a target that filters by exact case passes, so the pass says so."""
+    with pytest.warns(UserWarning, match="suffix-case check exercised no files") as caught:
+        assert_target_conforms(_ExactCaseTarget(tmp_path))
+
+    assert [w.filename for w in caught] == [__file__]
+
+
+def test_the_conformance_kit_warns_when_no_listed_file_has_a_suffix(tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_bytes(b"")
+    (tmp_path / "LICENSE").write_bytes(b"")
+
+    with pytest.warns(UserWarning, match="listed no file with a suffix"):
+        assert_target_conforms(_ExactCaseTarget(tmp_path))
+
+
+class _AskedTarget(_FlatFileTarget):
+    """Records every suffix filter the conformance kit asks for."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.asked: list[tuple[str, ...] | None] = []
+
+    def iter_files(self, suffixes: tuple[str, ...] | None = None) -> Iterator[Path]:
+        self.asked.append(suffixes)
+        return super().iter_files(suffixes)
+
+
+def test_a_sampled_target_runs_the_suffix_checks_and_is_not_warned(tmp_path: Path) -> None:
+    (tmp_path / "model.PKL").write_bytes(b"")
+    target = _AskedTarget(tmp_path)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert_target_conforms(target)
+
+    assert [str(w.message) for w in caught] == []
+    assert len(target.asked) == 3
+    assert set(target.asked) == {None, (".pkl",), (".PKL",)}
+
+
+def test_a_failing_target_with_nothing_to_sample_says_so_in_its_error_not_a_warning(
+    tmp_path: Path,
+) -> None:
+    """Under `-W error` a warning raised first would hide the problems the error lists."""
+
+    class _AnonymousAndEmpty(_FlatFileTarget):
+        @property
+        def ref(self) -> str:
+            return ""
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(TargetContractError, match="empty `ref`") as raised:
+            assert_target_conforms(_AnonymousAndEmpty(tmp_path))
+
+    assert "suffix-case check exercised no files" in str(raised.value)
+    assert [str(w.message) for w in caught] == []
 
 
 def test_unmet_surfaces_names_every_gap_at_once() -> None:
