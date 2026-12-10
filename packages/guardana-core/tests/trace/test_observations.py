@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from guardana.core.fingerprint import DigestKind, DocumentDigest
+from guardana.core.formats._stream import read_regular
 from guardana.core.severity import Severity
 from guardana.core.trace import (
     ObservationDialect,
@@ -327,6 +328,36 @@ def test_every_dialect_gets_a_document_digest_so_a_claim_can_be_traced_back(
 ) -> None:
     for path in (_jsonl(tmp_path, _GARAK), _json(tmp_path, _generic())):
         assert read_observations(path).provenance.document_digest
+
+
+@pytest.mark.parametrize("dialect", [None, ObservationDialect.GARAK])
+def test_detection_digest_and_import_share_one_read_when_the_file_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dialect: ObservationDialect | None
+) -> None:
+    """Read once with or without a producer, so replacing the file afterwards changes nothing."""
+    path = _jsonl(tmp_path, _GARAK)
+    original = path.read_bytes()
+    expected = read_observations(path, ObservationDialect.GARAK).observations
+    real_read = read_regular
+    reads: list[Path] = []
+
+    def read_then_replace(file: Path, limit: int) -> bytes:
+        data = real_read(file, limit)
+        reads.append(file)
+        path.write_text(json.dumps(_generic()) + "\n", encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(observations_module, "read_regular", read_then_replace)
+
+    read = read_observations(path, dialect)
+
+    assert len(reads) == 1, f"read the input {len(reads)} times"
+    assert read.observations == expected
+    assert read.provenance.document == DocumentDigest(
+        digest=f"sha256:{hashlib.sha256(original).hexdigest()}",
+        kind=DigestKind.CONTENT,
+        bytes=len(original),
+    )
 
 
 @pytest.mark.parametrize("dialect", [ObservationDialect.GENERIC, ObservationDialect.GARAK])

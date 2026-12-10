@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Read observation results files once.** When `--producer` was omitted, `guardana import-observations` read the file twice, so a rewrite between reads could make format detection use different bytes from the import and digest. A single read under the existing size ceiling now supplies the bytes for format detection, the digest and the import, with or without `--producer`. Gate exit codes, report fields and the digest format stay the same, and files that stay unchanged during the run produce the same results.
+
 ## [1.6.1] - 2026-12-08 — the tenth patch release
 
 ### Changed
