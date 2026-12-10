@@ -149,6 +149,12 @@ class CheckState:
     waived: bool
     unwaived: int = 0
     """How many of `count` no waiver covers; read by the comparison, never written by it."""
+    graded: tuple[tuple[Severity, float], ...] = field(default=(), compare=False)
+    """Each finding's severity and confidence, sorted; read by the gate and never shown.
+
+    The two maxima above may come from different findings, so they cannot say whether
+    one finding clears both of a policy's bars.
+    """
     evidence: tuple[tuple[str, bool], ...] = ()
     """Each finding's evidence summary and whether a waiver covers it, sorted; compared only.
 

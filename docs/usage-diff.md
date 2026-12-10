@@ -42,8 +42,8 @@ guardana diff before.json after.json
 
 | Code | Meaning | In CI |
 |---|---|---|
-| `0` | No regression meets both the policy's severity bar and `min_confidence`, and none lacks evidence; regressions below either bar are still printed | pass |
-| `1` | A regression meets both the policy's severity bar and `min_confidence`, or lacks evidence to weigh | **fail** |
+| `0` | No regression has a single finding that meets both the policy's severity bar and `min_confidence`, and none lacks evidence to weigh. Regressions below either bar are still printed. | pass |
+| `1` | A regression has a single finding that meets both the policy's severity bar and `min_confidence`, or a regression lacks evidence to weigh. | **fail** |
 | `2` | The two runs could not be compared | **fail** |
 
 `2` is not a softer `0`. A comparison nobody could make and a comparison that
@@ -115,7 +115,8 @@ or it does not, and that is far steadier than how many prompts it failed. A
 falling count is reported as `count_changed` and never gates on its own. When both runs record file scope, a rising count with more unwaived static findings at the same rule and file is an `appeared` regression, as is an unwaived finding whose evidence the earlier run does not report there, even if the count stays the same. Findings that differ only in characters their evidence hides cannot be told apart.
 
 The second filter is confidence. Your policy's `min_confidence` applies to
-regressions backed by a graded verdict, so a shaky judge cannot stop a deploy.
+findings backed by a graded verdict, and a regression fails only when one of its
+findings clears both bars, so a shaky judge cannot stop a deploy.
 
 **Neither filter applies to `blinded`, `coverage_lost` or `left_scan`**, and severity is the one
 that mattered. An ungraded result carries confidence 0.0 by definition, and it keeps

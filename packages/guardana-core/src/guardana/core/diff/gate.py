@@ -31,8 +31,8 @@ reason it has none in `core/gate.py`.
 def gate_diff(diff: RunDiff, policy: Policy) -> bool:
     """Decide whether this comparison should fail the build.
 
-    A regression counts when it clears the policy's severity bar, and — for the
-    regressions backed by a graded verdict — its confidence bar. A rule that ran
+    A regression counts when one of its findings clears the policy's severity bar and,
+    for a finding backed by a graded verdict, its confidence bar too. A rule that ran
     before and not now always counts: what it would have found is unknown, and an
     unknown of unknown severity cannot be thresholded away.
 
@@ -53,8 +53,13 @@ def gate_diff(diff: RunDiff, policy: Policy) -> bool:
         if change.kind in _NO_EVIDENCE_TO_WEIGH:
             return True
         state = change.after
-        if state is None or state.severity < threshold.severity:
+        if state is None:
             continue
-        if state.confidence >= threshold.min_confidence:
+        # A state built without its findings is judged by its maxima, which fail as often or more.
+        graded = state.graded or ((state.severity, state.confidence),)
+        if any(
+            severity >= threshold.severity and confidence >= threshold.min_confidence
+            for severity, confidence in graded
+        ):
             return True
     return False

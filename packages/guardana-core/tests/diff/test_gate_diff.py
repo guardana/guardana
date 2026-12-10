@@ -129,3 +129,25 @@ def test_a_blinded_check_gates_however_low_its_severity() -> None:
     strictest = Policy(fail_on=FailOn(severity=Severity.CRITICAL, min_confidence=0.99))
 
     assert gate_diff(RunDiff(changes=(blinded,), unchanged=0), strictest)
+
+
+_BOTH_BARS = Policy(fail_on=FailOn(severity=Severity.HIGH, min_confidence=0.9))
+
+
+def test_findings_that_each_clear_one_bar_do_not_fail_the_gate_together() -> None:
+    """A shaky HIGH and a certain LOW in one check: neither is a regression this policy stops."""
+    mixed = (
+        _finding(severity=Severity.HIGH, confidence=0.5),
+        _finding(severity=Severity.LOW, confidence=0.95),
+    )
+
+    assert not gate_diff(_diff_of(_run(), _run(findings=mixed)), _BOTH_BARS)
+
+
+def test_one_finding_clearing_both_bars_fails_the_gate_beside_one_that_does_not() -> None:
+    pair = (
+        _finding(severity=Severity.HIGH, confidence=0.95),
+        _finding(severity=Severity.LOW, confidence=0.5),
+    )
+
+    assert gate_diff(_diff_of(_run(), _run(findings=pair)), _BOTH_BARS)
