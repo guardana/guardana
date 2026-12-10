@@ -1,6 +1,8 @@
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 from guardana.core.gate import (
     GateOutcome,
@@ -34,26 +36,51 @@ _LEVEL = {
     Severity.INFO: "note",
 }
 _HELP_URI = "https://github.com/guardana/guardana"
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+"""A ref that opens with a URI scheme; one letter before the colon is a drive, not a scheme."""
+_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+://")
+"""A URL ref; pathlib collapses `//`, so no path it spells opens like this."""
+_SEGMENT_SAFE = "!$&'()*+,;=@"
+"""What a path segment keeps unescaped beyond the unreserved characters.
+
+`:` is escaped too, so the first segment of a relative path never reads as a scheme.
+"""
+_FRAGMENT_SAFE = _SEGMENT_SAFE + ":/?"
 
 
 def _level(finding: Finding) -> str:
     return _LEVEL.get(finding.severity, "note")
 
 
-def _location(finding: Finding) -> dict[str, object]:
+def _uri(ref: str, *, paths: bool) -> str:
+    """Spell a finding's ref as a URI reference, percent-encoding each path segment.
+
+    In a run that listed files every ref is a path, so a `#` in it belongs to a file name.
+    In any other run a ref that opens with a scheme, such as an endpoint's `url#model`, is
+    already a URI, and a `#` starts the fragment of a trace's `source#trace/span`.
+    """
+    if _URL.match(ref) or (not paths and _SCHEME.match(ref)):
+        return ref
+    path, hashed, fragment = (ref, "", "") if paths else ref.partition("#")
+    spelled = "/".join(quote(segment, safe=_SEGMENT_SAFE) for segment in path.split("/"))
+    return spelled + hashed + quote(fragment, safe=_FRAGMENT_SAFE)
+
+
+def _location(finding: Finding, *, paths: bool) -> dict[str, object]:
     # A repo-relative uri and an integer region.startLine are what GitHub code
     # scanning needs to attach an alert to a source line — not the line glued onto
     # the uri. An endpoint ref ("url#model") has no line and stays a bare uri.
     path, line = split_ref(finding.target_ref)
-    physical: dict[str, object] = {"artifactLocation": {"uri": path}}
+    physical: dict[str, object] = {"artifactLocation": {"uri": _uri(path, paths=paths)}}
     if line is not None:
         physical["region"] = {"startLine": line}
     return {"physicalLocation": physical}
 
 
-def _sarif_result(
+def _sarif_result(  # noqa: PLR0913 — one keyword per way one result differs from another
     finding: Finding,
     *,
+    paths: bool,
     rule_index: int,
     level: str,
     kind: str | None = None,
@@ -64,7 +91,7 @@ def _sarif_result(
         "ruleIndex": rule_index,
         "level": level,
         "message": {"text": f"{finding.title}: {finding.evidence.summary}"},
-        "locations": [_location(finding)],
+        "locations": [_location(finding, paths=paths)],
         # A stable fingerprint lets code scanning track an alert across runs even
         # as line numbers move — we already compute one, so emit it.
         "partialFingerprints": {"guardanaFingerprint/v1": finding.fingerprint},
@@ -116,17 +143,19 @@ def _driver_rules(
 
 
 def _results(result: ScanResult, index: dict[str, int]) -> list[dict[str, object]]:
+    paths = result.scope is not None
     confirmed = [
-        _sarif_result(f, rule_index=index[f.rule_id], level=_level(f)) for f in result.findings
+        _sarif_result(f, paths=paths, rule_index=index[f.rule_id], level=_level(f))
+        for f in result.findings
     ]
     # An unverified check is not a clean pass: surface it as a note flagged for
     # review, never omit it (that would read as "no problem" to a SARIF consumer).
     unverified = [
-        _sarif_result(f, rule_index=index[f.rule_id], level="note", kind="review")
+        _sarif_result(f, paths=paths, rule_index=index[f.rule_id], level="note", kind="review")
         for f in result.unverified
     ]
     waived = [
-        _sarif_result(f, rule_index=index[f.rule_id], level=_level(f), suppressed=True)
+        _sarif_result(f, paths=paths, rule_index=index[f.rule_id], level=_level(f), suppressed=True)
         for f in result.waived
     ]
     return confirmed + unverified + waived

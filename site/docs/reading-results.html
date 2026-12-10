@@ -393,6 +393,12 @@ to the current schema. To list only the skips that are coverage gaps, add
 five severity names, the taxonomy references, an evaluator's verdict (outcome, confidence,
 rationale), <code>evidence.detail</code>, observations, assessments, the file listing, or suite and trial
 summaries.</p>
+<p>The SARIF renderer (<code>--format sarif</code>) writes each finding's location to <code>artifactLocation.uri</code>
+and sets <code>region.startLine</code> when the finding names a line. File paths are percent-encoded
+segment by segment, keeping <code>/</code> separators. For example, <code>src/a b.py</code> becomes <code>src/a%20b.py</code>
+and <code>src/a#b.py</code> becomes <code>src/a%23b.py</code>. A ref that starts with a URI scheme, such as an
+endpoint's <code>url#model</code>, is written as-is. In a trace finding, the first <code>#</code> starts a fragment,
+so <code>source#trace/span</code> keeps the alert on the trace file.</p>
 <h2 id="what-junit-keeps">What JUnit keeps</h2>
 <div class="table-wrap"><table>
 <thead>

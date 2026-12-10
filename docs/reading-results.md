@@ -141,6 +141,13 @@ five severity names, the taxonomy references, an evaluator's verdict (outcome, c
 rationale), `evidence.detail`, observations, assessments, the file listing, or suite and trial
 summaries.
 
+The SARIF renderer (`--format sarif`) writes each finding's location to `artifactLocation.uri`
+and sets `region.startLine` when the finding names a line. File paths are percent-encoded
+segment by segment, keeping `/` separators. For example, `src/a b.py` becomes `src/a%20b.py`
+and `src/a#b.py` becomes `src/a%23b.py`. A ref that starts with a URI scheme, such as an
+endpoint's `url#model`, is written as-is. In a trace finding, the first `#` starts a fragment,
+so `source#trace/span` keeps the alert on the trace file.
+
 ## What JUnit keeps
 
 | In the run | JUnit testcase |
