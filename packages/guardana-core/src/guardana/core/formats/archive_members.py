@@ -205,8 +205,11 @@ def _zip_end(raw: BinaryIO, size: int) -> tuple[int, int, int]:
 def _central_names(directory: bytes) -> list[str]:
     """Return every name a zip reader may give each member of a central directory.
 
-    Walked by its size, as `zipfile` walks it: the name as its flag says to decode it, cut at
-    a NUL as `zipfile` cuts it, and an Info-ZIP Unicode Path, which `unzip` shows instead.
+    Walked by its size, as `zipfile` walks it: the name as its flag says to decode it, and an
+    Info-ZIP Unicode Path, which `unzip` shows instead, each whole and cut at a NUL as
+    `zipfile` cuts it. A name whose flag says cp437 is also read as UTF-8 up to a NUL, when it
+    is UTF-8: `unzip` and `bsdtar` write its bytes as they are, which a UTF-8 file system
+    reads as UTF-8.
     """
     names: list[str] = []
     position = 0
@@ -223,8 +226,18 @@ def _central_names(directory: bytes) -> list[str]:
             raise _UnlistableError
         name = raw_name.decode("utf-8" if flags & _UTF8_FLAG else "cp437", "replace")
         names.extend((name, name.split("\x00", 1)[0], *_unicode_paths(extra, raw_name)))
+        if not flags & _UTF8_FLAG:
+            names.extend(_utf8_name(raw_name))
         position = start + name_size + extra_size + comment_size
     raise _UnlistableError
+
+
+def _utf8_name(raw_name: bytes) -> list[str]:
+    """Return a stored name's bytes up to a NUL read as UTF-8, or nothing when they are not."""
+    try:
+        return [raw_name.partition(b"\x00")[0].decode("utf-8")]
+    except UnicodeDecodeError:
+        return []
 
 
 def _unicode_paths(extra: bytes, raw_name: bytes) -> list[str]:
@@ -245,10 +258,12 @@ def _unicode_paths(extra: bytes, raw_name: bytes) -> list[str]:
             raise _UnlistableError
         version, crc = _UNICODE_PATH_FIELDS.unpack_from(body)
         try:
-            paths.append(body[_UNICODE_PATH_HEADER:].decode("utf-8"))
+            path = body[_UNICODE_PATH_HEADER:].decode("utf-8")
         except UnicodeDecodeError:
             if version == 1 and crc == zlib.crc32(raw_name):
                 raise _UnlistableError from None
+            continue
+        paths.extend((path, path.split("\x00", 1)[0]))
     return paths
 
 

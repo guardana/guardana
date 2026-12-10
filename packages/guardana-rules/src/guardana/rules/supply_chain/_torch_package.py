@@ -11,7 +11,8 @@ unpacks the archive resolves them (`_unpacking`).
 
 from collections.abc import Iterable, Iterator
 
-from guardana.rules.supply_chain._unpacking import folded, folded_path, steps
+from guardana.core.formats.names import folded
+from guardana.rules.supply_chain._unpacking import folded_path, steps
 
 EXTERN_MODULES = ".data/extern_modules"
 """The record that makes a directory the root of a `torch.package`, in any case."""

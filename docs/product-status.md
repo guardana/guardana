@@ -195,9 +195,11 @@ the directory they unpack to instead. [`guardana scan`](usage-scan.md) lists eve
 
 A PAX-format tar holding a sparse file and any link, or a tar whose model member is stored
 sparse, can make the run `indeterminate` (exit `2`) unless another finding fails its
-policy. So can a zip named `.zip`, without a suffix or named as a tar, written to a pipe
-with data descriptors and encrypted members, members compressed by a method other than
-stored, deflate, bzip2 or LZMA, or LZMA members without an end marker. GNU `tar` and
+policy. So can a zip named `.zip`, without a suffix or named as a tar, written to a pipe with data
+descriptors and encrypted members, members compressed by a method other than stored, deflate,
+bzip2 or LZMA, or LZMA members without an end marker. So can a zip member compressed with bzip2 or LZMA, which `pickle_opcode` never decompresses: in a
+plain `.zip`, any such member within the peek limits, whatever its name, and in a zip named as a
+model, every such member the rule would otherwise read. GNU `tar` and
 `bsdtar` write the sparse layout. Under archive
 names, affected files also include a web page saved as `.zip`, a compressed pickle or zip
 named as a compressed tar, and tars compressed with zstd, lzip, lz4, lzma, lzop or
@@ -218,7 +220,10 @@ instead. [`guardana scan`](usage-scan.md) lists every bound.
 
 ### Link targets outside an archive and nested archives have coverage limits
 
-Link targets outside an archive remain unread. A nested archive
+Link targets outside an archive stay unread. Under a name `pickle_opcode` reads, a link with an
+absolute target or a target that climbs above the archive's root is a coverage shortfall (exit
+`2`, unless another finding fails the run's policy); under a name such as `notes.txt`, it gives no
+result. A nested archive
 under an archive name, such as `inner.zip` or `inner.tar.gz`, stays unopened, and
 `guardana scan` can exit `0` without reporting that its contents went unscanned. A
 nested archive under a model name, or under a name judged by content that is not an

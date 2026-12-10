@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import IO
 
 from guardana.core.formats.content import HEAD_MAX_BYTES, raw_pickle_imports
+from guardana.core.formats.names import extracted_name as _extracted_name
+from guardana.core.formats.names import folded
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -98,7 +100,6 @@ from guardana.rules.supply_chain._unpacking import (
     UNPACKING_PROBE_BYTES,
     archive_first,
     codec_first,
-    folded,
     gnu_header_offset,
     gnu_reads_as_tar,
     member_through_link,
@@ -412,6 +413,13 @@ _EMPTY_ZIP_MAGIC = b"PK\x05\x06"
 """An end record first: `np.load` opens such a file as an `.npz` as it does `PK\x03\x04`."""
 _7Z_MAGIC = b"7z\xbc\xaf\x27\x1c"
 _XZ_MAGIC = b"\xfd7zXZ\x00"
+_GGUF_MAGIC = b"GGUF"
+"""A GGUF model, which no reader here opens inside an archive, whatever the member is named."""
+_ZIP_UNBOUNDED_METHODS = frozenset({zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA})
+"""Methods `zipfile` decodes with no bound on what one read inflates to, so a member so
+compressed is never opened."""
+_ZIP_OPENED_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+"""The only methods a zip member is ever opened with."""
 # A ZIP member whose decompressed content is *itself* an archive is a container we
 # cannot scan into — it could hide a pickle, so it is flagged loud, never treated
 # as clean. Only long (>=4-byte) magics are used: a raw tensor storage in a torch
@@ -1705,17 +1713,12 @@ def _walk_legacy(data: bytes, budget: _OpcodeBudget, *, storages: bool, cut: boo
     return dataclasses.replace(walk, unproven=tuple(reader.unproven))
 
 
-def _extracted_name(name: str) -> str:
-    """Return the file name an extracting tool writes a member as, lower-cased.
-
-    A backslash separates directories, as `unzip` and `bsdtar` take it, and trailing dots
-    and spaces are dropped, as Windows and `zipfile` there drop them.
-    """
-    return name.replace("\\", "/").rsplit("/", 1)[-1].rstrip(". ").lower()
-
-
 def _member_suffix(member: str) -> str:
-    base = _extracted_name(member)
+    return _suffix(_extracted_name(member))
+
+
+def _suffix(base: str) -> str:
+    """Return the suffix of a name `_extracted_name` already gave, without folding it again."""
     return base[base.rfind(".") :] if "." in base else ""
 
 
@@ -1737,7 +1740,7 @@ def _model_named(member: str) -> bool:
         base in _LEGACY_TORCH_MEMBERS
         or base.endswith(_TORCH_TAR_NAMES)
         or base.endswith(_COMPRESSED_MODEL_ENDINGS)
-        or _member_suffix(base) in _MODEL_MEMBER_SUFFIXES
+        or _suffix(base) in _MODEL_MEMBER_SUFFIXES
     )
 
 
@@ -1784,10 +1787,10 @@ def _unread_model(member: str, *, plain: bool = False) -> bool:
     """Whether an archive member is named as a model format no reader here opens.
 
     In a `plain` archive, one a person extracts, an HDF5 file is taken for a dataset and the
-    files of a Keras model directory for ordinary files.
+    files of a Keras model directory for ordinary files. The name is judged as it is extracted.
     """
-    base = member.rsplit("/", 1)[-1].lower()
-    suffix = _member_suffix(base)
+    base = _extracted_name(member)
+    suffix = _suffix(base)
     if plain:
         return suffix not in _DATASET_SHARED_SUFFIXES and (
             base in _UNREAD_MODEL_NAMES or suffix in _UNREAD_MODEL_SUFFIXES
@@ -1902,12 +1905,26 @@ def _utf8_names(info: zipfile.ZipInfo) -> tuple[str, ...]:
     return tuple(dict.fromkeys(names))
 
 
+def _restored_names(info: zipfile.ZipInfo) -> tuple[str, ...]:
+    """Return every name a member is listed or written under.
+
+    As zip readers list it, and as `unzip` and `bsdtar` write its stored bytes, which a UTF-8
+    file system reads as UTF-8 whatever the member's flags say.
+    """
+    return tuple(dict.fromkeys((*_zip_names(info), *_utf8_names(info))))
+
+
 def _raw_name(info: zipfile.ZipInfo) -> bytes:
     """Return a member's name as the bytes its entry stores."""
     return info.orig_filename.encode("utf-8" if info.flag_bits & _UTF8_NAME_FLAG else "cp437")
 
 
 def _unicode_paths(info: zipfile.ZipInfo) -> Iterator[str]:
+    """Yield each Info-ZIP Unicode Path of a member, up to its first NUL.
+
+    `unzip` reads the path as a C string and newer `zipfile` releases cut it there, so a
+    path read on past a NUL would judge the member under a name no reader gives it.
+    """
     extra = info.extra
     while len(extra) >= _EXTRA_HEADER.size:
         kind, size = _EXTRA_HEADER.unpack_from(extra)
@@ -1919,7 +1936,7 @@ def _unicode_paths(info: zipfile.ZipInfo) -> Iterator[str]:
             raise zipfile.BadZipFile("corrupt Info-ZIP Unicode Path field")
         version, name_crc = _UNICODE_PATH_HEADER.unpack_from(data)
         try:
-            yield data[_UNICODE_PATH_HEADER.size :].decode("utf-8")
+            yield data[_UNICODE_PATH_HEADER.size :].decode("utf-8").split("\0", 1)[0]
         except UnicodeDecodeError as error:
             if version == 1 and name_crc == zlib.crc32(_raw_name(info)):
                 raise zipfile.BadZipFile("Info-ZIP Unicode Path is not UTF-8") from error
@@ -1960,7 +1977,7 @@ def _peeks_as_model(
 ) -> bool:
     """Whether a member not named as a model is read, by its first block; see `_peeked_as_model`."""
     head = _zip_member_head(archive, info, _PEEK_HEAD_BYTES)
-    names = _zip_names(info)
+    names = _restored_names(info)
     if isinstance(head, bool):
         return head or any(_judged_by_content(name) for name in names)
     return _peeked_as_model(names, head, cut=info.file_size > len(head), budget=budget)
@@ -1980,12 +1997,25 @@ class _ZipEnd(Enum):
     """How following a zip link ends when it opens no member's file."""
 
     MISSING = "missing"
-    """Nothing `unzip` restores is there, or a directory is."""
+    """Nothing `unzip` restores is there."""
+
+    DIRECTORY = "directory"
+    """A directory `unzip` restores is there, which no loader opens as a file."""
 
     UNKNOWN = "unknown"
-    """A cycle, a path or chain longer than this follows, a link that cannot be read, or a
-    name more than one restored path answers to on a file system that folds case and
-    Unicode form."""
+    """A cycle, a path or chain longer than this follows, a link that cannot be read, a name
+    more than one restored path answers to on a file system that folds case and Unicode
+    form, or a path that leaves the archive's root or reads differently where a backslash
+    separates directories."""
+
+
+_BACKSLASH_KEPT = 1
+"""A path written where a backslash stays part of a name, as `unzip` writes it on Unix."""
+
+_BACKSLASH_SPLIT = 2
+"""A path written where a backslash separates directories, as on Windows."""
+
+_EVERY_READING = _BACKSLASH_KEPT | _BACKSLASH_SPLIT
 
 
 @dataclass(slots=True, eq=False)
@@ -1996,12 +2026,19 @@ class _ZipNode:
     children: dict[str, "_ZipNode"] = field(default_factory=dict)
     member: zipfile.ZipInfo | None = None
     resolved: "_ZipNode | _ZipEnd | None" = None
+    resolved_exact: "_ZipNode | _ZipEnd | None" = None
+    """Where a walk that tells case and Unicode forms apart arrives, once resolved."""
     opened: "tuple[zipfile.ZipInfo, ...] | _ZipEnd | None" = None
+    opened_exact: "tuple[zipfile.ZipInfo, ...] | _ZipEnd | None" = None
+    """What opening this path finds where case and Unicode forms are told apart."""
     contested: bool = False
     """Whether more than one member is written here: `unzip` keeps the first unless told to
     overwrite, other extractors the last."""
     by_folded_name: "dict[str, list[_ZipNode]] | None" = None
     """The children by their names folded for case and Unicode, built on the first lookup."""
+    views: int = 0
+    """The readings of a backslash that write this path: `_BACKSLASH_KEPT`, `_BACKSLASH_SPLIT`
+    or both."""
 
     def up(self) -> "_ZipNode":
         """Return the directory `..` leads to; the root's is the root."""
@@ -2015,7 +2052,9 @@ class _ZipLinks:
     UTF-8 say, and without a root or the `..` parts `unzip` drops. A link's path is walked
     part by part as a file system walks it, through the links it meets, each resolved once,
     and each part finds a path that differs only in case or Unicode normalization, as a file
-    system that folds them finds it.
+    system that folds them finds it; a walk that tells names apart is kept beside it. A path
+    that only one reading of a backslash writes, a target that is absolute, and one climbing
+    past the root lead where the archive cannot show, so the link is unknown.
     """
 
     def __init__(self, archive: zipfile.ZipFile, members: Iterable[zipfile.ZipInfo]) -> None:
@@ -2025,11 +2064,20 @@ class _ZipLinks:
         self._heads: dict[int, bytes | bool] = {}
         self._nodes: dict[int, list[_ZipNode]] = {}
         for info in members:
-            for name in dict.fromkeys((*_zip_names(info), *_utf8_names(info))):
-                for spelled in {name, name.replace("\\", "/")}:
+            for name in _restored_names(info):
+                kept = _unzipped_parts(name)
+                split = _unzipped_parts(name.replace("\\", "/"))
+                shared = next((at for at, part in enumerate(kept) if "\\" in part), len(kept))
+                readings = (
+                    [(kept, _EVERY_READING)]
+                    if kept == split
+                    else [(kept, _BACKSLASH_KEPT), (split, _BACKSLASH_SPLIT)]
+                )
+                for parts, reading in readings:
                     node = self._root
-                    for part in _unzipped_parts(spelled):
+                    for depth, part in enumerate(parts):
                         node = node.children.setdefault(part, _ZipNode(node))
+                        node.views |= _EVERY_READING if depth < shared else reading
                     if not info.is_dir():
                         if node.member is not None and node.member is not info:
                             node.contested = True
@@ -2044,18 +2092,21 @@ class _ZipLinks:
         It opens the file of another member, judged by its first block under the link's
         `names` as a member so named is: read whatever it holds under a pickle's name, read
         on under a name shared with other formats or judged by content when its first block
-        is no plain data. One whose path cannot be followed counts.
+        is no plain data. One whose path cannot be followed counts, and so does one a file
+        system telling names apart finds no member for, since the restored link may then open
+        a file outside the archive; one reaching only directories opens no file.
         """
-        opened = self.opened(info)
-        if opened is _ZipEnd.UNKNOWN:
+        exact, opened = self.opened(info, fold=False), self.opened(info)
+        if isinstance(exact, _ZipEnd) or isinstance(opened, _ZipEnd):
             return True
-        if isinstance(opened, _ZipEnd) or not opened:
+        reached = {id(member): member for member in (*opened, *exact)}
+        if not reached:
             return False
         names = tuple(names)
         modelled = [name for name in names if _model_named(name)]
         if any(_member_suffix(name) not in _SNIFFED_SUFFIXES for name in modelled):
             return True
-        for member in opened:
+        for member in reached.values():
             head = self._heads.get(id(member))
             if head is None:
                 head = _zip_member_head(self._archive, member, _PEEK_HEAD_BYTES)
@@ -2069,109 +2120,146 @@ class _ZipLinks:
                 return True
         return False
 
-    def opened(self, info: zipfile.ZipInfo) -> "list[zipfile.ZipInfo] | _ZipEnd":
-        """Return the members whose files the link `info` may open, or how following it ends."""
+    def opened(
+        self, info: zipfile.ZipInfo, *, fold: bool = True
+    ) -> "list[zipfile.ZipInfo] | _ZipEnd":
+        """Return the members whose files the link `info` may open, or how following it ends.
+
+        Names are folded for case and Unicode form when `fold`, and told apart otherwise.
+        `_ZipEnd.MISSING` when no path the link is restored at reaches a member or a
+        directory; a list without members when only directories are reached. A link whose own
+        path only one reading of a backslash writes is unknown.
+        """
         found: dict[int, zipfile.ZipInfo] = {}
+        missing = True
         for node in self._nodes.get(id(info), []):
-            end = self._file(node, 0)
+            if node.views != _EVERY_READING:
+                return _ZipEnd.UNKNOWN
+            end = self._file(node, 0, fold=fold)
             if end is _ZipEnd.UNKNOWN:
                 return end
+            missing = missing and end is _ZipEnd.MISSING
             if not isinstance(end, _ZipEnd):
                 found.update((id(member), member) for member in end)
-        return list(found.values())
+        return _ZipEnd.MISSING if missing else list(found.values())
 
-    def _file(self, node: _ZipNode, hops: int) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
-        """Return the members whose files opening `node` may reach, once per node.
+    def _file(
+        self, node: _ZipNode, hops: int, *, fold: bool
+    ) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
+        """Return the members whose files opening `node` may reach, once per node and walk.
 
         One met again while it resolves is a cycle; one past the hop bound stays unknown.
         """
-        if node.opened is None:
-            node.opened = _ZipEnd.UNKNOWN
-            if not node.contested:
-                node.opened = self._follow(node, hops)
-        return node.opened
+        opened = node.opened if fold else node.opened_exact
+        if opened is None:
+            self._settle_file(node, _ZipEnd.UNKNOWN, fold=fold)
+            opened = _ZipEnd.UNKNOWN if node.contested else self._follow(node, hops, fold=fold)
+            self._settle_file(node, opened, fold=fold)
+        return opened
 
-    def _follow(self, node: _ZipNode, hops: int) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
+    @staticmethod
+    def _settle_file(
+        node: _ZipNode, opened: "tuple[zipfile.ZipInfo, ...] | _ZipEnd", *, fold: bool
+    ) -> None:
+        """Record what opening `node` finds, for the walk that folds or the other."""
+        if fold:
+            node.opened = opened
+        else:
+            node.opened_exact = opened
+
+    def _follow(
+        self, node: _ZipNode, hops: int, *, fold: bool
+    ) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
         """Return the members whose files opening `node` may reach, following its link."""
         member = node.member
         if member is None or not _zip_link(member):
-            return _ZipEnd.MISSING if member is None else (member,)
+            # Every path restored for no member of its own is a directory of the ones below.
+            return _ZipEnd.DIRECTORY if member is None else (member,)
         target = self._target(member) if hops < MAX_LINK_HOPS else _ZipEnd.UNKNOWN
         if isinstance(target, _ZipEnd):
             return target
-        return self._files_at(node.up(), target, hops + 1)
+        return self._files_at(node.up(), target, hops + 1, fold=fold)
 
     def _files_at(
-        self, base: _ZipNode, target: str, hops: int
+        self, base: _ZipNode, target: str, hops: int, *, fold: bool
     ) -> "tuple[zipfile.ZipInfo, ...] | _ZipEnd":
         """Return the members whose files a link's `target` may open, read from `base`.
 
-        Each spelling of the path is how some extractor reads it: one that cannot be told
-        leaves the link unknown, and the files every other spelling opens are all judged.
+        An absolute target, or one read differently where a backslash separates directories,
+        may open a file the archive cannot show, so it leaves the link unknown.
         """
-        found: dict[int, zipfile.ZipInfo] = {}
-        for spelled in dict.fromkeys((target, target.replace("\\", "/"))):
-            *parts, last = spelled.split("/")
-            start = self._root if spelled.startswith("/") else base
-            directory = self._directory_of(start, parts, hops)
-            child = (
-                _ZipEnd.MISSING
-                if isinstance(directory, _ZipEnd) or last in ("", ".", "..")
-                else self._child(directory, last)
-            )
-            opened = child if isinstance(child, _ZipEnd) else self._file(child, hops)
-            if _ZipEnd.UNKNOWN in (directory, opened):
-                return _ZipEnd.UNKNOWN
-            if not isinstance(opened, _ZipEnd):
-                found.update((id(member), member) for member in opened)
-        return tuple(found.values()) or _ZipEnd.MISSING
+        if target.startswith("/") or "\\" in target:
+            return _ZipEnd.UNKNOWN
+        *parts, last = target.split("/")
+        directory = self._directory_of(base, parts, hops, fold=fold)
+        if isinstance(directory, _ZipEnd):
+            return directory
+        if last == "..":
+            return _ZipEnd.UNKNOWN if directory.parent is None else _ZipEnd.DIRECTORY
+        if last in ("", "."):
+            return _ZipEnd.DIRECTORY
+        child = self._child(directory, last, fold=fold)
+        return child if isinstance(child, _ZipEnd) else self._file(child, hops, fold=fold)
 
     def _directory_of(
-        self, start: _ZipNode, parts: Iterable[str], hops: int
+        self, start: _ZipNode, parts: Iterable[str], hops: int, *, fold: bool
     ) -> "_ZipNode | _ZipEnd":
-        """Return the directory a file system walks to from `start` through `parts`."""
+        """Return the directory a file system walks to from `start` through `parts`.
+
+        Climbing past the archive's root walks outside an unpacked copy, so it is unknown.
+        """
         node = start
         for part in parts:
             if part in ("", "."):
                 continue
             if part == "..":
+                if node.parent is None:
+                    return _ZipEnd.UNKNOWN
                 node = node.up()
                 continue
-            child = self._child(node, part)
+            child = self._child(node, part, fold=fold)
             if isinstance(child, _ZipEnd):
                 return child
-            found = self._directory(child, hops)
+            found = self._directory(child, hops, fold=fold)
             if isinstance(found, _ZipEnd):
                 return found
             node = found
         return node
 
     @staticmethod
-    def _child(node: _ZipNode, part: str) -> "_ZipNode | _ZipEnd":
-        """Return the path `part` names in `node` where case and Unicode form may be folded.
+    def _child(node: _ZipNode, part: str, *, fold: bool) -> "_ZipNode | _ZipEnd":
+        """Return the path `part` names in `node`, folding case and Unicode form when `fold`.
 
         Paths that fold alike are written over one another where case is folded and are
-        apart where it is not, so a name more than one of them answers to opens either.
+        apart where it is not, so a name more than one of them answers to opens either. A path
+        only one reading of a backslash writes is there for some extractors alone.
         """
-        index = node.by_folded_name
-        if index is None:
-            index = node.by_folded_name = {}
-            for name, child in node.children.items():
-                index.setdefault(folded(name), []).append(child)
-        found = index.get(folded(part), [])
-        if len(found) > 1:
+        if fold:
+            index = node.by_folded_name
+            if index is None:
+                index = node.by_folded_name = {}
+                for name, child in node.children.items():
+                    index.setdefault(folded(name), []).append(child)
+            found = index.get(folded(part), [])
+        else:
+            exact = node.children.get(part)
+            found = [] if exact is None else [exact]
+        if not found:
+            return _ZipEnd.MISSING
+        if len(found) > 1 or found[0].views != _EVERY_READING:
             return _ZipEnd.UNKNOWN
-        return found[0] if found else _ZipEnd.MISSING
+        return found[0]
 
-    def _directory(self, node: _ZipNode, hops: int) -> "_ZipNode | _ZipEnd":
-        """Return where walking into `node` as a directory arrives, resolving it once.
+    def _directory(self, node: _ZipNode, hops: int, *, fold: bool) -> "_ZipNode | _ZipEnd":
+        """Return where walking into `node` as a directory arrives, resolving it once per walk.
 
         One met again while it resolves is a cycle; one past the hop bound stays unknown
         for every walk, which errs towards not reading.
         """
-        if node.resolved is not None:
-            return node.resolved
-        node.resolved = _ZipEnd.UNKNOWN
+        cached = node.resolved if fold else node.resolved_exact
+        if cached is not None:
+            return cached
+        self._settle(node, _ZipEnd.UNKNOWN, fold=fold)
         member = node.member
         resolved: _ZipNode | _ZipEnd = node
         if node.contested:
@@ -2185,26 +2273,25 @@ class _ZipLinks:
             elif hops >= MAX_LINK_HOPS:
                 resolved = _ZipEnd.UNKNOWN
             else:
-                resolved = self._directory_at(node.up(), target, hops + 1)
-        node.resolved = resolved
+                resolved = self._directory_at(node.up(), target, hops + 1, fold=fold)
+        self._settle(node, resolved, fold=fold)
         return resolved
 
-    def _directory_at(self, base: _ZipNode, target: str, hops: int) -> "_ZipNode | _ZipEnd":
-        """Return the directory a link's `target` leads to, read from `base`.
+    @staticmethod
+    def _settle(node: _ZipNode, resolved: "_ZipNode | _ZipEnd", *, fold: bool) -> None:
+        """Record where walking into `node` arrives, for the walk that folds or the other."""
+        if fold:
+            node.resolved = resolved
+        else:
+            node.resolved_exact = resolved
 
-        Spellings that lead to different directories leave the link unknown.
-        """
-        reached: dict[int, _ZipNode] = {}
-        for spelled in dict.fromkeys((target, target.replace("\\", "/"))):
-            start = self._root if spelled.startswith("/") else base
-            walked = self._directory_of(start, spelled.split("/"), hops)
-            if walked is _ZipEnd.UNKNOWN:
-                return walked
-            if not isinstance(walked, _ZipEnd):
-                reached[id(walked)] = walked
-        if len(reached) > 1:
+    def _directory_at(
+        self, base: _ZipNode, target: str, hops: int, *, fold: bool
+    ) -> "_ZipNode | _ZipEnd":
+        """Return the directory a link's `target` leads to, read from `base`; see `_files_at`."""
+        if target.startswith("/") or "\\" in target:
             return _ZipEnd.UNKNOWN
-        return next(iter(reached.values()), _ZipEnd.MISSING)
+        return self._directory_of(base, target.split("/"), hops, fold=fold)
 
     def _target(self, member: zipfile.ZipInfo) -> "str | _ZipEnd":
         """Return the path a link member holds, up to a NUL, or how reading it ends."""
@@ -2232,10 +2319,14 @@ def _zip_member_head(archive: zipfile.ZipFile, info: zipfile.ZipInfo, size: int)
 
     A damaged member counts, so the failure to read it is reported; an encrypted one or one
     in a method `zipfile` lacks does not, since no loader that uses it can read it either.
-    A zstd member counts unopened: `zipfile` decodes it on some Pythons and not others.
+    A zstd member counts unopened: `zipfile` decodes it on some Pythons and not others. So
+    does a bzip2 or LZMA member, whose first read `zipfile` does not bound; only a stored or
+    deflated member is ever opened.
     """
-    if info.compress_type == ZSTD_METHOD:
+    if info.compress_type == ZSTD_METHOD or info.compress_type in _ZIP_UNBOUNDED_METHODS:
         return True
+    if info.compress_type not in _ZIP_OPENED_METHODS:
+        return False
     try:
         with archive.open(info) as member:
             return member.read(size)
@@ -2257,6 +2348,36 @@ def _openable_keras_members(
             f"({foreign[0].orig_filename} first); not scanned"
         )
     return [info for info in members if info.compress_type in _SAVED_METHODS]
+
+
+def _unbounded_members(report: "_FileReport", members: Iterable[zipfile.ZipInfo]) -> set[int]:
+    """Report, in one result, the members compressed with bzip2 or LZMA; return their ids.
+
+    `zipfile` decodes those methods with no bound on what one read inflates to, so a few
+    hundred bytes could fill memory; such a member is never opened, whatever it is named.
+    """
+    unbounded = [info for info in members if info.compress_type in _ZIP_UNBOUNDED_METHODS]
+    if unbounded:
+        report.unscanned(
+            f"zip holds {len(unbounded)} member(s) compressed with bzip2 or LZMA, which this "
+            f"scanner does not decompress ({unbounded[0].orig_filename}"
+            f"{', and others' if len(unbounded) > 1 else ''}); not scanned"
+        )
+    return {id(info) for info in unbounded}
+
+
+def _report_gguf(report: "_FileReport", name: str, data: bytes) -> None:
+    """Report a member that is a GGUF model, as one named `.gguf` is.
+
+    llama.cpp opens a model by its header whatever its name, and no reader here opens GGUF
+    inside an archive; the member is still read as a stream after, since its bytes may also
+    be a pickle.
+    """
+    if data.startswith(_GGUF_MAGIC):
+        report.unscanned(
+            f"{report.container} member is a GGUF model, a format this scanner does not open "
+            f"inside an archive ({name}); not scanned"
+        )
 
 
 def _starts_as_model(head: bytes) -> bool:
@@ -2287,13 +2408,13 @@ class _LooseHead(Enum):
     """What a loose file of no known format is read as, by its first bytes."""
 
     QUIET = "quiet"
-    """Left alone: no pickle stream, archive or undecoded compression."""
+    """Left alone: no pickle stream, archive, GGUF model or undecoded compression."""
 
     STREAM = "stream"
     """A pickle stream, as it is or once joblib decompresses it."""
 
     OPAQUE = "opaque"
-    """An archive, or compression this scanner cannot decompress."""
+    """An archive, a GGUF model, or compression this scanner cannot decompress."""
 
 
 def _loose_head(head: bytes, *, cut: bool, budget: _OpcodeBudget | None = None) -> _LooseHead:
@@ -2304,6 +2425,7 @@ def _loose_head(head: bytes, *, cut: bool, budget: _OpcodeBudget | None = None) 
     `cut` says the file goes on past `head`; a stream still parsing as a pickle there counts.
     Its opcodes are paid from an archive's `budget`, since a decompressed block costs no
     input bytes; one that runs out leaves the stream to be read on, where that is reported.
+    A GGUF model that is no pickle stream is opaque, since inside an archive nothing reads it.
     """
     if _starts_as_archive(head) or codec_first(head[:_MAGIC_SNIFF_BYTES]) == "zstd":
         # A tar's first header may also be a pickle stream `pickle.load` runs.
@@ -2320,7 +2442,7 @@ def _loose_head(head: bytes, *, cut: bool, budget: _OpcodeBudget | None = None) 
     if scan.end is ParseEnd.OVER_BUDGET:
         return _LooseHead.STREAM
     if _bin_verdict(stream, scan, cut=stream_cut) is False:
-        return _LooseHead.QUIET
+        return _LooseHead.OPAQUE if stream.startswith(_GGUF_MAGIC) else _LooseHead.QUIET
     return _LooseHead.STREAM
 
 
@@ -2329,7 +2451,7 @@ def _judged_by_content(name: str) -> bool:
     base = _extracted_name(name)
     if base.endswith(_ZSTD_SUFFIXES):
         return _zstd_may_hold_a_model(base)
-    return _member_suffix(base) in _HEAD_JUDGED_MEMBER_SUFFIXES
+    return _suffix(base) in _HEAD_JUDGED_MEMBER_SUFFIXES
 
 
 def _reads_on(names: Iterable[str], reading: _LooseHead) -> bool:
@@ -2418,8 +2540,8 @@ def _report_streamed_links(
     """Name each link of a streamed tar that a loader would open as a model it cannot read back.
 
     The link is named so that its loose file would be judged by content, and a member it
-    opens started as such a file is read on but was not read under its own name, or readers
-    open it as different members.
+    opens started as such a file is read on but was not read under its own name, readers
+    open it as different members, or readers telling case apart find nothing for it.
     """
     for index, entry in enumerate(listing.members):
         if not (entry.islnk() or entry.issym()) or _model_named(entry.name):
@@ -2427,10 +2549,14 @@ def _report_streamed_links(
         if not _judged_by_content(entry.name):
             continue
         opened = listing.opened(index)
-        if opened.unknown or any(
-            heads.link_reads_on(entry.name, target)
-            for target in opened.members
-            if holds_file_data(target)
+        if (
+            opened.unknown
+            or opened.dangling
+            or any(
+                heads.link_reads_on(entry.name, target)
+                for target in opened.members
+                if holds_file_data(target)
+            )
         ):
             report.unscanned(
                 "tar member is a link a compressed tar is not read back for "
@@ -2452,9 +2578,10 @@ def _peek_tar_members(
     """Pick the members of a seekable tar not named as models that are read for their start.
 
     A link is judged under its own name by the bytes of each member a reader opens for it,
-    and picked unopened when readers open it as different bytes. Only a member named as a
-    loose file judged by its content counts against the peek bounds; any other is peeked
-    for an NPY or `PROTO` start alone. Returns the picks and the members left unpeeked.
+    and picked unopened when readers open it as different bytes or readers telling case apart
+    find nothing for it. Only a member named as a loose file judged by its content counts
+    against the peek bounds; any other is peeked for an NPY or `PROTO` start alone. Returns
+    the picks and the members left unpeeked.
     """
     peeks = _Peeks()
     picked: list[_TarPick] = []
@@ -2463,7 +2590,7 @@ def _peek_tar_members(
             continue
         judged = _judged_by_content(entry.name)
         opened = listing.opened(index)
-        if opened.unknown and judged:
+        if (opened.unknown or opened.dangling) and judged:
             picked.append(_TarPick(index, None))
         picked.extend(
             _TarPick(index, target)
@@ -2503,11 +2630,12 @@ def _opened_picks(listing: TarListing, indices: Iterable[int]) -> Iterator[_TarP
     """Pick each member a reader may open for each of `indices`, and it unopened if not known.
 
     One that readers telling case apart find nothing for is also picked unopened, since an
-    unpacked copy may open a file outside the archive for it.
+    unpacked copy may open a file outside the archive for it. A directory it opens holds no
+    file a loader reads; its members are read under their own names.
     """
     for index in indices:
         opened = listing.opened(index)
-        yield from (_TarPick(index, target) for target in opened.members)
+        yield from (_TarPick(index, target) for target in opened.members if not target.isdir())
         if opened.unknown or opened.dangling:
             yield _TarPick(index, None)
 
@@ -2520,7 +2648,7 @@ def _zip_member_kind(
     A storage only when every reader sees one: a reader that shows the member as `data.pkl`
     unpickles it.
     """
-    member_names = _zip_names(info)
+    member_names = _restored_names(info)
     if all(_is_raw_storage(name, names) for name in member_names):
         return _Member.STORAGE
     modelled = [name for name in member_names if _model_named(name)]
@@ -3572,7 +3700,7 @@ class PickleOpcodeRule(ArtifactRule):
             unread = [
                 info.orig_filename
                 for info in members
-                if any(_unread_model(n, plain=not every_member) for n in _zip_names(info))
+                if any(_unread_model(n, plain=not every_member) for n in _restored_names(info))
             ]
             self._report_unread_models(report, unread)
             sources = _shipped(
@@ -3580,14 +3708,14 @@ class PickleOpcodeRule(ArtifactRule):
                 (
                     name
                     for info in members
-                    for name in (*_zip_names(info), *_utf8_names(info))
+                    for name in _restored_names(info)
                     if not name.endswith("/")
                 ),
                 (
                     name
                     for info in members
                     if stat.S_ISLNK(info.external_attr >> 16)
-                    for name in (*_zip_names(info), *_utf8_names(info))
+                    for name in _restored_names(info)
                 ),
                 (info.orig_filename for info in members if _zip_name_coded(info)),
             )
@@ -3595,7 +3723,7 @@ class PickleOpcodeRule(ArtifactRule):
                 report,
                 (
                     (
-                        (*_zip_names(info), *_utf8_names(info)),
+                        _restored_names(info),
                         stat.S_ISLNK(info.external_attr >> 16),
                     )
                     for info in members
@@ -3607,7 +3735,7 @@ class PickleOpcodeRule(ArtifactRule):
             hidden = walked and self._unpacked_otherwise(report, handle, members, archive, size)
             apart = _apart_from_shared_headers(report, members)
             chosen, unpeeked, linked = self._choose_zip_members(
-                archive, apart, budget, every_member=every_member
+                archive, apart, budget, every_member=every_member, restored=walked
             )
             _report_unpeeked(report, unpeeked, "zip")
             for name in linked:
@@ -3615,7 +3743,10 @@ class PickleOpcodeRule(ArtifactRule):
                     f"zip member is stored as a symbolic link, which `unzip` restores as a link "
                     f"and `zipfile` as a file ({name}); not scanned"
                 )
+            unbounded = _unbounded_members(report, chosen[:_ARCHIVE_MAX_MEMBERS])
             for info in chosen[:_ARCHIVE_MAX_MEMBERS]:
+                if id(info) in unbounded:
+                    continue
                 disagreement = member_disagreement(handle, info)
                 if disagreement is None and info.file_size <= _MEMBER_MAX_BYTES:
                     # A member read whole is decoded once more to its stream's end, which is
@@ -3682,35 +3813,39 @@ class PickleOpcodeRule(ArtifactRule):
         budget: _OpcodeBudget,
         *,
         every_member: bool,
+        restored: bool,
     ) -> tuple[list[zipfile.ZipInfo], int, list[str]]:
         """Pick the members to read; count those left unpeeked and name the links not followed.
 
         A plain zip has its members named as models read, and the others peeked at for a
         start `_peeked_as_model` reads; each peek reads a local header and a first block, so
-        peeks are bounded by count and by those bytes. A member stored as a symbolic link
-        under such a name is read as `zipfile` reads it, as a file holding the link's path,
-        and is named as not followed when the file `unzip` restores it to open would be read
-        under its name (`_ZipLinks.reads_on`). Any other zip has every member read except a
-        text record (`_read_as_text`) that does not start as an array or a pickle.
+        peeks are bounded by count and by those bytes. Any other zip has every member read
+        except a text record (`_read_as_text`) that does not start as an array or a pickle.
+        A member stored as a symbolic link is read as `zipfile` reads it, as a file holding
+        the link's path; in a zip a person unpacks with a tool that restores links
+        (`restored`), one under a name read here is also named as not followed when the file
+        it is restored to open would be read under its name (`_ZipLinks.reads_on`).
         """
         chosen: list[zipfile.ZipInfo] = []
         linked: list[str] = []
         links: _ZipLinks | None = None
         peeks = peeked_bytes = unpeeked = 0
         for info in members:
-            names = _zip_names(info)
-            if every_member:
-                text = all(_read_as_text(name) for name in names)
-                if not text or _starts_as_array_or_pickle(archive, info):
-                    chosen.append(info)
-                continue
-            if _zip_link(info) and any(
-                _model_named(name) or _judged_by_content(name) for name in names
+            names = _restored_names(info)
+            if (
+                restored
+                and _zip_link(info)
+                and any(_model_named(name) or _judged_by_content(name) for name in names)
             ):
                 if links is None:
                     links = _ZipLinks(archive, members)
                 if links.reads_on(info, names, budget):
                     linked.append(info.orig_filename)
+            if every_member:
+                text = all(_read_as_text(name) for name in names)
+                if not text or _starts_as_array_or_pickle(archive, info):
+                    chosen.append(info)
+                continue
             if any(_model_named(name) for name in names):
                 chosen.append(info)
                 continue
@@ -3834,7 +3969,8 @@ class PickleOpcodeRule(ArtifactRule):
         target = pick.target
         if target is None and reading.listing.opened(pick.index).unknown:
             report.unscanned(
-                f"tar member is a link tar readers open as different members, or past the "
+                f"tar member is a link tar readers open as different members, outside the "
+                f"archive, or past the "
                 f"links they follow ({name}); not scanned"
             )
             return False
@@ -3866,13 +4002,19 @@ class PickleOpcodeRule(ArtifactRule):
         budget: _OpcodeBudget,
         kind: _Member,
     ) -> bool:
-        """Scan one member and return whether the archive's opcode budget ran out in it."""
+        """Scan one member and return whether the archive's opcode budget ran out in it.
+
+        Only a stored or deflated member is opened; see `_unbounded_members` for bzip2 and LZMA.
+        """
         name = info.orig_filename
         if info.compress_type == ZSTD_METHOD:
             report.unscanned(
                 f"zip member {name} is zstd-compressed, which this scanner does not "
                 "decompress; not scanned"
             )
+            return False
+        if info.compress_type not in _ZIP_OPENED_METHODS:
+            report.unscanned(f"zip member could not be read ({name}); not scanned")
             return False
         try:
             with archive.open(info) as member:
@@ -3883,7 +4025,7 @@ class PickleOpcodeRule(ArtifactRule):
             # pass as clean — the bytes we couldn't read become a visible finding.
             report.unscanned(f"zip member could not be read ({name}); not scanned")
             return False
-        return self._scan_member_data(report, _zip_names(info), raw, budget, kind=kind)
+        return self._scan_member_data(report, _restored_names(info), raw, budget, kind=kind)
 
     def _scan_member_data(  # noqa: C901, PLR0911 — one outcome per way a member is read
         self,
@@ -3928,6 +4070,7 @@ class PickleOpcodeRule(ArtifactRule):
             report.unscanned(f"{report.container} member is a nested archive ({name}); not scanned")
             if kind is not _Member.PICKLE:
                 return False
+        _report_gguf(report, name, member_data)
         scan = _scan_opcodes(member_data, budget, as_pickle=as_pickle, cut=cut)
         if scan.end is not ParseEnd.OVER_BUDGET and (
             (kind is _Member.STORAGE and not _holds_a_pickle(member_data, scan, cut=cut))

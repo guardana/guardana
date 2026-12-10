@@ -948,6 +948,21 @@ def test_a_member_named_as_a_model_by_any_zip_reader_is_read(
     _assert_flagged(findings)
 
 
+_NUL = chr(0)
+
+
+def test_a_unicode_path_is_read_up_to_its_first_nul_on_every_python(tmp_path: Path) -> None:
+    """`unzip` reads the path as a C string and `zipfile` from 3.12 on cuts it there."""
+    content = _unicode_path_zip("notes.txt", f"model.pkl{_NUL}x")
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        (info,) = archive.infolist()
+
+    assert list(pickle_opcode._unicode_paths(info)) == ["model.pkl"]
+    assert not [name for name in pickle_opcode._zip_names(info) if _NUL in name]
+    findings, _ctx = _run(tmp_path, "bundle.zip", content)
+    _assert_flagged(findings)
+
+
 # A header-less pickle whose import sits past the end of a one-byte frame.
 _FRAMED_IMPORT = (
     b"\x95" + (1).to_bytes(8, "little") + b"\x8c\x08builtins\x8c\x03len\x93\x8c\x01x\x85R."

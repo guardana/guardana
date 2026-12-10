@@ -16,9 +16,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from guardana.core.formats import names
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
-from guardana.rules.supply_chain import _tar, _unpacking, pickle_opcode
+from guardana.rules.supply_chain import _tar, pickle_opcode
 from guardana.rules.supply_chain.pickle_opcode import PickleOpcodeRule
 
 _PICKLE = b"cposix\nsystem\n(S'echo pwned'\ntR."
@@ -165,7 +166,7 @@ def test_folding_costs_a_bounded_number_of_operations_per_member_and_link(
 ) -> None:
     members = 400
     calls: list[str] = []
-    monkeypatch.setattr(module, "folded", _counting(_unpacking.folded, calls))
+    monkeypatch.setattr(module, "folded", _counting(names.folded, calls))
 
     _outcome(
         tmp_path / "t",
