@@ -1,4 +1,5 @@
 import gzip
+import io
 import json
 import os
 import struct
@@ -7,6 +8,7 @@ import zipfile
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
+from typing import IO, Literal
 
 import pytest
 from guardana.core.formats import content
@@ -14,7 +16,8 @@ from guardana.core.formats.content import HEAD_MAX_BYTES
 from guardana.core.report import ShortfallKind
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
-from guardana.rules.supply_chain import keras_lambda
+from guardana.rules.supply_chain import _reading, keras_lambda
+from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES
 from guardana.rules.supply_chain.keras_lambda import KerasLambdaRule
 from guardana.rules.supply_chain.model_format import ModelFormatRule
 from hypothesis import given, settings
@@ -389,10 +392,11 @@ def test_a_layer_merely_named_lambda_is_not_a_lambda_layer(tmp_path: Path) -> No
 
 def test_a_keras_file_that_is_not_an_archive_still_gets_scanned(tmp_path: Path) -> None:
     # Real .keras files are zip archives; a plain-JSON one is malformed. Falling
-    # back to the byte marker keeps a payload in a malformed archive visible.
+    # back to the byte marker keeps a payload in a malformed archive visible, and the
+    # archive that was not read stays reported beside it, where a waiver cannot reach.
     (tmp_path / "model.keras").write_bytes(b'{"class_name": "Lambda", "config": {}}')
-    assert [severity for severity, _ in _findings(tmp_path)] == ["HIGH"]
-    assert _unread(tmp_path) == []
+    assert [severity for severity, _ in _findings(tmp_path)] == ["HIGH", "LOW"]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
 
 
 def test_an_unreadable_keras_archive_is_reported_as_unscanned(tmp_path: Path) -> None:
@@ -430,6 +434,153 @@ def test_a_zstd_compressed_config_is_unscanned_on_every_python(tmp_path: Path) -
     assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
 
 
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
+def test_a_config_compressed_in_a_form_keras_never_writes_is_unscanned_unopened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: int
+) -> None:
+    """`zipfile` inflates bzip2 and LZMA without a bound, so a small entry can exhaust memory."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as zf:
+        zf.writestr("config.json", json.dumps({"class_name": "Sequential", "config": {}}))
+    (tmp_path / "model.keras").write_bytes(buffer.getvalue())
+    opened: list[str] = []
+    real_open = zipfile.ZipFile.open
+
+    def recording_open(
+        self: zipfile.ZipFile,
+        name: str | zipfile.ZipInfo,
+        mode: Literal["r", "w"] = "r",
+        pwd: bytes | None = None,
+        *,
+        force_zip64: bool = False,
+    ) -> IO[bytes]:
+        opened.append(name.filename if isinstance(name, zipfile.ZipInfo) else name)
+        return real_open(self, name, mode, pwd, force_zip64=force_zip64)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", recording_open)
+
+    findings = _findings(tmp_path)
+
+    assert [severity for severity, _ in findings] == ["LOW"]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
+    assert "config.json" not in opened
+
+
+def _keras_archive(config: Mapping[str, object]) -> bytes:
+    """The bytes of a `.keras` archive holding `config` and its metadata."""
+    path_free = io.BytesIO()
+    with zipfile.ZipFile(path_free, "w") as zf:
+        zf.writestr("config.json", json.dumps(config))
+        zf.writestr("metadata.json", json.dumps({"keras_version": "3.0.0"}))
+    return path_free.getvalue()
+
+
+_PLAIN_CONFIG = {"class_name": "Sequential", "config": {"layers": []}}
+_LAMBDA_CONFIG = {"class_name": "Sequential", "config": {"layers": [{"class_name": "Lambda"}]}}
+
+
+@pytest.mark.parametrize(
+    ("head", "reason"),
+    [
+        pytest.param(_PROTO_PICKLE, keras_lambda._PICKLE_HEAD, id="protocol 2"),
+        pytest.param(_PROTO0_PICKLE, keras_lambda._LOADER_HEAD, id="protocol 0"),
+    ],
+)
+def test_a_keras_archive_behind_a_pickle_is_reported_unread(
+    tmp_path: Path, head: bytes, reason: str
+) -> None:
+    """`zipfile` reads the clean config from the archive's end; a pickle loader runs the head."""
+    (tmp_path / "model.keras").write_bytes(head + _keras_archive(_PLAIN_CONFIG))
+
+    assert _findings(tmp_path) == [("LOW", f"Keras model not scanned for Lambda layers: {reason}")]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
+
+
+def test_a_lambda_behind_a_pickle_head_is_found_beside_the_unread_head(tmp_path: Path) -> None:
+    # A waiver of the Lambda finding must not hide the stream a pickle loader runs first.
+    (tmp_path / "model.keras").write_bytes(_PROTO_PICKLE + _keras_archive(_LAMBDA_CONFIG))
+
+    assert [severity for severity, _ in _findings(tmp_path)] == ["LOW", "HIGH"]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
+
+
+def test_bytes_no_loader_reads_in_front_of_a_keras_archive_leave_it_judged(tmp_path: Path) -> None:
+    (tmp_path / "model.keras").write_bytes(bytes(512) + _keras_archive(_PLAIN_CONFIG))
+
+    assert _findings(tmp_path) == []
+    assert _unread(tmp_path) == []
+
+
+def test_each_keras_is_opened_once_for_its_head_and_its_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[str] = []
+    reads: list[int] = []
+    real_open = _reading.open_regular
+    real_read = _reading.read_bytes_bounded
+
+    def counting_open(path: Path) -> io.FileIO:
+        opened.append(path.name)
+        return real_open(path)
+
+    def counting_read(path: Path, limit: int = MAX_SCAN_BYTES) -> tuple[bytes, bool] | None:
+        reads.append(limit)
+        return real_read(path, limit)
+
+    monkeypatch.setattr(keras_lambda, "open_regular", counting_open)
+    monkeypatch.setattr(keras_lambda, "read_bytes_bounded", counting_read)
+    files = 50
+    for index in range(files):
+        (tmp_path / f"model{index}.keras").write_bytes(_keras_archive(_PLAIN_CONFIG))
+
+    assert _findings(tmp_path) == []
+    assert sorted(opened) == sorted(f"model{index}.keras" for index in range(files))
+    assert reads == []
+
+
+def test_a_marker_in_an_unread_keras_config_does_not_hide_that_it_was_not_read(
+    tmp_path: Path,
+) -> None:
+    """The zstd frame stores the config verbatim, so its bytes show the Lambda marker."""
+    config = json.dumps(_LAMBDA_CONFIG).ljust(300)
+    (tmp_path / "model.keras").write_bytes(_zstd_member_zip("config.json", config.encode()))
+
+    assert [severity for severity, _ in _findings(tmp_path)] == ["HIGH", "LOW"]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
+
+
+def test_a_marker_in_an_unreadable_directory_config_does_not_hide_that_it_was_not_read(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "config.json").write_text('{"class_name": "Lambda", "config": {', encoding="utf-8")
+    (tmp_path / "model.weights.h5").write_bytes(b"\x89HDF\r\n\x1a\n" + bytes(64))
+
+    assert [severity for severity, _ in _findings(tmp_path)] == ["HIGH", "LOW"]
+    assert _unread(tmp_path) == [str(tmp_path / "config.json")]
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0, reason="needs a file its owner cannot open"
+)
+@pytest.mark.parametrize("name", ["model.hdf", "model.weights", "model.tf"])
+def test_a_file_named_as_hdf5_that_cannot_be_opened_is_reported_unread(
+    tmp_path: Path, name: str
+) -> None:
+    path = tmp_path / name
+    path.write_bytes(_PROTO0_PICKLE)
+    path.chmod(0)
+    try:
+        findings = _findings(tmp_path)
+        unread = _unread(tmp_path)
+    finally:
+        path.chmod(0o600)
+
+    assert findings == [
+        ("LOW", "Keras model not scanned for Lambda layers: file could not be read")
+    ]
+    assert unread == [str(path)]
+
+
 def test_model_format_no_longer_reports_on_keras_or_h5(tmp_path: Path) -> None:
     _write_keras(
         tmp_path / "model.keras",
@@ -448,6 +599,37 @@ def test_a_file_larger_than_the_scan_bound_is_not_cleared(tmp_path: Path) -> Non
     assert [severity for severity, _ in findings] == ["LOW"]
     assert "first" in findings[0][1]
     assert _unread(tmp_path) == [str(tmp_path / "big.h5")]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="mkfifo is POSIX-only")
+@pytest.mark.parametrize("name", ["model.hdf", "model.weights", "model.tf"])
+def test_a_file_named_as_hdf5_that_is_no_regular_file_is_reported_unread(
+    tmp_path: Path, name: str
+) -> None:
+    os.mkfifo(tmp_path / name)
+
+    assert _findings(tmp_path) == [
+        ("LOW", "Keras model not scanned for Lambda layers: file could not be read")
+    ]
+    assert _unread(tmp_path) == [str(tmp_path / name)]
+
+
+def test_a_marker_in_a_config_too_deep_to_walk_does_not_hide_that_it_was_not_walked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archive stores its config uncompressed, so the file's bytes show the marker."""
+
+    def too_deep(_config: object) -> list[object]:
+        raise RecursionError
+
+    monkeypatch.setattr(keras_lambda, "_iter_lambda_configs", too_deep)
+    (tmp_path / "model.keras").write_bytes(_keras_archive(_LAMBDA_CONFIG))
+
+    findings = _findings(tmp_path)
+
+    assert [severity for severity, _ in findings] == ["HIGH", "LOW"]
+    assert findings[1][1].endswith("its model config is nested too deeply to walk")
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="mkfifo is POSIX-only")
@@ -547,8 +729,8 @@ def test_an_escaped_lambda_in_a_keras_file_that_is_not_an_archive_is_found(
     config = '{"' + _escaped("class_name") + '": "' + _escaped("Lambda") + '", "config": {}}'
     assert _class_names(config) == ["Lambda"]
     (tmp_path / "model.keras").write_bytes(config.encode())
-    assert [severity for severity, _ in _findings(tmp_path)] == ["HIGH"]
-    assert _unread(tmp_path) == []
+    assert [severity for severity, _ in _findings(tmp_path)] == ["HIGH", "LOW"]
+    assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
 
 
 _SPELLINGS = st.sampled_from(("literal", "lower", "upper"))

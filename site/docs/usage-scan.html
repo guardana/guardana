@@ -586,7 +586,7 @@ and in CI. A format name (<code>tflite</code>) is not a path and stays as it is.
 </tr>
 <tr>
 <td><code>.keras</code>, <code>.h5</code>, <code>.hdf5</code>; a <code>.bin</code>, <code>.model</code>, <code>.hdf</code>, <code>.weights</code> or <code>.tf</code> that holds the HDF5 signature at its start or after a userblock; a file with no suffix that holds it in its first 64 KiB; a <code>config.json</code> beside <code>metadata.json</code>, <code>model.weights.h5</code> or <code>model.weights.npz</code> (an unzipped Keras model directory); a tf_keras SavedModel's <code>keras_metadata.pb</code></td>
-<td><code>guardana.supply_chain.keras_lambda</code></td>
+<td><code>guardana.supply_chain.keras_lambda</code>, and <code>guardana.supply_chain.pickle_opcode</code> for the members of a <code>.keras</code></td>
 </tr>
 <tr>
 <td><code>.gguf</code></td>
@@ -643,10 +643,9 @@ start and after a userblock of 512, 1024, 2048 bytes and so on, up to the end of
 and in a file with no suffix up to the end of its first 64 KiB. The
 model config is read from the first 16 MiB, so a file whose signature or config lies past
 that, or a <code>.keras</code> whose <code>config.json</code> is longer, is reported as not scanned rather than
-clean, also when a Lambda layer was found in the part read. An <code>.h5</code> or <code>.hdf5</code> file that
-fits in the first 16 MiB and holds the signature at none of those positions is reported as not
-scanned, as an unreadable <code>.keras</code> archive is; a Lambda marker in it is a <code>high</code> finding, and
-a Git LFS pointer is reported with its LFS reason. A <code>.h5</code>, <code>.hdf5</code>, <code>.hdf</code>, <code>.weights</code> or
+clean, also when a Lambda layer was found in the part read. For an <code>.h5</code> or <code>.hdf5</code> file that fits in the first 16 MiB and holds the signature at none of those positions, a Lambda marker is reported as a <code>high</code> finding instead of the missing-signature reason, a Git LFS pointer is reported as not scanned with its LFS reason, and other files are reported as not scanned.
+An unreadable <code>.keras</code> archive, a Keras directory's <code>config.json</code> that does not parse, or a config nested too deeply to walk is reported as not scanned beside any <code>high</code> finding for a Lambda marker in its raw bytes, so a waiver of that finding does not hide the coverage shortfall.
+A <code>.hdf</code>, <code>.weights</code> or <code>.tf</code> file that cannot be opened is reported as not scanned with the reason &quot;file could not be read&quot;, as an <code>.h5</code> file is. A <code>.h5</code>, <code>.hdf5</code>, <code>.hdf</code>, <code>.weights</code> or
 <code>.tf</code> file whose first bytes are a pickle <code>PROTO</code> opcode (<code>0x80</code> followed by a protocol byte
 from <code>0</code> to <code>5</code>) is also reported as not scanned, with the reason &quot;begins with a pickle stream,
 which a pickle loader reads whatever follows it&quot;, even when an HDF5 signature follows in a
@@ -658,7 +657,8 @@ not decompress, or that still read as a pickle where they end, is reported as no
 the reason &quot;begins with bytes a loader that opens files by content reads as a pickle stream,
 an array or an archive, whatever follows them&quot;. Either reason is reported beside a <code>high</code>
 finding for a Lambda marker in the file, and beside the missing-signature reason, so a waiver
-of the other finding does not hide it. An HDF5 model saved with no
+of the other finding does not hide it.
+A <code>.keras</code> file that starts with neither a zip local file header nor the end record of an empty zip archive is checked the same way and reported as not scanned with the same two reasons where applicable. <code>zipfile</code> finds the archive from its end, so Keras can read the config while a loader that opens files by content reads the leading bytes. An HDF5 model saved with no
 suffix behind a userblock that ends past its first 64 KiB is neither listed nor read. An
 HDF5 file holding a fractal heap stored compressed, where an attribute such as the model
 config is kept as bytes no search can read, is reported as not scanned. A <code>TFOpLambda</code> or
@@ -712,6 +712,33 @@ limit produces a coverage shortfall. A <code>.tar.gz</code>, <code>.tgz</code>, 
 or <code>.txz</code> is decompressed as <code>tar</code> decompresses it, as gzip, bz2 or xz by its first bytes and
 across streams written back to back, in memory and never to disk, and its members are read under
 the same bounds as those of a plain <code>.tar</code>.</p>
+<p><code>pickle_opcode</code> lists <code>.keras</code> members from the zip central directory and applies the same
+bounds as for a plain <code>.zip</code>. It also walks local headers for a <code>.zip</code>, a file with no suffix or
+a zip named as a tar. For a <code>.keras</code>, it uses only the central directory to list members. The
+rule reads any bytes before the zip data as the stream <code>torch.load</code> or <code>pickle.load</code> would read.
+If a <code>.keras</code> does not start as a zip, the rule reads it from the start by content, as it does
+for a file with no suffix, whether or not zip data follows. A raw pickle saved as <code>model.keras</code>
+produces a finding. The rule excludes <code>config.json</code>, <code>model.weights.h5</code> and <code>model.weights.npz</code>
+from reports of unread models. Keras 3 releases earlier than 3.9 use <code>np.load(..., allow_pickle=True)</code> on the root <code>model.weights.npz</code> when <code>model.weights.h5</code> is absent,
+regardless of <code>safe_mode</code>. When that root member starts as a zip, the rule decompresses each NPY
+member and checks each object array for its pickle stream. Numeric arrays cannot hold a pickle,
+but their decompressed bytes count toward the bounds. The rule skips members that are not NPY
+files because <code>np.load</code> returns them as raw bytes. If <code>model.weights.npz</code> is itself an NPY array
+or a pickle stream, the rule reads it as one. The rule reports an npz as not scanned if it
+exceeds 64 MiB, if the rule cannot list or read it, or if its end records disagree on where the
+central directory starts and zip readers would resolve the disagreement differently. The rule
+reports unreadable members and continues reading the others. It leaves unopened any <code>.keras</code> or
+npz member that uses a compression method other than stored or deflate; Keras and <code>np.savez</code>
+write stored members and <code>np.savez_compressed</code> writes deflate. It reports those members as not
+scanned in one result per archive with their count and the first member's name. These methods
+include bzip2 and LZMA, which <code>zipfile</code> can decompress without bounding the bytes returned by a
+single read, and Zstandard. The rule reports arrays as not scanned starting with the array that
+takes total decompressed npz bytes past 64 MiB or past the remaining portion of the archive's
+512 MiB bound, whichever is lower. Only <code>keras_lambda</code> counts a <code>.keras</code> as examined by reading
+its config. A profile that omits <code>keras_lambda</code> reports the file as an unexamined component. A
+profile that runs <code>keras_lambda</code> but omits <code>pickle_opcode</code> can count the file as examined and
+end clean, with the other members, including the root <code>model.weights.npz</code>, unread and no
+coverage shortfall. Keep both rules in a profile that scans Keras models.</p>
 <p>Under names judged by content, the rule reads on for a pickle of any protocol, a stream still
 parsing as a pickle at the end of the block, an array or an archive. Under archive names, it
 reads on only for pickles. It decompresses supported streams and clears those whose first 4,096
@@ -804,10 +831,14 @@ stream, a described member's stream decoding to other bytes than its entry decla
 stops at the declared size, a streaming reader writes every byte), a decoding failure, or encryption, another compression method or an LZMA stream without
 an end marker, which the scanner cannot decode to find an end, is a coverage shortfall. So is exceeding the decompression bound (32 bytes for each byte of the file, and at
 least 64 MiB) or matching more than 100,000 data descriptor signatures while finding the ends.
-Zips named as models are read by their central directory. In any zip the rule reads, a deflate, bzip2 or LZMA member read whole is a coverage shortfall if its stream decodes to more or different bytes than its entry declares. <code>zipfile</code> stops at the declared size, while <code>unzip</code> and other unpacking tools write every decoded byte. A zip member compressed with zstd
-(method 93), which <code>zipfile</code> decodes from Python 3.14 on, is a coverage shortfall on every Python
-version, so the verdict does not depend on the one that runs the scan; this holds for the Keras
-rule's <code>config.json</code> too.
+Zips named as models are read by their central directory. In any zip the rule reads, a deflate,
+bzip2 or LZMA member read whole is a coverage shortfall if its stream decodes to more or
+different bytes than its entry declares. <code>zipfile</code> stops at the declared size, while <code>unzip</code> and
+other unpacking tools write every decoded byte. A zip member compressed with zstd (method 93),
+which <code>zipfile</code> decodes from Python 3.14 on, is a coverage shortfall on every Python version, so
+the verdict is the same on every version. <code>keras_lambda</code> reports <code>config.json</code> as not scanned
+and leaves it unopened if it uses any compression method other than stored or deflate; Keras
+writes stored members.
 When central-directory entries of a zip share a local header, <code>pickle_opcode</code> reports them as
 unread without opening them and reads the other entries. This coverage shortfall does not depend
 on the Python version.

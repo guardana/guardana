@@ -1279,7 +1279,7 @@ def test_the_known_limit_states_the_entry_bound_as_the_code_sets_it() -> None:
 def test_the_zip_listing_check_never_opens_a_fifo(tmp_path: Path) -> None:
     fifo = tmp_path / "model.keras"
     os.mkfifo(fifo)
-    refusals: list[tuple[str | None, object | None]] = []
+    refusals: list[keras_lambda._KerasArchive] = []
     worker = threading.Thread(
         target=lambda: refusals.append(keras_lambda._checked_keras_config(fifo)),
         daemon=True,
@@ -1293,7 +1293,7 @@ def test_the_zip_listing_check_never_opens_a_fifo(tmp_path: Path) -> None:
         worker.join(timeout=10)
 
     assert not blocked
-    assert refusals == [(None, keras_lambda._UNREADABLE)]
+    assert refusals == [keras_lambda._KerasArchive(None, None, keras_lambda._UNREADABLE)]
 
 
 def _replaced_after(
