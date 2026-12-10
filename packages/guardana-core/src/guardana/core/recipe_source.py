@@ -136,6 +136,10 @@ _ROOT_END = r"""(?=[/\\'"\r\n]|\Z)"""
 _BOM = "\ufeff"
 _PTH_IMPORT = ("import ", "import\t")
 """The prefixes `site` executes, rather than adds to `sys.path`, in a path file."""
+_PTH_SPLIT_APART = frozenset("\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+"""What `str.splitlines` ends a line at besides a newline. `site` splits a path file that way
+from Python 3.12.4 on and at newlines alone before, so where one of these sits the two read
+different lines: an earlier Python runs an `import` line on past a form feed."""
 _RECORD_HASHES = frozenset(
     {"sha256", "sha384", "sha512", "sha3_256", "sha3_384", "sha3_512", "blake2b", "blake2s"}
 )
@@ -357,11 +361,11 @@ def _import_entries(
         if isinstance(read, str):
             return read
         written, budget.spent = read
-        # `site` and the import system both skip a UTF-8 byte order mark; the pin keeps it.
+        refusal = None if finder else _path_file_refusal(name, written, finders)
+        if refusal is not None:
+            return refusal
+        # The import system skips a UTF-8 byte order mark in a finder; the pin keeps it.
         text = written.removeprefix(_BOM).replace("\r\n", "\n").replace("\r", "\n")
-        hook = None if finder else _unread_hook(text, finders)
-        if hook is not None:
-            return f"its {name} runs {hook}, which Guardana cannot read"
         mapped = _finder_mapping(text, located.stem) if finder else _path_file_mapping(text)
         loads = _loads(name, mapped, located.parent, inside, left_out)
         if isinstance(loads, str):
@@ -494,7 +498,11 @@ def _loads(
         return f"its {name} {mapped}"
     loads: list[tuple[str, str, str]] = []
     for kind, package, path in mapped:
-        loaded = _pinned_load(name, path, base, root, left_out)
+        joined = base / path
+        # `site` drops the `..` of a path file's line before the file system follows a link
+        # in it; a finder's path reaches the file system as written.
+        target = Path(os.path.normpath(joined.absolute())) if kind == "path" else joined
+        loaded = _pinned_load(name, path, target, root, left_out)
         if isinstance(loaded, str):
             return loaded
         loads.append((kind, package, loaded.as_posix()))
@@ -502,10 +510,16 @@ def _loads(
 
 
 def _pinned_load(
-    name: str, path: str, base: Path, root: Path, left_out: frozenset[Path]
+    name: str, path: str, target: Path, root: Path, left_out: frozenset[Path]
 ) -> PurePosixPath | str:
-    """Where under `root` code `name` loads from `path` lies, or why the tree pin misses it."""
-    loaded = (base / path).resolve()
+    """Where under `root` the code `name` loads lies, or why the tree pin misses it.
+
+    `target` is where the code is loaded from and `path` how `name` spells it.
+    """
+    try:
+        loaded = target.resolve()
+    except ValueError:
+        return f"its {name} names a path holding a NUL byte"
     if not loaded.is_relative_to(root):
         return f"its {name} loads code from {path}, outside the directory it was installed from"
     if _unpinned_part(loaded, root, left_out):
@@ -555,6 +569,18 @@ def _unpinned_part(path: Path, root: Path, left_out: frozenset[Path]) -> bool:
 def _is_finder(name: str) -> bool:
     """Whether a file name is that of a setuptools editable finder."""
     return name.startswith("__editable__") and name.endswith("finder.py")
+
+
+def _path_file_refusal(name: str, written: str, finders: frozenset[str]) -> str | None:
+    """Say why the `.pth` file `name` runs code no pin covers; None when only a read finder."""
+    if not _PTH_SPLIT_APART.isdisjoint(written):
+        return f"its {name} holds a line break that only some Python versions end a line at"
+    if not written.isascii():
+        # `site` before Python 3.12.4 decodes a path file with the locale encoding and reads
+        # a byte order mark as part of the first line, so only ASCII reads alike everywhere.
+        return f"its {name} holds a character outside ASCII, which Python versions read differently"
+    hook = _unread_hook(written, finders)
+    return None if hook is None else f"its {name} runs {hook}, which Guardana cannot read"
 
 
 def _unread_hook(text: str, finders: frozenset[str]) -> str | None:
