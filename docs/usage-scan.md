@@ -22,7 +22,7 @@ guardana scan [PATH] [OPTIONS]
 | `--target-option KEY=VALUE` | none | Repeatable, non-secret configuration passed to that target |
 | `--profile PATH` | none (built-in default profile) | Path to a `guardana.yaml` policy file — see [`profiles.md`](profiles.md) |
 | `--preset [ci\|pre-training\|monitor\|release]` | none | Named policy preset (mutually exclusive with `--profile`) — see [`profiles.md`](profiles.md#named-presets---preset) |
-| `--format TEXT` | `human` | Output format: `human`, `json`, `sarif`, `junit`, or an [installed format](outputs.md) |
+| `--format [human\|json\|sarif\|junit]` | `human` | Output format; or an [installed format](outputs.md) by its name |
 | `--plugins [all\|builtins\|allowlist\|disabled]` | `builtins`, or the profile's `plugins:` | Which installed plugins (entry-point rules/evaluators/targets) to load — the primary plugin-trust control. `builtins` keeps Guardana's own reviewed rules while refusing third-party ones; `disabled` is YAML-only safe mode. See [`SECURITY.md`](../SECURITY.md). |
 | `--allow-plugin TEXT` | none | Distribution to trust; repeatable. Only valid together with `--plugins allowlist`. |
 | `--no-plugins` | off | **Deprecated** alias for `--plugins disabled`, kept for pipelines that already set it. Prefer `--plugins`. |
@@ -786,8 +786,8 @@ guardana scan . --write-baseline guardana-baseline.yaml
 guardana scan . --baseline guardana-baseline.yaml
 ```
 
-A waiver is matched by a **fingerprint** — a stable hash of the rule id, the
-finding's file and its evidence summary — so it keeps waiving the same finding but
+A waiver is matched by a **fingerprint**, a stable hash of the rule id, the
+finding's file and its evidence summary. It keeps waiving the same finding but
 never a different one. Under `privacy.evidence_mode: metadata_only` the summary is
 withheld behind a note that carries a short digest of the redacted summary, so two
 findings of one rule in one file still get different fingerprints. Waived findings are never silently dropped: they appear in every format (a
@@ -825,7 +825,7 @@ exit "$status"
 guardana scan . --reporter server://https://collector.example.com
 ```
 
-Findings are POSTed to the collector after being printed locally — by default
+Findings are POSTed to the collector after being printed locally. By default,
 a collector that refuses or cannot be reached is a warning and changes no exit
 code. A profile that sets [`delivery.required`](profiles.md#delivery) prints
 an unacknowledged delivery as an `error:` line, and a final `0`, `1` or `2`
@@ -836,7 +836,7 @@ becomes `8` (see [`exit-codes.md`](exit-codes.md)). See
 
 `--output <path>` writes the report to a file instead of stdout. With
 `--format json` that file is a versioned document `guardana diff` reads back, so
-you can ask whether the next run is worse than this one — see
+you can ask whether the next run is worse than this one. See
 [`usage-diff.md`](usage-diff.md).
 
 ```bash
@@ -855,7 +855,7 @@ A recording named `customer.exchanges.jsonl` that no saved run records is refuse
 like any other scanned file.
 
 **`--format json` is not optional here.** `--output` on its own writes whatever
-`--format` says, and that defaults to human text — a file named like a saved run
+`--format` says, and that defaults to human text, which is a file named like a saved run
 that `guardana diff` refuses. Since 0.7.1 saving any other format says so at the
 moment it is written, rather than leaving it to be discovered on the next run,
 which is the run you wanted compared.
