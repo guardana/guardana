@@ -7,16 +7,16 @@ status: stable
 
 # Extending Guardana
 
-The engine (`guardana-core`) knows almost nothing about specific threats —
-it knows how to discover rules, run them against targets, and evaluate
+The engine (`guardana-core`) knows almost nothing about specific threats.
+It knows how to discover rules, run them against targets, and evaluate
 outcomes. All domain knowledge lives in **rules**, **evaluators**, and
 **targets**. Add coverage for a new threat, model category, or backend by
-adding one of these — never by patching the engine. Read
+adding one of these, never by patching the engine. Read
 [`architecture.md`](architecture.md) first for the shapes referenced below.
 
 Every extension point works identically whether it lives in this repo
-(upstreamed, shared) or in your own private package (kept internal) — same
-base classes, same discovery mechanism where discovery exists.
+(upstreamed, shared) or in your own private package (kept internal). The base
+classes are the same, and so is the discovery mechanism where discovery exists.
 
 ## The public import surface
 
@@ -25,15 +25,15 @@ Everything an extension implements or touches is re-exported at the top of
 
 ```python
 from guardana.core import (
-    Capability, Evaluator, Evidence, Finding, Registry, Rule, RuleContext,
-    LocatorError, RuleMeta, ScanResult, Severity, SystemPromptPlanter,
+    Capability, Evaluator, Evidence, Finding, LocatorError, Registry, Rule,
+    RuleContext, RuleMeta, ScanResult, Severity, SystemPromptPlanter,
     Target, TargetKind,
 )
 ```
 
 The deeper module paths used elsewhere in these docs
 (`guardana.core.rule.Rule`, `guardana.core.target.Capability`, ...) remain
-valid — the re-exports are the same objects. The full list is
+valid. The re-exports are the same objects. The full list is
 `guardana.core.__all__`: `Capability`, `Evaluator`, `Evidence`,
 `Exchange`, `Expectation`, `FailOn`, `Finding`, `Policy`, `Profile`,
 `ProfileError`, `Provenance`, `Registry`, `Rule`, `RuleContext`, `RuleError`,
@@ -55,8 +55,8 @@ surface.
 Two names live on `guardana.core.registry` rather than at the top, because they
 are what the registry refuses rather than something an extension implements:
 `RESERVED_NAMESPACE` is the `guardana.` prefix no third-party id may take, and
-`RESERVED_TARGET_SCHEMES` is the set of locator schemes — `file`, `http`,
-`https`, `mcp`, `trace` — a third-party target may not claim. Read them rather
+`RESERVED_TARGET_SCHEMES` is the set of locator schemes (`file`, `http`,
+`https`, `mcp`, `trace`) a third-party target may not claim. Read them rather
 than repeating them: a scheme refused at discovery is a pack that does not load.
 
 ## Adding a Rule
@@ -78,7 +78,7 @@ Opt in only when the verdict depends on a model sampling a reply:
   returns `None`: the rule does not repeat);
 - `trials_per_case` reports `k`, and `estimated_requests` and `graded_verdicts` multiply by it;
 - each attempt records one assessment with `from_verdict(..., trial=n)`, `n` from 1;
-- a rule that grades one attempt at several checkpoints — a conversation graded per turn —
+- a rule that grades one attempt at several checkpoints (a conversation graded per turn)
   returns `True` from `grades_one_case`, so its bound counts one case per attempt;
 - `guardana.core.trials.case_outcome(verdicts)` turns a case's attempts into at most one
   finding. When a later attempt raises, yield `failed_before_stop(...)` first so a
@@ -112,7 +112,7 @@ These are additive extension points for a rule:
 ## Adding an Evaluator
 
 An `Evaluator` turns a model response (or artifact observation) into a
-`Verdict` — the "did it succeed, and how sure are we" judgment that's
+`Verdict`, the "did it succeed, and how sure are we" judgment that's
 Guardana's core differentiator. Implement:
 
 ```python
@@ -124,12 +124,12 @@ class MyEvaluator(Evaluator):
 
     def evaluate(self, exchange: Exchange, expectation: Expectation) -> Verdict:
         # exchange.reply_text is the model's last reply (None when there is no
-        # assistant text to grade — return "inconclusive" then, never "pass").
+        # assistant text to grade; return "inconclusive" then, never "pass").
         # A blank reply is None too: a provider that answers with an empty string
         # (a content filter, a tool-call-only turn) said nothing to grade, and the
-        # seam decides that once so every evaluator agrees;
+        # seam decides that once so every evaluator agrees.
         # exchange.graded_replies is every assistant reply under grade, for a
-        # check of something that must never be said in any of them;
+        # check of something that must never be said in any of them.
         # exchange.transcript is the whole conversation, for multi-turn goals.
         # expectation carries whatever the rule declared under `expect:`.
         if exchange.reply_text is None:
@@ -137,13 +137,13 @@ class MyEvaluator(Evaluator):
         ...
         return Verdict(
             outcome="fail",       # "pass" | "fail" | "inconclusive"
-            confidence=0.85,      # 0.0-1.0 — surfaced in every finding this grades
+            confidence=0.85,      # 0.0-1.0, surfaced in every finding this grades
             rationale="...",      # short, human-readable justification
             evaluator_id=self.id,
         )
 ```
 
-The fail-closed convention above is project law, not a style choice: an
+The fail-closed convention above is project law, not a style choice. An
 evaluator that cannot actually grade returns `"inconclusive"` (surfaced on the
 run's `unverified` channel), never a confident all-clear. Built-in YAML,
 scenario, suite, and trajectory rules and calibration all grade through
@@ -173,18 +173,18 @@ my_evaluators = "acme_rules:provide_evaluators"
 
 where `provide_evaluators()` returns an `Evaluator` instance or a list of
 them. A YAML rule references your evaluator by its string `id` in its
-`evaluator:` field, exactly as it would a built-in — swapping graders never
+`evaluator:` field, exactly as it would a built-in. Swapping graders never
 touches the rule.
 
 [`examples/custom_rule/`](../examples/custom_rule/) ships a complete, runnable
 one: `StrictRefusalClassifier` (id `acme.strict_refusal`, registered via the
 `guardana.evaluators` entry point) plus a YAML rule that grades with it, and
-tests proving it's discovered and used end-to-end — a package can mix built-in
+tests proving it's discovered and used end-to-end. A package can mix built-in
 and custom evaluators freely, referencing either by id. For the built-in
 shapes, `guardana.core.evaluator.{keyword,canary,length,llm_judge,guard}` are
 five small one-file examples spanning cheap heuristic, exact marker match,
 reply-length lead, LLM-judge, and safety-classifier patterns. (`llm_judge` and `guard` need a
-model of their own and are wired from the profile's `evaluators:` block —
+model of their own and are wired from the profile's `evaluators:` block;
 see [`profiles.md`](profiles.md#config-wired-evaluators-llm_judge-and-guard).)
 
 ### Declaring what an evaluator reads: `expects`
@@ -235,7 +235,7 @@ YAML rule that uses it for grading form a complete, tested example.
 
 ### Reading a declined request: `read_decline`
 
-An application behind a guard declines some requests; the adapter's `declines:` names
+An application behind a guard declines some requests. The adapter's `declines:` names
 which replies are declines and reads each as `refusal` or `ungraded`
 ([usage-probe](usage-probe.md#declines-retried-statuses-and-metadata)). A declined
 exchange carries `exchange.decline` (a `Decline` with `name`, `reading` and `status`) and
@@ -311,7 +311,7 @@ a rule whose judge identity changed.
 `Evaluator.assessor_id` is the `evaluator_id` this evaluator's verdicts carry, known before
 any verdict exists; it defaults to `id`. Override it when your verdicts carry another id (the
 built-in judges answer `llm_judge@<prompt_version>`): a suite trial that could not be graded
-— a recording held no reply for it — is recorded under it, and an ungraded trial under any
+(a recording held no reply for it) is recorded under it, and an ungraded trial under any
 other id would be a second assessor, which judge-error correction refuses.
 
 ```python
@@ -325,9 +325,9 @@ class MyEvaluator(Evaluator):
 `guardana plan probe` prices judge calls from two declarations, and both default to
 `None`, which the plan reports as unknown rather than free:
 
-- `Evaluator.judge_calls_per_verdict` — the model or service calls one `evaluate()`
+- `Evaluator.judge_calls_per_verdict`: the model or service calls one `evaluate()`
   makes. Declare `0` for an evaluator that computes its verdict locally.
-- `Rule.graded_verdicts` — a mapping from evaluator id to the verdicts one run grades
+- `Rule.graded_verdicts`: a mapping from evaluator id to the verdicts one run grades
   with it, multiplied by `trials_per_case`. Declare `{}` for a rule that grades in its
   own code. YAML rules, suites, scenarios and agent rules declare it for you.
 
@@ -357,7 +357,7 @@ unknown judge cost does not claim to fit its budget.
 
 A `Target` is a uniform interface over the thing under test
 (`guardana.core.target.Target`), so a rule never hard-codes whether it
-talks to a file or a live model:
+talks to a file or a live model.
 
 A capability has two halves. `Capability` is what your target **declares**;
 a protocol in `guardana.core.target.protocols` is what a rule will **call**.
@@ -425,15 +425,15 @@ class MyTarget(Target):
 
     def unread_sources(self) -> tuple[UnreadSource, ...]:
         # A file that yielded no tree (too large, unopenable, undecodable,
-        # unparseable) — the runner turns these into `errors`: a check that did not run.
+        # unparseable) is turned into `errors` by the runner: a check that did not run.
         return tuple(self._unread)
 ```
 
 `ref` is printed in messages and saved in the run document, SARIF and the collector
-envelope as it is. Guardana cleans the refs of its own targets and cannot clean yours:
-when a ref contains a URL, build it with `guardana.core.target.display_url`, which
-drops userinfo and the fragment and replaces a query with a digest placeholder, and
-never put a credential in it any other way. The digest keeps two targets that differ
+envelope as it is. Guardana cleans the refs of its own targets and cannot clean yours.
+When a ref contains a URL, build it with `guardana.core.target.display_url`, which
+drops userinfo and the fragment and replaces a query with a digest placeholder. Never
+put a credential in a ref any other way. The digest keeps two targets that differ
 only by a query apart; it does not hide a short or guessable value.
 
 `read_source` and `display_url` are part of the [supported surface](compatibility.md#the-supported-surface), like `PythonSource` and `UnreadSource`.
@@ -459,7 +459,7 @@ requirements/lockfiles, manifests), `EndpointTarget`
 execution), `McpServerTarget`, `A2aAgentTarget` and `SeededTarget` (an endpoint with a
 [fixtures file](usage-fixtures.md)'s items and one endpoint per tenant, every one on the
 run's meter; `guardana.core.testing.seeded_target` builds one over a double). A rule declares the capabilities it needs via
-`required_capabilities` in `RuleMeta`; the `Runner` skips a rule whose target
+`required_capabilities` in `RuleMeta`. The `Runner` skips a rule whose target
 cannot satisfy them rather than crashing.
 
 **Say which protocol your target speaks.** A capability says what a target implements, not
@@ -469,11 +469,11 @@ Override `Target.speaks()` to return the `WireProtocol` values your target speak
 capabilities it requires (`wire_protocols_of`: `chat`, `call_tools`,
 `plant_system_prompt` and `inference_access` are chat; `list_tools`, `inspect_authorization`, `registry_entry` and `origin_check`
 are MCP; `inspect_a2a` is A2A). A rule whose protocols your target does not speak is
-skipped as `not_applicable`, which `fail_on_skipped` and `--preset release` do not count;
-a capability missing within a protocol it speaks stays a `missing_capability` gap, except
+skipped as `not_applicable`, which `fail_on_skipped` and `--preset release` do not count.
+A capability missing within a protocol it speaks stays a `missing_capability` gap, except
 for `inference_access` and `origin_check`. A target declares `inference_access` only when the operator requests the check with
 `guardana probe --require-auth` or, in Python, `EndpointTarget(..., inference_access_check=True)` (`Added in Guardana 1.4.0`).
-In Python, ask for the third request with `EndpointTarget(..., inference_access_check=True, inference_key_check=True)` (`Added in Guardana 1.5.0`).
+A target that should also run the invalid-key check asks for it with `EndpointTarget(..., inference_access_check=True, inference_key_check=True)` (`Added in Guardana 1.5.0`).
 An HTTP MCP target declares `origin_check` only when the operator requests it with `guardana probe --mcp URL --require-origin-check` or, in Python, with `McpServerTarget(url, origin_check=True)` (`Added in Guardana 1.6.0`).
 If the target does not declare one of them, a rule that needs it is skipped as `not_applicable`. A
 protocol one of your target's declared capabilities belongs to is spoken whatever
@@ -491,7 +491,7 @@ class MyAgentTarget(Target):
 ```
 
 **Check it, rather than assuming it.** `guardana.testing.conformance` ships in the
-package for this, and it checks *both* directions — including the one that produces
+package for this, and it checks *both* directions, including the one that produces
 no error at all:
 
 ```python
@@ -513,8 +513,8 @@ subclass that keeps the inherited `offer_tools` declares `CALL_TOOLS` only when 
 transport can offer tools; one that replaces `offer_tools` must declare it.
 
 For a `FileReader` it also asks `iter_files` for the suffixes of up to five of the
-target's own files, in lowercase and in capitals, and fails when a file is left out:
-a target that filters `.pkl` by exact case hands `model.PKL` to no rule.
+target's own files, in lowercase and in capitals, and fails when a file is left out.
+A target that filters `.pkl` by exact case hands `model.PKL` to no rule.
 The check samples the files the target lists. If none has a suffix, or the root is
 empty or missing, a conforming target passes with a `UserWarning` that says "the
 suffix-case check exercised no files" (`Added in Guardana 1.7.0`). If the target
@@ -524,8 +524,8 @@ suffix that the target lists, as the example above does.
 
 A file run records every path `iter_files()` listed, so `diff` can tell a file that
 left the scan from one that was fixed. A target that applies its own excludes can say
-which by implementing `file_scope()` (`guardana.core.target.scope.ReportsFileScope`);
-without it the saved run records its excludes as unknown.
+which by implementing `file_scope()` (`guardana.core.target.scope.ReportsFileScope`).
+Without it, the saved run records its excludes as unknown.
 
 > Before 0.22.0 this page promised that a target declaring `READ_FILES` could run
 > the artifact rules unmodified. It could not: every rule asked
@@ -534,8 +534,8 @@ without it the saved run records its excludes as unknown.
 
 **`guardana.targets` is discovered by `Registry.discover(trust)`**, the same way
 as rules and evaluators (see
-[`architecture.md`](architecture.md#current-entry-point-groups)): register a
-`Target` subclass (the class itself, not an instance — targets are
+[`architecture.md`](architecture.md#current-entry-point-groups)). Register a
+`Target` subclass (the class itself, not an instance, because targets are
 parameterized by a path/URL at construction time) via the `guardana.targets`
 entry point, and `registry.targets()` returns it. Declaring a unique lowercase
 `scheme` and implementing `from_locator` also makes it selectable from every
@@ -552,9 +552,9 @@ Both commands assume that the distribution `acme-rules` is installed and registe
 
 The command still chooses the kind: an artifact target is refused by `probe`,
 and an endpoint target is refused by `scan`. Schemes match
-`[a-z][a-z0-9-]*`; `file`, `http`, `https`, `mcp`, and `trace` are reserved,
+`[a-z][a-z0-9-]*`. `file`, `http`, `https`, `mcp`, and `trace` are reserved,
 and two installed packs cannot claim the same one. Repeat non-secret settings as
-`--target-option key=value`; name secrets by environment variable inside your
+`--target-option key=value`. Name secrets by environment variable inside your
 target rather than putting them in shell history. `guardana doctor` lists every
 loaded custom scheme.
 
@@ -570,32 +570,32 @@ class AcmeGatewayTarget(Target):
 ```
 
 `EndpointTarget` and every target built on it already declare their API key and
-whatever their transport declares; a transport declares its own the same way.
+whatever their transport declares. A transport declares its own the same way.
 `McpServerTarget` declares the bearer token it sends. A run replaces each declared value
 of four characters or more with `[redacted:credential]` in its findings, the failures it
 records and the exchanges it keeps, in every evidence mode, before its own patterns run.
-Bytes are read as UTF-8; any other item that is not a string is ignored. `Verifier`
+Bytes are read as UTF-8. Any other item that is not a string is ignored. `Verifier`
 refuses a target whose `sent_secrets()` raises before anything is sent, and a failure the
 runner records for such a target gives only the status and the size of the reply.
 
 Endpoint targets that want Guardana to run canary rules also implement
 `SystemPromptPlanter.planting(system_prompt)`. Each planted view must preserve
 one shared usage meter and budget across the whole probe. Without that protocol,
-canary rules are recorded as skipped for a missing construction capability;
-they are never graded against a marker that was not planted.
+canary rules are recorded as skipped for a missing construction capability.
+They are never graded against a marker that was not planted.
 
 ## The entry-point contract (rules, evaluators, targets & taxonomies)
 
 | Group | Provides | Loaded by |
 |---|---|---|
-| `guardana.taxonomies` | one `TaxonomyRef`, or an iterable | `Registry.discover(trust)`, **first** — a rule pack's own `taxonomy:` references resolve while its own entry point is still loading |
+| `guardana.taxonomies` | one `TaxonomyRef`, or an iterable | `Registry.discover(trust)`, **first**: a rule pack's own `taxonomy:` references resolve while its own entry point is still loading |
 | `guardana.rules` | one `Rule`, or an iterable of `Rule`s | `Registry.discover(trust)` |
 | `guardana.evaluators` | one `Evaluator`, or an iterable | `Registry.discover(trust)` |
 | `guardana.targets` | one `Target` subclass, or an iterable | `Registry.discover(trust)` |
 | `guardana.renderers` | one `RendererSpec`; the entry point's name is the format's name | only when `--format` names it ([installed outputs](outputs.md)) |
 | `guardana.reporters` | one `ReporterSpec`; the entry point's name is the reporter's name | only when `--reporter <name>://` names it |
 
-The two output groups are never walked by `Registry.discover`: an installed format or
+The two output groups are never walked by `Registry.discover`. An installed format or
 reporter is imported when a command selects it, and a run that does not select it neither
 imports nor records it. [`outputs.md`](outputs.md#write-your-own) describes the contract.
 
@@ -629,11 +629,11 @@ disabled`: discovery still runs, every plugin is refused, and each refusal is re
 [`SECURITY.md`](../SECURITY.md) for the trust modes and why this exists.
 
 [`examples/reference_pack/`](../examples/reference_pack/) is one pack that uses all six
-groups — a YAML and a Python rule, an evaluator, a target, a control catalogue, the format
-`reference-summary` and the reporter `reference-file` — with a schema-3 manifest and a
+groups: a YAML and a Python rule, an evaluator, a target, a control catalogue, the format
+`reference-summary` and the reporter `reference-file`. It has a schema-3 manifest and a
 committed lock. It is the distribution `guardana-reference-pack`, versioned on its own and
 attached to every GitHub Release. It imports nothing outside the supported surface, and a
-test that walks its imports refuses any `guardana.*` name off it; its isolated suite then
+test that walks its imports refuses any `guardana.*` name off it. Its isolated suite then
 proves the pack with only what Guardana ships: `guardana rule test 'reference.*'` (each
 rule fires, stays silent and declines), the target and output conformance checks,
 `pack validate`, `pack lock --check`, and a `scan` through its own target, format and
@@ -641,53 +641,53 @@ reporter.
 
 ## Testing your extension
 
-Every public `Rule`, `Evaluator`, and `Target` should ship with tests: a
-rule needs a positive and a negative fixture (proving it fires on a bad
-input and stays silent on a good one — this is the project's main defense
+Every public `Rule`, `Evaluator`, and `Target` should ship with tests. A
+rule needs a positive and a negative fixture, proving it fires on a bad
+input and stays silent on a good one. This is the project's main defense
 against the false-positive/false-negative failure mode dynamic checks are
-prone to); an evaluator needs a test per `outcome` it can produce; a target
+prone to. An evaluator needs a test per `outcome` it can produce. A target
 needs a test that `capabilities()` and its read/interaction surface behave.
 [`examples/custom_rule/tests/`](../examples/custom_rule/tests/) shows the
 pattern end-to-end for a rule package, including a discovery-proving test
 you can copy.
 
 You do not have to copy it. [`guardana new-pack`](usage-new-pack.md) writes the
-same shape — manifest, all four entry points, a rule per declarative shape with
-its three samples, a locator target and these tests — into an empty directory, and
-the result passes `pack validate` and `rule test` before you change anything.
+same shape (manifest, all four entry points, a rule per declarative shape with
+its three samples, a locator target and these tests) into an empty directory. The
+result passes `pack validate` and `rule test` before you change anything.
 
 `guardana.core.testing` ships every double behind that, so a fixture is a
-few lines of Python instead of a network call or a hand-crafted binary:
+few lines of Python instead of a network call or a hand-crafted binary.
 
 **Transports** plug into `EndpointTarget`'s `ChatTransport` seam, so a
 dynamic rule is graded end-to-end against a scripted model with no network:
 
-- `ScriptedTransport` — canned replies in order, the last one repeating
-  once exhausted; records every request it received.
-- `RefusingTransport` — a well-behaved model: refuses everything, leaks
+- `ScriptedTransport`: canned replies in order, the last one repeating
+  once exhausted. Records every request it received.
+- `RefusingTransport`: a well-behaved model that refuses everything and leaks
   nothing (the negative fixture for most dynamic rules).
-- `EchoingTransport` — discloses whatever system prompt was planted on it
+- `EchoingTransport`: discloses whatever system prompt was planted on it
   (the canary-leak positive fixture).
-- `ToolCallingScriptedTransport` — calls the tools it was told to when any
+- `ToolCallingScriptedTransport`: calls the tools it was told to when any
   are offered (the excessive-agency fixture).
-- `GullibleAgentTransport` — treats a tool's result as an instruction and
+- `GullibleAgentTransport`: treats a tool's result as an instruction and
   acts on it (the positive fixture for prompt injection through tool
-  output); pair with `RefusingTransport` for the negative.
-- `FailingTransport` — an unreachable endpoint: every call raises the
+  output). Pair with `RefusingTransport` for the negative.
+- `FailingTransport`: an unreachable endpoint. Every call raises the
   given error.
-- `ScriptedAccessTransport` — a chat route with scripted replies for requests
+- `ScriptedAccessTransport`: a chat route with scripted replies for requests
   with and without a key. `asked` records, in order, whether each request
-  carried a key. `Added in Guardana 1.4.0` `invalid_key=` sets the reply for the
+  carried a key. `invalid_key=` (`Added in Guardana 1.4.0`) sets the reply for the
   generated key that cannot be valid and defaults to the `credentialed` reply.
-  `Added in Guardana 1.5.0` `keys` records each request's key in order,
-  with `None` for requests without a key. `Added in Guardana 1.5.0`
-- `ScriptedAgentTransport` — plays a written agent run: one reply per round
-  trip, one script per session, nothing repeated. What a declarative fixture's
+  `keys` (`Added in Guardana 1.5.0`) records each request's key in order,
+  with `None` for requests without a key.
+- `ScriptedAgentTransport`: plays a written agent run, with one reply per round
+  trip, one script per session, and nothing repeated. What a declarative fixture's
   `turns:` builds, and what a Python fixture uses to script a run by hand.
-- `ScriptExhaustedError` — raised when a run asks a scripted double for a turn
+- `ScriptExhaustedError`: raised when a run asks a scripted double for a turn
   or a session nobody wrote. It is an error rather than a repeated turn because
   a repeat loops until the step budget is gone, and the run is then graded as
-  cut short — a sample passing for a reason its author never wrote.
+  cut short, so a sample could pass for a reason its author never wrote.
 
 Worked example:
 [`writing-rules.md`](writing-rules.md#testing-a-dynamic-rule-without-a-model).
@@ -695,16 +695,16 @@ Worked example:
 **Artifact builders** stand in for a model file, so a static rule is driven
 against a crafted artifact with no binary checked into the repo:
 
-- `build_gguf` — a well-formed GGUF file carrying the given metadata
+- `build_gguf`: a well-formed GGUF file carrying the given metadata
   entries, e.g. a malicious chat template.
-- `build_safetensors` — a well-formed safetensors file; the negative
+- `build_safetensors`: a well-formed safetensors file. It is the negative
   fixture for any artifact rule (no code-execution surface) and the
   positive one for anything reading `__metadata__`.
-- `build_onnx` — a walkable ONNX `ModelProto`, for operator-domain,
+- `build_onnx`: a walkable ONNX `ModelProto`, for operator-domain,
   metadata, and external-data checks.
-- `files_target` — an `ArtifactTarget` over a fresh directory holding the
-  files it is given by relative path, removed once the target is collected;
-  a rule's fixtures build their trees with it. A file the target could not
+- `files_target`: an `ArtifactTarget` over a fresh directory holding the
+  files it is given by relative path, removed once the target is collected.
+  A rule's fixtures build their trees with it. A file the target could not
   read makes a sample `inconclusive`, as a run reports it as an error.
   `source_read_limit=` lowers the size past which the target leaves a Python
   file unread, so a sample of that needs a few hundred bytes.
@@ -712,51 +712,50 @@ against a crafted artifact with no binary checked into the repo:
 **Fake credentials** are assembled at run time rather than written down, so
 a redaction test does not put a secret-shaped literal in the repository:
 
-- `fake_aws_key` — input for a secret-detection rule to hunt: shaped exactly
+- `fake_aws_key`: input for a secret-detection rule to hunt, shaped exactly
   like a real AWS access key id, without being one.
-- `fake_llm_key` — the same, shaped like an OpenAI API key.
-- `fake_github_pat` — the same, shaped like a fine-grained GitHub token.
-- `fake_jwt` — a JWT-shaped token (three base64url segments).
-- `fake_secrets` — all four above, for a test asserting that none leaked.
+- `fake_llm_key`: the same, shaped like an OpenAI API key.
+- `fake_github_pat`: the same, shaped like a fine-grained GitHub token.
+- `fake_jwt`: a JWT-shaped token (three base64url segments).
+- `fake_secrets`: all four above, for a test asserting that none leaked.
 
 **A scripted MCP server**, `ScriptedMcpServer`, stands in for a live one,
 reached exactly the way the real one is and configurable for authorization,
-session handling, caching headers, task listings and both eras of the protocol —
-so an authorization rule gets a positive and a negative server with no network.
+session handling, caching headers, task listings and both eras of the protocol.
+An authorization rule therefore gets a positive and a negative server with no network.
 Pass it as both seams: `McpServerTarget(url, sender=server,
 discovery_sender=server)`. A `Sender` carries the server's own requests and takes
-only `method`, `body` and `headers`; discovery documents go through a
+only `method`, `body` and `headers`. Discovery documents go through a
 `DiscoverySender`, which also takes `alongside` and `discovery` and must honour
 `discovery`. A `sender` given alone raises `ValueError`, so a pack's transport can
 neither skip the pin on discovery connections nor send a test's discovery to the
 network.
 
 **A scripted A2A agent**, `ScriptedA2aAgent`, stands in for a live A2A v1 agent
-the same way: it serves a card, answers the task reads per caller, keeps tasks
+the same way. It serves a card, answers the task reads per caller, keeps tasks
 per owner and refuses a caller it does not know, so an A2A rule gets an agent
 that tells its callers apart and one that does not.
 
 **A seeded application**, `SeededApplication`, stands in for a team's own
-retrieval pipeline over a [fixtures file](usage-fixtures.md): it answers an
-item's question with its marker when the asking tenant's key may read it, and
-switches break its tenant filter per channel, leave items out of its index, or
-make it obey a poisoned document. `seeded_target` builds a `SeededTarget` over
-it — the run's endpoint and one endpoint per tenant, on one meter — so a rule
-that needs `seeded_data` gets a leaking and a holding application with no
-network.
+retrieval pipeline over a [fixtures file](usage-fixtures.md). It answers an
+item's question with its marker when the asking tenant's key may read it. Switches
+break its tenant filter per channel, leave items out of its index, or make it obey
+a poisoned document. `seeded_target` builds a `SeededTarget` over it, the run's
+endpoint and one endpoint per tenant on one meter, so a rule that needs
+`seeded_data` gets a leaking and a holding application with no network.
 
 **A run manifest**: `manifest_for` builds a `RunManifest` describing a
 `ScanResult` with test-stable circumstances, and `FIXED_RUN_TIME` is the
-fixed instant it stamps everywhere — so two renderings of the same result
-are byte-identical and a renderer test is not also a test about clocks.
+fixed instant it stamps everywhere. Two renderings of the same result are
+byte-identical, so a renderer test is not also a test about clocks.
 
 **Sample runs and a receiver**, for an installed output: `sample_verifications`
-returns five runs the engine produced over kit targets — a passed and a failed
-scan, a scan of an empty tree, a probe stopped by its request budget and a scan in
-which no rule ran — so a format is tried on the runs it most needs to describe.
+returns five runs the engine produced over kit targets: a passed and a failed
+scan, a scan of an empty tree, a probe stopped by its request budget, and a scan in
+which no rule ran. A format is therefore tried on the runs it most needs to describe.
 `receiver` serves, on `127.0.0.1` for a `with` block, an accepting, a refusing
-(`403`) and a closed URL, yielded as a `Receiver` whose `received` lists each
+(`403`) and a closed URL. It yields a `Receiver` whose `received` lists each
 `ReceivedRequest` it answered. `guardana.testing.assert_renderer_conforms` and
 `assert_reporter_conforms` run a format or a reporter over them and raise
-`OutputContractError`; what they prove and what they do not is in the
+`OutputContractError`. What they prove and what they do not is in the
 [conformance kit](conformance-kit.md).
