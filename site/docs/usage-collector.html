@@ -697,6 +697,16 @@ its whole history, so a refresh costs the same on a collector that has held a
 project for years. The response says which: <code>window.limit</code> is the bound, and
 <code>window.complete</code> is <code>false</code> when older submissions exist that the totals leave
 out. <code>guardana-collector run list --limit N</code> still lists the older runs.</p>
+<p>The list of sources with only older submissions and its completeness flag are
+<code>window.sources_outside</code> and <code>window.sources_outside_complete</code>
+(<code>Added in Guardana 1.7.0</code>). The list is sorted by name and is empty when
+<code>window.complete</code> is <code>true</code>. A source that has never submitted appears in neither
+<code>by_source</code> nor <code>window.sources_outside</code>. The flag is <code>false</code> when the collector
+stops at its limit of checking the first 1,000 source names in name order, so the
+list may omit some sources. The list names only sources the same key can already
+read: the key's project and, for a pinned key, only its environment. An unpinned
+key's list covers every environment in the project, including runs that declared
+none.</p>
 <p><code>/stats</code> also counts what runs did not check. <code>totals.skipped</code> counts rules skipped
 for any reason except <code>not_applicable</code>. A bare rule id from an agent older than skip
 reasons also counts because it gives no reason. <code>by_gate</code> counts submissions per
@@ -939,7 +949,9 @@ as the other, and the ephemeral one is the one that forgets.</p>
 <p><code>guardana-collector migrate</code> is the supported path. <code>GUARDANA_MIGRATE_ON_START=1</code>
 makes the server migrate before serving, which is what a single-node Docker
 Compose wants and what a rolling deploy should not have: migrating on boot means
-two versions of the code briefly run against one schema.</p>
+two versions of the code briefly run against one schema. A migration that builds an
+index, such as <code>0010</code>, blocks writes to stored submissions until the index is built,
+so on a large collector apply it when ingest can wait.</p>
 <h2 id="running-one-locally">Running one locally</h2>
 <pre><code class="language-bash">docker compose -f deploy/docker-compose.dev.yml up -d
 export GUARDANA_DATABASE_URL=postgresql://guardana:guardana@127.0.0.1:55439/guardana_test

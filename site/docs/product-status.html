@@ -361,6 +361,11 @@ again. <code>grade</code> sends nothing to the collector.</p>
 <p><code>--preset release</code> fails when a selected check has a coverage gap or reaches no verdict. MCP and A2A rules on a chat endpoint are <code>not_applicable</code>, not coverage gaps; a chat rule missing tools or seeded fixtures can still leave <code>probe --preset release</code> <code>indeterminate</code>. A rule demanded by id remains a <code>demanded_check</code> shortfall even when its protocol is inapplicable. A profile can select rules the endpoint serves (<a href="profiles.html#release-complete-coverage-or-no-pass">profiles</a>). A <code>scan</code> of a path that holds no file other than <code>.guardanaignore</code> files is <code>indeterminate</code> (exit <code>2</code>) under every preset, and <code>plan scan</code> refuses it. A scan cannot tell a directory holding the wrong files from the one the build meant to produce.</p>
 <h3 id="some-unreadable-files-stay-unverified">Some unreadable files stay unverified</h3>
 <p>The secret scan and the MCP manifest scan report a text or JSON file over the 16 MiB read bound as unverified, not as a coverage gap.</p>
+<h3 id="a-keras-scan-can-pass-with-unread-members">A Keras scan can pass with unread members</h3>
+<p>A profile that runs <code>keras_lambda</code> without <code>pickle_opcode</code> can count a <code>.keras</code> as examined
+after reading <code>config.json</code> and still end clean. The other members, including the root
+<code>model.weights.npz</code>, stay unread with no coverage shortfall. Keep both rules in profiles that
+scan Keras models.</p>
 <h3 id="protocol-coverage-is-narrow-on-purpose">Protocol coverage is narrow on purpose</h3>
 <p>MCP is spoken in <code>2026-07-28</code> and <code>2025-11-25</code>; a server answering in an older revision is
 reported as sharing no revision, never graded in one Guardana does not speak. Task ids are
@@ -400,9 +405,11 @@ the directory they unpack to instead. <a href="usage-scan.html"><code>guardana s
 <h3 id="sparse-tars-some-streamed-zips-and-files-named-as-archives-have-coverage-shortfalls">Sparse tars, some streamed zips and files named as archives have coverage shortfalls</h3>
 <p>A PAX-format tar holding a sparse file and any link, or a tar whose model member is stored
 sparse, can make the run <code>indeterminate</code> (exit <code>2</code>) unless another finding fails its
-policy. So can a zip named <code>.zip</code>, without a suffix or named as a tar, written to a pipe
-with data descriptors and encrypted members, members compressed by a method other than
-stored, deflate, bzip2 or LZMA, or LZMA members without an end marker. GNU <code>tar</code> and
+policy. So can a zip named <code>.zip</code>, without a suffix or named as a tar, written to a pipe with data
+descriptors and encrypted members, members compressed by a method other than stored, deflate,
+bzip2 or LZMA, or LZMA members without an end marker. So can a zip member compressed with bzip2 or LZMA, which <code>pickle_opcode</code> never decompresses: in a
+plain <code>.zip</code>, any such member within the peek limits, whatever its name, and in a zip named as a
+model, every such member the rule would otherwise read. GNU <code>tar</code> and
 <code>bsdtar</code> write the sparse layout. Under archive
 names, affected files also include a web page saved as <code>.zip</code>, a compressed pickle or zip
 named as a compressed tar, and tars compressed with zstd, lzip, lz4, lzma, lzop or
@@ -420,7 +427,10 @@ command finds further into the file is not checked. Exclude affected archives wi
 <code>.guardanaignore</code> cannot exclude an archive), or scan the directory they unpack to
 instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every bound.</p>
 <h3 id="link-targets-outside-an-archive-and-nested-archives-have-coverage-limits">Link targets outside an archive and nested archives have coverage limits</h3>
-<p>Link targets outside an archive remain unread. A nested archive
+<p>Link targets outside an archive stay unread. Under a name <code>pickle_opcode</code> reads, a link with an
+absolute target or a target that climbs above the archive's root is a coverage shortfall (exit
+<code>2</code>, unless another finding fails the run's policy); under a name such as <code>notes.txt</code>, it gives no
+result. A nested archive
 under an archive name, such as <code>inner.zip</code> or <code>inner.tar.gz</code>, stays unopened, and
 <code>guardana scan</code> can exit <code>0</code> without reporting that its contents went unscanned. A
 nested archive under a model name, or under a name judged by content that is not an
@@ -450,6 +460,8 @@ with no suffix; saved under another name, such as <code>model.txt</code>, it is 
 run can end clean. A <code>.package</code> inside another zip or tar is reported unread as a nested
 archive (exit <code>2</code>, unless another finding fails the run's policy). Save packages as
 <code>.package</code>, or scan the directory a package unpacks to.</p>
+<h3 id="a-gguf-model-saved-under-another-name-is-not-read">A GGUF model saved under another name is not read</h3>
+<p>llama.cpp opens a GGUF model by its header regardless of filename. Guardana reads <code>.gguf</code> files and files that start with <code>GGUF</code> and have a <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> suffix or no suffix. A GGUF saved under any other name, such as <code>model.Q4_K_M</code> or <code>Meta-Llama-3.1-8B-Instruct</code>, is neither listed nor read, so the run can end clean. Save GGUF models as <code>.gguf</code>.</p>
 <h3 id="monitor-is-scheduled-not-passive"><code>monitor</code> is scheduled, not passive</h3>
 <p>It re-runs checks on an interval. It does not observe production traffic, cannot
 see what your real users are doing, and is not an inline control. Watching live

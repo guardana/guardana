@@ -431,7 +431,14 @@ _ELF = b"\x7fELF\x02\x01\x01" + bytes(64)
 
 
 @pytest.mark.parametrize("mode", ["w", "w:gz"])
-def test_links_of_a_merged_usr_tree_stay_quiet(tmp_path: Path, mode: str) -> None:
+def test_links_of_a_merged_usr_tree_report_only_the_links_leading_outside_it(
+    tmp_path: Path, mode: str
+) -> None:
+    """An absolute link, or one to nothing in the archive, may open any file once unpacked.
+
+    A copy unpacked elsewhere than `/` resolves an absolute link outside the archive; the
+    relative links that reach a member or a directory stay quiet.
+    """
     entries = [
         ("dir", "usr", b""),
         ("dir", "usr/bin", b""),
@@ -457,8 +464,18 @@ def test_links_of_a_merged_usr_tree_stay_quiet(tmp_path: Path, mode: str) -> Non
 
     findings, ctx = _scan(tmp_path)
 
-    assert findings == []
-    assert _unread(ctx) == []
+    reported = sorted(gap.detail for gap in ctx.shortfalls())
+    absolute = [
+        "etc/alternatives/pager",
+        "etc/localtime",
+        "usr/bin/pager",
+        "usr/bin/pidof",
+        "usr/bin/sh",
+    ]
+    assert set(findings) == {(_UNSCANNED, "rootfs.tar")}
+    assert len(reported) == len(absolute), reported
+    for line, link in zip(reported, absolute, strict=True):
+        assert f"({link})" in line
 
 
 @pytest.mark.parametrize(("archive", "pack"), _ARCHIVES)
@@ -588,9 +605,11 @@ def test_each_link_is_followed_once_however_many_links_reach_it(
     steps: list[int] = []
     real = _tar.TarListing._step
 
-    def counting(self: _tar.TarListing, position: int, *, unpacked: bool, fold: bool) -> object:
+    def counting(
+        self: _tar.TarListing, position: int, *, unpacked: bool, fold: bool, elsewhere: bool
+    ) -> object:
         steps.append(position)
-        return real(self, position, unpacked=unpacked, fold=fold)
+        return real(self, position, unpacked=unpacked, fold=fold, elsewhere=elsewhere)
 
     monkeypatch.setattr(_tar.TarListing, "_step", counting)
     hops, links = 20, 300
@@ -602,7 +621,9 @@ def test_each_link_is_followed_once_however_many_links_reach_it(
     findings, _ctx = _scan(tmp_path)
 
     assert findings == []
-    assert len(steps) <= 3 * (hops + links)
+    # Once for each walk: `tarfile`'s, a copy unpacked at `/` comparing names exactly or folded,
+    # and one unpacked elsewhere comparing them folded.
+    assert len(steps) <= 4 * (hops + links)
 
 
 @pytest.mark.parametrize(("mode", "verdict"), [("w", _CRITICAL), ("w:gz", _UNSCANNED)])
@@ -706,19 +727,30 @@ def test_a_zip_member_stored_as_a_link_to_a_file_is_unread(
     )
 
 
-@pytest.mark.parametrize("link", ["weights", "latest", "weights.pkl"])
-def test_a_zip_link_to_a_directory_or_outside_the_archive_stays_quiet(
-    tmp_path: Path, link: str
-) -> None:
-    target = "v1" if link == "latest" else "../outside/p.txt"
+@pytest.mark.parametrize("target", ["v1", "v1/", "."])
+def test_a_zip_link_to_a_directory_stays_quiet(tmp_path: Path, target: str) -> None:
     (tmp_path / "bundle.zip").write_bytes(
-        _zip_symlink({"v1/notes.txt": b"plain text\n"}, {link: target})
+        _zip_symlink({"v1/notes.txt": b"plain text\n"}, {"latest": target})
     )
 
     findings, ctx = _scan(tmp_path)
 
     assert findings == []
     assert not ctx.shortfalls()
+
+
+@pytest.mark.parametrize("link", ["weights", "latest", "weights.pkl"])
+def test_a_zip_link_outside_the_archive_is_unread(tmp_path: Path, link: str) -> None:
+    (tmp_path / "bundle.zip").write_bytes(
+        _zip_symlink({"v1/notes.txt": b"plain text\n"}, {link: "../outside/p.txt"})
+    )
+
+    findings, ctx = _scan(tmp_path)
+
+    assert set(findings) == {(_UNSCANNED, "bundle.zip")}
+    assert any(
+        "symbolic link" in gap.detail and f"({link})" in gap.detail for gap in ctx.shortfalls()
+    )
 
 
 def test_a_zip_link_is_read_as_zipfile_reads_it_as_a_file(tmp_path: Path) -> None:
@@ -732,7 +764,8 @@ def test_a_zip_link_is_read_as_zipfile_reads_it_as_a_file(tmp_path: Path) -> Non
 
     findings, _ctx = _scan(tmp_path)
 
-    assert findings == [(_CRITICAL, "bundle.zip")]
+    # Its path names nothing in the archive, so the restored link is unread as well.
+    assert findings == [(_CRITICAL, "bundle.zip"), (_UNSCANNED, "bundle.zip")]
 
 
 def _encrypted(data: bytes) -> bytes:
@@ -855,7 +888,8 @@ def test_an_absolute_link_through_a_merged_usr_directory_is_read(
 
     findings, _ctx = _scan(tmp_path)
 
-    assert findings == [(verdict, "rootfs.tar")]
+    # A copy unpacked elsewhere than `/` resolves the link outside the archive.
+    assert set(findings) == {(verdict, "rootfs.tar"), (_UNSCANNED, "rootfs.tar")}
 
 
 @pytest.mark.parametrize(("archive", "compress"), [("bundle.tar", False), ("bundle.tar.gz", True)])
@@ -1010,10 +1044,10 @@ def test_each_directory_link_is_resolved_once_however_many_links_pass_it(
     real = _tar.TarListing._directory_of
 
     def counting(
-        self: _tar.TarListing, start: object, parts: object, hops: int, *, fold: bool
+        self: _tar.TarListing, start: object, parts: object, hops: int, **walk: bool
     ) -> object:
         walks.append(hops)
-        return real(self, start, parts, hops, fold=fold)  # type: ignore[arg-type]
+        return real(self, start, parts, hops, **walk)  # type: ignore[arg-type]
 
     monkeypatch.setattr(_tar.TarListing, "_directory_of", counting)
     depth, links = 20, 400
@@ -1025,7 +1059,7 @@ def test_each_directory_link_is_resolved_once_however_many_links_pass_it(
     findings, _ctx = _scan(tmp_path)
 
     assert findings == []
-    assert len(walks) <= 3 * (links + depth)
+    assert len(walks) <= 4 * (links + depth)
 
 
 @pytest.mark.parametrize("mode", ["w", "w:gz"])
@@ -1075,15 +1109,15 @@ def test_a_zip_link_to_a_file_unzip_writes_apart_from_its_name_is_unread(
 def test_each_zip_link_is_followed_once_however_its_path_is_spelled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    follows: list[int] = []
+    follows: dict[bool, int] = {True: 0, False: 0}
     real = pickle_opcode._ZipLinks._follow
     depth = _tar.MAX_LINK_HOPS - 1
 
-    def counting(self: pickle_opcode._ZipLinks, node: object, hops: int) -> object:
-        follows.append(hops)
-        if len(follows) > 2 * (depth + 1):
+    def counting(self: pickle_opcode._ZipLinks, node: object, hops: int, *, fold: bool) -> object:
+        follows[fold] += 1
+        if follows[fold] > 2 * (depth + 1):
             raise RecursionError
-        return real(self, node, hops)  # type: ignore[arg-type]
+        return real(self, node, hops, fold=fold)  # type: ignore[arg-type]
 
     monkeypatch.setattr(pickle_opcode._ZipLinks, "_follow", counting)
     links = {"model.pkl": "/a\\L1"} | {f"a\\L{k}": f"/a\\L{k + 1}" for k in range(1, depth)}
@@ -1091,7 +1125,9 @@ def test_each_zip_link_is_followed_once_however_its_path_is_spelled(
 
     _scan(tmp_path)
 
-    assert len(follows) <= 2 * (depth + 1)
+    # Once for the walk that folds names and once for the one that tells them apart.
+    assert 0 < follows[True] <= 2 * (depth + 1)
+    assert 0 < follows[False] <= 2 * (depth + 1)
 
 
 @pytest.mark.parametrize("mode", ["w", "w:gz"])

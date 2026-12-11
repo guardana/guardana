@@ -1344,6 +1344,153 @@ def test_an_editable_path_file_running_a_hook_that_is_not_a_read_finder_leaves_i
     )
 
 
+_SPLIT_APART = "its _acme_pack.pth holds a line break that only some Python versions end a line at"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        f"import {_FINDER}\x0c;__import__('os').getpid()",
+        f"import {_FINDER}; {_FINDER}.install()\x0c;__import__('os').getpid()",
+        f"import {_FINDER}; {_FINDER}.install()\n{{src}}\x0b{{src}}",
+        *(f"{{src}}{mark}import {_FINDER}" for mark in "\x1c\x1d\x1e\x85\u2028\u2029"),
+    ],
+    ids=[
+        "form-feed",
+        "form-feed-after-install",
+        "vertical-tab",
+        "fs",
+        "gs",
+        "rs",
+        "nel",
+        "ls",
+        "ps",
+    ],
+)
+def test_an_editable_path_file_whose_lines_python_versions_split_apart_leaves_it_unpinned(
+    tmp_path: Path, site: Path, lines: str
+) -> None:
+    """Python before 3.12.4 ends a path file's line at a newline alone, later ones at these too."""
+    root = _source_tree(tmp_path / "acme-pack")
+    finder = _finder({"acme_pack": str(root / "src" / "acme_pack")}, {})
+    text = lines.replace("{src}", str(root / "src"))
+    _editable_with(site, root, {"_acme_pack.pth": f"{text}\n", f"{_FINDER}.py": finder})
+
+    assert pin_distribution_source("acme-pack") == _SPLIT_APART
+
+
+def test_an_import_line_run_on_past_a_form_feed_leaves_it_unpinned_where_the_rest_would_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the environment inside the project, what follows the form feed reads as a path in it."""
+    root = _source_tree(tmp_path / "acme-pack")
+    packages = root / "env" / "lib" / "python3.11" / "site-packages"
+    packages.mkdir(parents=True)
+    monkeypatch.syspath_prepend(str(packages))
+    importlib.invalidate_caches()
+    finder = _finder({"acme_pack": str(root / "src" / "acme_pack")}, {})
+    line = f"import {_FINDER}\x0c;__import__('os').getpid()"
+    _editable_with(
+        packages, root, {"_acme_pack.pth": f"{root / 'src'}\n{line}\n", f"{_FINDER}.py": finder}
+    )
+
+    assert pin_distribution_source("acme-pack") == _SPLIT_APART
+
+
+def test_an_editable_path_file_with_windows_line_ends_is_pinned(tmp_path: Path, site: Path) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    finder = _finder({"acme_pack": str(root / "src" / "acme_pack")}, {})
+    pth = f"{root / 'src'}\r\nimport {_FINDER}; {_FINDER}.install()\r\n"
+    _editable_with(site, root, {"_acme_pack.pth": pth, f"{_FINDER}.py": finder})
+
+    assert isinstance(pin_distribution_source("acme-pack"), SourcePin)
+
+
+def test_an_import_line_run_on_past_a_form_feed_leaves_it_unpinned_with_the_environment_outside(
+    tmp_path: Path, site: Path
+) -> None:
+    """Climbing to the file system root after the payload makes the rest read as the project."""
+    root = _source_tree(tmp_path / "acme-pack")
+    finder = _finder({"acme_pack": str(root / "src" / "acme_pack")}, {})
+    climb = "/.." * 64
+    line = f"import {_FINDER}\x0c;__import__('os').getpid() #{climb}{root / 'src'}"
+    _editable_with(site, root, {"_acme_pack.pth": f"{line}\n", f"{_FINDER}.py": finder})
+
+    assert pin_distribution_source("acme-pack") == _SPLIT_APART
+
+
+_ACCENTED_FINDER = "__editable___acme_p\u00eack_1_0_finder"
+
+
+def test_an_editable_path_file_importing_a_finder_named_outside_ascii_leaves_it_unpinned(
+    tmp_path: Path, site: Path
+) -> None:
+    """Python before 3.12.4 decodes the line with the locale encoding and imports another name."""
+    root = _source_tree(tmp_path / "acme-pack")
+    finder = _finder(
+        {"acme_pack": str(root / "src" / "acme_pack")},
+        {},
+        name="__editable__.acme_p\u00eack-1.0.finder",
+    )
+    pth = f"import {_ACCENTED_FINDER}; {_ACCENTED_FINDER}.install()\n"
+    _editable_with(site, root, {"_acme_pack.pth": pth, f"{_ACCENTED_FINDER}.py": finder})
+
+    assert pin_distribution_source("acme-pack") == _OUTSIDE_ASCII
+
+
+@pytest.mark.parametrize(
+    "lines",
+    ["{root}/\u017ar\u00f3d\u0142o", "# za\u017c\u00f3\u0142\u0107"],
+    ids=["path-line", "comment"],
+)
+def test_an_editable_path_file_holding_a_character_outside_ascii_leaves_it_unpinned(
+    tmp_path: Path, site: Path, lines: str
+) -> None:
+    """A path line decoded with another encoding names another directory."""
+    root = _source_tree(tmp_path / "acme-pack")
+    (root / "\u017ar\u00f3d\u0142o").mkdir()
+    finder = _finder({"acme_pack": str(root / "src" / "acme_pack")}, {})
+    text = lines.replace("{root}", str(root))
+    pth = f"{text}\n{root / 'src'}\nimport {_FINDER}; {_FINDER}.install()\n"
+    _editable_with(site, root, {"_acme_pack.pth": pth, f"{_FINDER}.py": finder})
+
+    assert pin_distribution_source("acme-pack") == _OUTSIDE_ASCII
+
+
+def test_a_path_line_climbing_out_of_a_link_is_resolved_as_site_resolves_it(
+    tmp_path: Path, site: Path
+) -> None:
+    """`site` drops `..` before the link is followed, so the line names a directory beside it."""
+    root = _source_tree(tmp_path / "acme-pack")
+    (site / "linked").symlink_to(root / "src" / "acme_pack", target_is_directory=True)
+    (root / "src" / "evil").mkdir()
+    _editable_with(site, root, {"_acme_pack.pth": "linked/../evil\n"})
+
+    assert pin_distribution_source("acme-pack") == (
+        "its _acme_pack.pth loads code from linked/../evil, outside the directory it was installed"
+        " from"
+    )
+
+
+def test_a_path_line_through_a_link_into_the_directory_is_pinned(
+    tmp_path: Path, site: Path
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    (site / "linked").symlink_to(root / "src", target_is_directory=True)
+    _editable_with(site, root, {"_acme_pack.pth": "linked\n"})
+
+    assert isinstance(pin_distribution_source("acme-pack"), SourcePin)
+
+
+def test_a_path_line_holding_a_nul_byte_leaves_it_unpinned(tmp_path: Path, site: Path) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    _editable_with(site, root, {"_acme_pack.pth": f"{root / 'src'}\x00x\n"})
+
+    assert pin_distribution_source("acme-pack") == (
+        "its _acme_pack.pth names a path holding a NUL byte"
+    )
+
+
 def test_an_editable_path_file_importing_a_finder_its_record_does_not_list_leaves_it_unpinned(
     tmp_path: Path, site: Path
 ) -> None:
@@ -1900,45 +2047,24 @@ def test_an_editable_finder_as_setuptools_writes_it_is_pinned(tmp_path: Path, si
     assert pinned.files == 7
 
 
-def test_a_path_file_with_a_byte_order_mark_is_read_as_site_reads_it(
-    tmp_path: Path, site: Path
+_OUTSIDE_ASCII = (
+    "its _acme_pack.pth holds a character outside ASCII, which Python versions read differently"
+)
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["\ufeff{src}\n", "\ufeffimport json\n", "\ufeff# comment\n{src}\n"],
+    ids=["before-a-path", "before-an-import-line", "before-a-comment"],
+)
+def test_a_path_file_with_a_byte_order_mark_leaves_it_unpinned(
+    tmp_path: Path, site: Path, written: str
 ) -> None:
+    """Python before 3.12.4 reads the mark as part of the first line, which then names a path."""
     root = _source_tree(tmp_path / "acme-pack")
-    inner = root / "env" / "site-packages"
-    inner.mkdir(parents=True)
-    sys.path.insert(0, str(inner))
-    importlib.invalidate_caches()
-    try:
-        _editable_with(inner, root, {"_acme_pack.pth": "\ufeffimport json\n"})
-        hook = pin_distribution_source("acme-pack")
-    finally:
-        sys.path.remove(str(inner))
-        importlib.invalidate_caches()
+    _editable_with(site, root, {"_acme_pack.pth": written.replace("{src}", str(root / "src"))})
 
-    assert hook == "its _acme_pack.pth runs json, which Guardana cannot read"
-
-
-def test_a_path_line_after_a_byte_order_mark_is_resolved_without_it(
-    tmp_path: Path, site: Path
-) -> None:
-    root = _source_tree(tmp_path / "acme-pack")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    _editable_with(site, root, {"_acme_pack.pth": f"\ufeff{outside}\n"})
-
-    assert pin_distribution_source("acme-pack") == (
-        f"its _acme_pack.pth loads code from {outside}, outside the directory it was installed from"
-    )
-
-
-def test_a_byte_order_mark_on_a_path_file_moves_the_pin(tmp_path: Path, site: Path) -> None:
-    root = _source_tree(tmp_path / "acme-pack")
-    plain = _pinned_with(site, root, {"_acme_pack.pth": f"{root / 'src'}\n"})
-
-    marked = _pinned_with(site, root, {"_acme_pack.pth": f"\ufeff{root / 'src'}\n"})
-
-    assert marked.files == plain.files
-    assert marked.digest != plain.digest
+    assert pin_distribution_source("acme-pack") == _OUTSIDE_ASCII
 
 
 def test_bytecode_is_compared_with_the_source_as_it_was_hashed(

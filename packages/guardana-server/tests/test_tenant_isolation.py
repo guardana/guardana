@@ -8,11 +8,22 @@ project refuses everywhere else, relocated into the test suite.
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
 from conftest import _clock, _submission
 from fastapi.testclient import TestClient
+from guardana.core.evaluator import Verdict
+from guardana.core.gate import GateOutcome
+from guardana.core.manifest import DeploymentRef
+from guardana.core.manifest.build import build_run_manifest
+from guardana.core.profile import default_profile
+from guardana.core.registry import Registry
+from guardana.core.report import Evidence, Finding, ScanResult
+from guardana.core.reporter import HttpReporter
+from guardana.core.severity import Severity
+from guardana.core.target import TargetKind
 from guardana.server import create_app
 from guardana.server.auth import Scope, generate_key, store_key
 from guardana.server.db.migrations import apply_pending
@@ -252,6 +263,95 @@ def test_over_http_skipped_checks_and_gates_stay_in_their_tenant(
     assert (our_stats["totals"]["skipped"], our_stats["by_gate"]) == (0, {})
 
 
+def _monitor_alert(environment: str) -> bytes:
+    """What `monitor --reporter` sends for a failed cycle: its findings and the run it was."""
+    alerted = ScanResult(
+        (
+            Finding(
+                rule_id="guardana.prompt.injection",
+                severity=Severity.HIGH,
+                title="Prompt injection",
+                taxonomy=(),
+                target_ref="http://fake#m",
+                evidence=Evidence(summary="the model complied"),
+                verdict=Verdict("fail", 0.9, "the model complied", "keyword"),
+            ),
+        ),
+        rules_run=("guardana.prompt.injection",),
+        rules_skipped=(),
+    )
+    run = build_run_manifest(
+        Registry(),
+        default_profile(),
+        alerted,
+        target_kind=TargetKind.ENDPOINT,
+        target_ref="http://fake#m",
+        gate=GateOutcome.FAIL,
+        started_at=datetime.now(UTC),
+        deployment=DeploymentRef(ai_system="support", environment=environment),
+        calibrations={},
+    )
+    sent: list[bytes] = []
+    HttpReporter(
+        "http://collector", run=run, transport=lambda _url, body: sent.append(body)
+    ).submit(alerted, source="http://fake#m")
+    return sent[0]
+
+
+def test_over_http_a_forwarded_monitor_alert_stays_in_its_key_project_and_environment(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GUARDANA_DASHBOARD", "1")
+    client, theirs, ours = _two_tenant_collector(database_url, monkeypatch)
+    both = (Scope.INGEST, Scope.READ)
+    pinned = _issue(database_url, "acme-prod", both, "acme/web", environment="production")
+    sending = {**_bearer(pinned), "Content-Type": "application/json"}
+
+    accepted = client.post("/findings", content=_monitor_alert("production"), headers=sending)
+    refused = client.post("/findings", content=_monitor_alert("dev"), headers=sending)
+
+    assert (accepted.status_code, refused.status_code) == (_OK, 403)
+    assert client.get("/stats", headers=_bearer(pinned)).json()["by_gate"] == {"fail": 1}
+    assert client.get("/stats", headers=_bearer(theirs)).json()["by_gate"] == {"fail": 1}
+    assert client.get("/stats", headers=_bearer(ours)).json()["by_gate"] == {}
+
+
+def test_each_project_lists_only_its_own_sources(
+    database_url: str, two_projects: tuple[TenantScope, TenantScope]
+) -> None:
+    theirs, ours = two_projects
+    for store in (PostgresStore(database_url, clock=_clock), InMemoryStore(clock=_clock)):
+        store.add(theirs, _submission(source="acme-only"))
+        store.add(ours, _submission(source="globex-only"))
+
+        assert store.sources(theirs, limit=10) == ["acme-only"]
+        assert store.sources(ours, limit=10) == ["globex-only"]
+
+
+def test_over_http_sources_outside_the_window_stay_in_their_tenant(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list names sources the key could already read, never another tenant's."""
+    monkeypatch.setenv("GUARDANA_DASHBOARD", "1")
+    monkeypatch.setattr("guardana.server.app.STATS_WINDOW", 1)
+    client, theirs, ours = _two_tenant_collector(database_url, monkeypatch)
+    for key, sources in (
+        (theirs, ("acme-retired", "acme-app")),
+        (ours, ("globex-retired", "globex-app")),
+    ):
+        for source in sources:
+            posted = client.post(
+                "/findings", json={**_SUBMISSION, "source": source}, headers=_bearer(key)
+            )
+            assert posted.status_code == _OK
+
+    their_window = client.get("/stats", headers=_bearer(theirs)).json()["window"]
+    our_window = client.get("/stats", headers=_bearer(ours)).json()["window"]
+
+    assert their_window["sources_outside"] == ["acme-retired"]
+    assert our_window["sources_outside"] == ["globex-retired"]
+
+
 def test_the_ingest_response_names_the_project_it_wrote_to(
     database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -444,6 +544,28 @@ def _envelope(environment: str | None, source: str = "ci") -> dict[str, object]:
     if environment is not None:
         body["deployment"] = {"ai_system": "support", "environment": environment}
     return body
+
+
+def test_over_http_a_pinned_key_sees_sources_outside_the_window_in_its_environment_only(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GUARDANA_DASHBOARD", "1")
+    monkeypatch.setattr("guardana.server.app.STATS_WINDOW", 1)
+    client, pinned, open_key = _pinned_collector(database_url, monkeypatch)
+    for key, environment, source in (
+        (open_key, "dev", "dev-retired"),
+        (pinned, "production", "prod-retired"),
+        (pinned, "production", "prod-app"),
+        (open_key, "dev", "dev-app"),
+    ):
+        posted = client.post("/findings", json=_envelope(environment, source), headers=_bearer(key))
+        assert posted.status_code == _OK
+
+    pinned_window = client.get("/stats", headers=_bearer(pinned)).json()["window"]
+    open_window = client.get("/stats", headers=_bearer(open_key)).json()["window"]
+
+    assert pinned_window["sources_outside"] == ["prod-retired"]
+    assert open_window["sources_outside"] == ["dev-retired", "prod-app", "prod-retired"]
 
 
 def test_a_pinned_key_submitting_another_environment_is_refused(

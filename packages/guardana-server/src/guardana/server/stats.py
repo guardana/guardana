@@ -5,8 +5,8 @@ a list of `StoredSubmission`, `compute_stats` returns typed counts and a
 time-series, with no I/O and no framework.
 """
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 
 from guardana.server.envelope import SkippedIn, Submission
 from guardana.server.store import StoredSubmission
@@ -16,6 +16,12 @@ STATS_WINDOW = 1_000
 
 A durable store has no upper size, so aggregating everything would make every
 dashboard refresh load the project's whole history into memory.
+"""
+
+STATS_SOURCES = 1_000
+"""How many of a tenant's sources, by name, `/stats` checks against its window.
+
+Listing them costs one index probe per source, so the listing is bounded like the window.
 """
 
 GATE_NOT_RECORDED = "not_recorded"
@@ -88,6 +94,10 @@ class Window:
     limit: int | None
     complete: bool
     """False when older submissions exist that the aggregate left out."""
+    sources_outside: list[str]
+    """Sources with stored submissions, none of them in the window, by name."""
+    sources_outside_complete: bool
+    """False when not every source was checked, so `sources_outside` may leave some out."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +124,8 @@ def compute_stats(
     """Aggregate stored submissions into dashboard stats. Pure; safe on empty input.
 
     With `window`, only the newest `window` submissions are aggregated, and the
-    result says whether that left anything out.
+    result says whether that left anything out. No source is checked against the
+    window here, so that check is complete only when the window is.
     """
     ordered = sorted(records, key=lambda r: r.received_at)
     complete = window is None or len(ordered) <= window
@@ -200,8 +211,31 @@ def compute_stats(
             errors=total_errors,
             skipped=total_skipped,
         ),
-        window=Window(limit=window, complete=complete),
+        window=Window(
+            limit=window,
+            complete=complete,
+            sources_outside=[],
+            sources_outside_complete=complete,
+        ),
     )
+
+
+def with_sources_outside(stats: Stats, sources: Sequence[str], limit: int) -> Stats:
+    """Name the listed sources the window holds no submission from.
+
+    `sources` come in the store's order, one past `limit` when it holds more, so the
+    answer can say whether any were left unchecked.
+    """
+    if stats.window.complete:
+        # Nothing is outside a window that holds everything; a name listed before a
+        # deletion removed its last submission would otherwise be reported as held.
+        return stats
+    aggregated = {row.source for row in stats.by_source}
+    outside = sorted({source for source in sources[:limit] if source not in aggregated})
+    window = replace(
+        stats.window, sources_outside=outside, sources_outside_complete=len(sources) <= limit
+    )
+    return replace(stats, window=window)
 
 
 def _coverage_gaps(submission: Submission) -> int:

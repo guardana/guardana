@@ -1,4 +1,5 @@
 import struct
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,47 @@ def test_text_returns_none_for_a_non_string_entry(tmp_path: Path) -> None:
     path = _write(tmp_path, build_gguf({"a.count": 7}))
     assert read_gguf_metadata(path).text("a.count") is None
     assert read_gguf_metadata(path).text("absent") is None
+
+
+def _gguf_with(pairs: Sequence[tuple[str, GgufValue]]) -> bytes:
+    """A GGUF whose metadata holds `pairs` in order, so one key may be given twice."""
+    header = build_gguf({})
+    bodies = b"".join(build_gguf({key: value})[len(header) :] for key, value in pairs)
+    return header[: -len(struct.pack("<Q", 0))] + struct.pack("<Q", len(pairs)) + bodies
+
+
+@pytest.mark.parametrize(
+    "key",
+    [f"{_TEMPLATE_KEY}\x00x", "\x00", f"x\x00{_TEMPLATE_KEY}"],
+    ids=["after-a-key", "alone", "before-a-key"],
+)
+def test_rejects_a_key_holding_a_nul_byte(tmp_path: Path, key: str) -> None:
+    path = _write(tmp_path, build_gguf({key: "{{ messages }}"}))
+    with pytest.raises(FormatError, match="NUL byte"):
+        read_gguf_metadata(path)
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        [(_TEMPLATE_KEY, "{{ a }}"), (_TEMPLATE_KEY, "{{ b }}")],
+        [(_TEMPLATE_KEY, "{{ a }}"), ("general.name", "m"), (_TEMPLATE_KEY, 7)],
+    ],
+    ids=["adjacent", "apart-with-another-type"],
+)
+def test_rejects_a_key_given_twice(tmp_path: Path, pairs: list[tuple[str, GgufValue]]) -> None:
+    path = _write(tmp_path, _gguf_with(pairs))
+    with pytest.raises(FormatError, match="same key twice"):
+        read_gguf_metadata(path)
+
+
+def test_reads_keys_that_share_a_prefix_in_their_written_order(tmp_path: Path) -> None:
+    pairs: list[tuple[str, GgufValue]] = [
+        (f"{_TEMPLATE_KEY}.tool_use", "{{ b }}"),
+        (_TEMPLATE_KEY, "{{ a }}"),
+    ]
+    path = _write(tmp_path, _gguf_with(pairs))
+    assert dict(read_gguf_metadata(path).entries) == dict(pairs)
 
 
 def test_rejects_a_file_that_is_not_gguf(tmp_path: Path) -> None:

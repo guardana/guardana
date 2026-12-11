@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 
 import pytest
 from guardana.core.evaluator import Verdict
+from guardana.core.gate import GateOutcome
 from guardana.core.monitor import Alert, Monitor, MonitorConfig, TargetStoppedError
 from guardana.core.profile import Policy
 from guardana.core.report import CheckError, Evidence, Finding, ScanResult, StopReason
@@ -79,6 +80,18 @@ def test_a_failure_a_stopped_cycle_proved_alerts_and_fails_the_watch() -> None:
     assert [(a.cycle, a.result.findings) for a in alerts] == [(1, (_HIT,))]
     assert (summary.cycles, summary.alerts, summary.unsampled) == (2, 1, 1)
     assert summary.exit_code == 1
+
+
+def test_the_alert_a_stopped_cycle_raised_carries_its_gate_and_its_start() -> None:
+    alerts: list[Alert] = []
+
+    _monitor(_scans(_CLEAN, _stopped()), 2).run(
+        alerts.append, on_error=lambda _cycle, _exc: None, sleep=lambda _s: None
+    )
+
+    [alert] = alerts
+    assert (alert.gate, alert.verdict) == (GateOutcome.INDETERMINATE, GateOutcome.INDETERMINATE)
+    assert alert.started_at is not None
 
 
 def test_a_finding_below_the_bar_in_a_stopped_cycle_does_not_alert() -> None:

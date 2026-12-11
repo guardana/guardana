@@ -68,6 +68,7 @@ def _collect_submissions(monkeypatch: pytest.MonkeyPatch) -> list[ScanResult]:
         *,
         source: str,
         deployment: object | None = None,
+        run: object | None = None,
         required: bool = False,
     ) -> bool:
         assert source

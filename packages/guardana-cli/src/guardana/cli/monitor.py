@@ -1,6 +1,7 @@
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -33,11 +34,12 @@ from guardana.cli._probe_run import Connection, run_probe, run_target_probe
 from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._reporting import check_reporter_url, submit_safely
 from guardana.cli._rules_loading import load_custom_rules
-from guardana.cli._run_meta import calibrations_or_exit, detect_deployment
+from guardana.cli._run_meta import build_manifest, calibrations_or_exit, detect_deployment
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted
-from guardana.core.manifest import DeploymentRef
+from guardana.core.calibration.store import RecordedCalibration
+from guardana.core.manifest import DeploymentRef, RunManifest
 from guardana.core.manifest.records import CalibrationRecord
 from guardana.core.monitor import (
     Alert,
@@ -84,12 +86,14 @@ class AlertDeliveries:
     unacknowledged: int = 0
 
 
-def alert_handler(
+def alert_handler(  # noqa: PLR0913 — where an alert goes, and what travels with it
     redactor: EvidenceRedactor,
     reporter_url: str | None,
     source: str,
     deployment: DeploymentRef | None = None,
     deliveries: AlertDeliveries | None = None,
+    *,
+    describe: Callable[[Alert, ScanResult, datetime], RunManifest | None] | None = None,
 ) -> Callable[[Alert], None]:
     """Print each alert under the run's privacy policy, and forward it under the same one.
 
@@ -100,11 +104,14 @@ def alert_handler(
     the third emitter and it now does the same thing at the same point.
 
     A collector that does not acknowledge never stops the monitor: it is said, and when
-    `deliveries` requires acknowledgement it is counted there for the watch's exit.
+    `deliveries` requires acknowledgement it is counted there for the watch's exit. Each
+    forwarded alert carries the run `describe` makes of its cycle, so the collector records
+    the verdict the watch reached for it.
     """
     counted = deliveries if deliveries is not None else AlertDeliveries()
 
     def handle(alert: Alert) -> None:
+        raised_at = datetime.now(UTC)
         result = redactor.redact_result(alert.result)
         typer.echo(f"--- ALERT (cycle {alert.cycle}): {alert.reason} ---")
         typer.echo(get_renderer("human", redactor=redactor, gate=alert.gate).render(result))
@@ -114,12 +121,50 @@ def alert_handler(
                 result,
                 source=source,
                 deployment=deployment,
+                run=None if describe is None else describe(alert, result, raised_at),
                 required=counted.required,
             )
             if counted.required and not acknowledged:
                 counted.unacknowledged += 1
 
     return handle
+
+
+def cycle_run(  # noqa: PLR0913 — the facts a run states beside the cycle itself
+    registry: Registry,
+    profile: Profile,
+    *,
+    source: str,
+    deployment: DeploymentRef,
+    concurrency: int,
+    calibrations: Mapping[str, RecordedCalibration],
+) -> Callable[[Alert, ScanResult, datetime], RunManifest | None]:
+    """Describe an alert's cycle as the run it was, for the collector it is forwarded to.
+
+    The run's gate is the alert's verdict, the worse of the cycle's gate and its comparison
+    with the first cycle, and it ends when the alert was raised. An alert that does not say
+    its verdict or when its cycle began is described as nothing, so the collector records its
+    gate as not recorded, never a pass.
+    """
+
+    def describe(alert: Alert, result: ScanResult, raised_at: datetime) -> RunManifest | None:
+        if alert.verdict is None or alert.started_at is None:
+            return None
+        manifest = build_manifest(
+            registry,
+            profile,
+            result,
+            target_kind=TargetKind.ENDPOINT,
+            target_ref=source,
+            gate=alert.verdict,
+            started_at=alert.started_at,
+            concurrency=concurrency,
+            deployment=deployment,
+            calibrations=calibrations,
+        )
+        return replace(manifest, completed_at=raised_at)
+
+    return describe
 
 
 def _withholding(
@@ -375,7 +420,8 @@ def monitor(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this i
     except ProfileError as exc:
         raise refuse_invalid_profile(exc) from exc
     registry.apply_trials(prof.trials)
-    records = {key: value.as_record() for key, value in calibrations_or_exit(prof).items()}
+    recorded = calibrations_or_exit(prof)
+    records = {key: value.as_record() for key, value in recorded.items()}
 
     deployment = detect_deployment(ai_system, environment, deployment_id)
     deliveries = AlertDeliveries(required=prof.delivery_required)
@@ -410,6 +456,14 @@ def monitor(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this i
             source=selected.ref,
             deployment=deployment,
             deliveries=deliveries,
+            describe=cycle_run(
+                registry,
+                prof,
+                source=selected.ref,
+                deployment=deployment,
+                concurrency=concurrency,
+                calibrations=recorded,
+            ),
         )
         summary = run_against_endpoint(
             selected.ref,
@@ -445,12 +499,21 @@ def monitor(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this i
         url, model, provider=provider, api_key_env=api_key_env, adapter=adapter, sending=True
     )
     connection = Connection(reached, system_prompt=read_system_prompt(system_prompt_file))
+    source = f"{display_url(url)}#{model}"
     on_alert = alert_handler(
         _withholding(prof.privacy, lambda: _sent_over(reached)),
         reporter,
-        source=f"{display_url(url)}#{model}",
+        source=source,
         deployment=deployment,
         deliveries=deliveries,
+        describe=cycle_run(
+            registry,
+            prof,
+            source=source,
+            deployment=deployment,
+            concurrency=concurrency,
+            calibrations=recorded,
+        ),
     )
     summary = run_against_endpoint(
         url,

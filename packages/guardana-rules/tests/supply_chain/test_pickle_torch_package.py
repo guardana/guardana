@@ -28,7 +28,7 @@ _SOURCE = b"x = 1\n"
 _RUNS = "(shipped Python source a torch.package load may run)"
 _MARKER = ".data/extern_modules"
 _CODE_ONLY = {f"top/{_MARKER}": b"", "top/evil.py": _SOURCE}
-_LINKED = {"top/mod": "../../outside/mod"}
+_LINKED = {"top/mod": ".."}
 _MARKED = {f"top/{_MARKER}": b""}
 _MARKER_ELSEWHERE = {"docs/extern_modules": b"", "top/mod/x.pkl": _DATA}
 _MARKER_DIRECTORY_LINKED = {"top/.DATA": "../docs"}
@@ -649,7 +649,7 @@ def test_a_name_every_reader_decodes_alike_or_holding_no_package_is_read(
 
 _HARD_LINKED_DATA = _tar(
     {**_MARKER_IN_STORE, "top/pkg/__init__.py": _SOURCE},
-    {"top/sub/a": "store"},
+    {"top/sub/a": "../store"},
     {"top/.data": "top/sub/a"},
 )
 _NUL_CUT_LINK = _zip_link(_MARKER_IN_STORE, "top/.dataQzz", "store").replace(
@@ -742,7 +742,7 @@ def test_a_marker_below_a_link_named_as_its_directory_is_reported_both_ways(
     tmp_path: Path,
 ) -> None:
     """Another link listed first does not hide the one named as the marker's directory."""
-    links = {"top/other": "x", **_MARKER_DIRECTORY_LINKED}
+    links = {"top/other": "..", **_MARKER_DIRECTORY_LINKED}
     (tmp_path / "release.zip").write_bytes(_zip({**_MARKER_ELSEWHERE, **_MARKED}, links))
 
     findings = list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), RuleContext()))

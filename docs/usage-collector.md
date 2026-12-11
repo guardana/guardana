@@ -534,6 +534,17 @@ project for years. The response says which: `window.limit` is the bound, and
 `window.complete` is `false` when older submissions exist that the totals leave
 out. `guardana-collector run list --limit N` still lists the older runs.
 
+The list of sources with only older submissions and its completeness flag are
+`window.sources_outside` and `window.sources_outside_complete`
+(`Added in Guardana 1.7.0`). The list is sorted by name and is empty when
+`window.complete` is `true`. A source that has never submitted appears in neither
+`by_source` nor `window.sources_outside`. The flag is `false` when the collector
+stops at its limit of checking the first 1,000 source names in name order, so the
+list may omit some sources. The list names only sources the same key can already
+read: the key's project and, for a pinned key, only its environment. An unpinned
+key's list covers every environment in the project, including runs that declared
+none.
+
 `/stats` also counts what runs did not check. `totals.skipped` counts rules skipped
 for any reason except `not_applicable`. A bare rule id from an agent older than skip
 reasons also counts because it gives no reason. `by_gate` counts submissions per
@@ -713,7 +724,9 @@ as the other, and the ephemeral one is the one that forgets.
 `guardana-collector migrate` is the supported path. `GUARDANA_MIGRATE_ON_START=1`
 makes the server migrate before serving, which is what a single-node Docker
 Compose wants and what a rolling deploy should not have: migrating on boot means
-two versions of the code briefly run against one schema.
+two versions of the code briefly run against one schema. A migration that builds an
+index, such as `0010`, blocks writes to stored submissions until the index is built,
+so on a large collector apply it when ingest can wait.
 
 ## Running one locally
 

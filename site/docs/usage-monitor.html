@@ -303,7 +303,7 @@
 <tr>
 <td><code>--reporter TEXT</code></td>
 <td>none</td>
-<td>Forward each <strong>alert's</strong> findings to a collector, e.g. <code>server://https://collector.example.com</code>; an <a href="outputs.html">installed reporter</a> needs a saved run, so <code>&lt;name&gt;://</code> is refused with exit <code>3</code></td>
+<td>Forward each <strong>alert's</strong> findings and the gate the watch reached for its cycle to a collector, e.g. <code>server://https://collector.example.com</code>; an <a href="outputs.html">installed reporter</a> needs a saved run, so <code>&lt;name&gt;://</code> is refused with exit <code>3</code></td>
 </tr>
 <tr>
 <td><code>--ai-system TEXT</code></td>
@@ -433,6 +433,11 @@ needs <code>plant_system_prompt</code> is not among the skipped rules:
 <h2 id="forwarding-alerts-to-a-collector">Forwarding alerts to a collector</h2>
 <pre><code class="language-bash">guardana monitor --url http://localhost:11434 --model llama3 --reporter server://https://collector.example.com
 </code></pre>
+<p>With <code>--reporter</code>, each alert is sent as it fires with its findings, its cycle's <code>run</code>
+block and a source tag of <code>&lt;url&gt;#&lt;model&gt;</code> or the target's reference when <code>--target</code> is
+used. The block's gate is the worse of the cycle's own gate, which the printed alert
+shows, and its comparison with the first cycle, the pair a bounded watch's exit code
+counts. The collector's <code>/stats</code> counts each alert under that gate in <code>by_gate</code>.</p>
 <h2 id="trying-it-without-a-live-model">Trying it without a live model</h2>
 <p><code>monitor</code> needs a running OpenAI-compatible endpoint — if <code>--url</code> is
 unreachable, the command reports a clear connection error and exits
@@ -443,8 +448,6 @@ guardana monitor --url http://localhost:11434 --model llama3 --max-cycles 1
 </code></pre>
 <p>Any other OpenAI-compatible local server (vLLM, HF-TGI, LM Studio, etc.)
 works the same way — just point <code>--url</code>/<code>--model</code> at it.</p>
-<p>Each alert's <code>ScanResult</code> is submitted to the collector as it fires, tagged
-with <code>&lt;url&gt;#&lt;model&gt;</code> as the source.</p>
 
 <p class="pagefoot"><a href="https://github.com/guardana/guardana/blob/main/docs/usage-monitor.md">Edit this page on GitHub</a></p>
 </main>

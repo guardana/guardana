@@ -61,6 +61,9 @@ _END64_SIGNATURE = b"PK\x06\x06"
 _CENTRAL_RECORD = struct.Struct("<4s24x3H12x")
 _CENTRAL_SIGNATURE = b"PK\x01\x02"
 _MAX_COMMENT = 0xFFFF
+# miniz, the zip reader inside `torch`, looks for the end record in 4 KiB reads back from the
+# end and stops only after the read that passes 64 KiB plus the record.
+_FURTHEST_END_RECORD = _MAX_COMMENT + 1 + _END.size + 4096
 _UNSET16 = 0xFFFF
 _UNSET32 = 0xFFFFFFFF
 _ENTRIES_HERE, _ENTRIES, _SIZE, _OFFSET = 3, 4, 5, 6
@@ -100,6 +103,20 @@ def _end_record(handle: IO[bytes], file_size: int) -> tuple[int, tuple[int, ...]
     if at < 0 or len(window) - at < _END.size:
         return None
     return window_start + at, _END.unpack(window[at : at + _END.size])
+
+
+def holds_end_record(handle: IO[bytes]) -> bool:
+    """Whether `handle` holds a zip end record signature where `zipfile` or miniz looks for one.
+
+    A record either would then refuse still counts: this tells whether a file may open as a
+    zip, not whether it does.
+    """
+    file_size = handle.seek(0, os.SEEK_END)
+    if file_size < _END.size:
+        return False
+    window_start = max(file_size - _FURTHEST_END_RECORD, 0)
+    window = _read_at(handle, window_start, file_size - window_start)
+    return window.find(_END_SIGNATURE, 0, len(window) - _END.size + len(_END_SIGNATURE)) >= 0
 
 
 def _end_records(handle: IO[bytes]) -> _EndRecords | None:

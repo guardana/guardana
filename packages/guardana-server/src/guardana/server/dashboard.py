@@ -263,8 +263,10 @@ function renderSeverity(by) {
     : `<div class="empty">No findings yet.</div>`);
 }
 
-function renderSources(rows) {
-  if (!rows.length) {
+function renderSources(rows, w) {
+  const outside = (w && w.sources_outside) || [];
+  const unchecked = Boolean(w && w.sources_outside_complete === false);
+  if (!rows.length && !outside.length) {
     el("sources").innerHTML = `<div class="empty">No sources yet.</div>`; return; }
   el("sources").innerHTML = `<table><thead><tr><th>source</th><th>find.</th>`
     + `<th>unver.</th><th>skip.</th><th>gate</th><th>worst</th></tr></thead><tbody>`
@@ -272,7 +274,13 @@ function renderSources(rows) {
       + `<td>${esc(r.findings)}</td><td>${esc(r.unverified)}</td><td>${esc(r.skipped || 0)}</td>`
       + `<td>${esc(r.gate || "gate not recorded")}</td>`
       + `<td>${sevPill(r.worst_severity)}</td></tr>`)
-      .join("") + `</tbody></table>`;
+      .join("")
+    + outside.map(name => `<tr><td class="mono" title="${esc(name)}">${esc(name)}</td>`
+      + `<td colspan="5" class="muted">only older submissions</td></tr>`)
+      .join("")
+    + (unchecked ? `<tr><td colspan="6" class="muted">`
+      + `more sources may hold only older submissions</td></tr>` : "")
+    + `</tbody></table>`;
 }
 
 function sevPill(s) { return s ? `<span class="pill sev-${esc(s)}">${esc(s)}</span>` : "—"; }
@@ -398,7 +406,7 @@ async function loadStats() {
   const s = await readJson("stats");
   GATES = s.by_gate || {};
   renderTiles(s.totals, s.window); renderSeverity(s.by_severity);
-  renderSources(s.by_source); renderRules(s.by_rule); renderSeries(s.series);
+  renderSources(s.by_source, s.window); renderRules(s.by_rule); renderSeries(s.series);
   populateSourceFilter(s.by_source);
   el("updated").textContent = "updated " + new Date().toLocaleTimeString();
 }

@@ -289,6 +289,18 @@ def _member_names() -> list[str]:
         "README",
         "model.tar",
         "weights.pkl/",
+        "model.pk\u200cl",
+        "model.p\u00adkl",
+        "model.p\U000e0001kl",
+        "model.pkl.",
+        "model.pkl. .",
+        "dir\\model.pkl",
+        "ckpt\\storages",
+        "export\\saved_model.pb",
+        "model.\u017fav",
+        "p\u0131ckle",
+        "model.pkl\u00a0",
+        "model.p\u200akl",
     }
     stems = [f"w{suffix}" for suffix in suffixes | endings] + sorted(whole)
     return [

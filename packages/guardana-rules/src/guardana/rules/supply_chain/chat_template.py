@@ -1,8 +1,10 @@
+import io
 import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from guardana.core.formats import FormatError, read_gguf_metadata
+from guardana.core.formats import FormatError, find_hdf5_signature, read_gguf_metadata
+from guardana.core.formats.content import HEAD_MAX_BYTES, loader_reads
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -25,10 +27,12 @@ from guardana.rules.supply_chain._jinja_gadgets import Gadget, jinja_gadgets
 from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
 from guardana.rules.supply_chain._reading import (
     MAX_SCAN_BYTES,
+    open_regular,
     read_bytes_bounded,
     read_model,
     read_text_prefix,
 )
+from guardana.rules.supply_chain._zip import holds_end_record
 
 _RULE_ID = "guardana.supply_chain.chat_template"
 _UNSCANNED_TITLE = "Chat template not scanned"
@@ -40,6 +44,10 @@ _PAST_THE_BOUND = f"the file is larger than the {MAX_SCAN_BYTES}-byte read bound
 # default — as a standalone `chat_template.jinja`. A GGUF file also carries named
 # templates (`tokenizer.chat_template.tool_use`), which llama.cpp loads as readily.
 _GGUF_TEMPLATE_KEY = "tokenizer.chat_template"
+_GGUF_MAGIC = b"GGUF"
+# Names the inventory lists as a GGUF model by their first bytes: llama.cpp opens a GGUF by
+# its header, not its name, so such a file carries the template a `.gguf` does.
+_GGUF_SNIFFED_SUFFIXES = (".bin", ".sav", ".p", ".model", ".dat", "")
 _CONFIG_NAMES = frozenset({"tokenizer_config.json", "chat_template.json", "processor_config.json"})
 _CONFIG_KEY = "chat_template"
 _TEMPLATE_STEM = "chat_template"
@@ -48,6 +56,8 @@ _TEMPLATE_SUFFIXES = (".jinja", ".j2")
 # the one named `default` takes priority over `tokenizer_config.json`.
 _TEMPLATE_DIRECTORY = "additional_chat_templates"
 _ENTRIES_LISTED = 5
+_SHOWN_KEY_CHARS = 200
+"""How much of a GGUF metadata key a result shows: a key can run to megabytes."""
 
 
 _GADGET = "{{ lipsum.__globals__['os'].popen('id').read() }}"
@@ -105,7 +115,9 @@ class ChatTemplateRule(ArtifactRule):
     def run(self, target: Target, ctx: RuleContext) -> Iterable[Finding]:
         """Scan every carrier of a chat template: GGUF metadata, tokenizer config, `.jinja`.
 
-        A `.jinja` counts when it is named `chat_template*` or sits in
+        GGUF metadata is read from a `.gguf` and from a name judged by content that starts
+        with the GGUF magic; such a name counts as examined only when nothing else in the file
+        opens. A `.jinja` counts when it is named `chat_template*` or sits in
         `additional_chat_templates/`, where transformers finds its named templates.
         """
         if not isinstance(target, FileReader):
@@ -113,6 +125,11 @@ class ChatTemplateRule(ArtifactRule):
         for path in target.iter_files((".gguf",)):
             yield from self._scan_gguf(path, ctx)
             ctx.examined(path)
+        for path in target.iter_files(_GGUF_SNIFFED_SUFFIXES):
+            if _starts_as_gguf(path):
+                yield from self._scan_gguf(path, ctx)
+                if not _opens_otherwise(path):
+                    ctx.examined(path)
         for path in target.iter_files(_TEMPLATE_SUFFIXES):
             if _is_template_file(path):
                 yield from self._scan_template_file(path, ctx)
@@ -132,8 +149,12 @@ class ChatTemplateRule(ArtifactRule):
             if key != _GGUF_TEMPLATE_KEY and not key.startswith(f"{_GGUF_TEMPLATE_KEY}."):
                 continue
             template = metadata.text(key)
-            if template is not None:
-                yield from self._graded(path, key, template)
+            if template is None:
+                # Only a string is graded; a template key holding any other type is a value
+                # this check never read, so it is reported rather than passed over.
+                yield self._unscanned(path, f"{_shown(key)} is not stored as a string", ctx)
+                continue
+            yield from self._graded(path, key, template)
 
     def _scan_template_file(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         prefix = read_bytes_bounded(path)
@@ -185,7 +206,7 @@ class ChatTemplateRule(ArtifactRule):
             evidence=Evidence(
                 summary=_summary(gadgets),
                 detail=(
-                    f"file={path.name} source={label} offset={gadgets[0].offset} "
+                    f"file={path.name} source={_shown(label)} offset={gadgets[0].offset} "
                     f"match={gadgets[0].excerpt!r}"
                 ),
             ),
@@ -205,6 +226,37 @@ class ChatTemplateRule(ArtifactRule):
             ),
             verdict=unscanned_verdict("the template could not be read, so nothing was cleared"),
         )
+
+
+def _shown(key: str) -> str:
+    """`key` as a result shows it: cut past `_SHOWN_KEY_CHARS` characters, saying so."""
+    if len(key) <= _SHOWN_KEY_CHARS:
+        return key
+    return f"{key[:_SHOWN_KEY_CHARS]}... [cut from {len(key)} characters]"
+
+
+def _starts_as_gguf(path: Path) -> bool:
+    """Whether `path` opens with the GGUF magic; one read of its first four bytes."""
+    head = read_bytes_bounded(path, len(_GGUF_MAGIC))
+    return head is not None and head[0] == _GGUF_MAGIC
+
+
+def _opens_otherwise(path: Path) -> bool:
+    """Whether a GGUF under a name judged by content may also open as something a loader runs.
+
+    That is a pickle or tar in its first bytes, HDF5 behind a userblock, or a zip found by its
+    end record. A run counts a file as examined whichever rule marks it, so such a file is
+    left for the rule that reads that form, or reported unread.
+    """
+    try:
+        with io.BufferedReader(open_regular(path)) as handle:
+            head = handle.read(HEAD_MAX_BYTES + 1)
+            if loader_reads(head[:HEAD_MAX_BYTES], cut=len(head) > HEAD_MAX_BYTES) is not False:
+                return True
+            size = handle.seek(0, io.SEEK_END)
+            return find_hdf5_signature(handle, size) is not None or holds_end_record(handle)
+    except OSError:
+        return True
 
 
 def _is_template_file(path: Path) -> bool:
