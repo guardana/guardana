@@ -100,6 +100,20 @@ def test_junit_counts_add_up_with_the_skips_in_them() -> None:
     assert suite.get("errors") == "0"
 
 
+def test_junit_tests_total_can_exceed_emitted_testcases() -> None:
+    result = ScanResult(
+        (_LEAD,),
+        ("acme.lead", "acme.clean"),
+        (_CAPABILITY, _NOT_OFFERED),
+    )
+
+    suite = _junit(result)
+    testcases = list(suite.iter("testcase"))
+
+    assert suite.get("tests") == "4"
+    assert len(testcases) == 3
+
+
 @pytest.mark.parametrize("name", ["sarif", "junit"])
 def test_a_skip_about_another_system_changes_nothing(name: str) -> None:
     elsewhere = replace(_NO_SKIPS, rules_skipped=(_ELSEWHERE,))
