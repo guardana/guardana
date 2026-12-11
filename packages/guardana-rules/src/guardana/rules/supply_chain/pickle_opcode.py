@@ -238,7 +238,15 @@ those of a loose file so named decide whether this rule or the Keras rule reads 
 _ARCHIVE_NAME_ENDINGS = (_PLAIN_ZIP_SUFFIX, _TAR_SUFFIX, *_COMPRESSED_TAR_ENDINGS)
 """Names of a nested archive, which is not opened inside an archive, so a member so named is
 read only for a pickle stream in it."""
-_KERAS_DIRECTORY_FILES = frozenset({"config.json", "model.weights.h5", "model.weights.npz"})
+_KERAS_SUFFIX = ".keras"
+_KERAS_NPZ_WEIGHTS = "model.weights.npz"
+"""The root member of a `.keras` archive that Keras opens with `np.load(..., allow_pickle=True)`,
+looked up by this exact name."""
+_SAVED_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+"""The compression methods Keras, `np.savez` and `np.savez_compressed` write. `zipfile`
+decompresses bzip2 and LZMA without bounding what one read returns, so a member of a `.keras`
+or of its npz in any other method is never opened."""
+_KERAS_DIRECTORY_FILES = frozenset({"config.json", "model.weights.h5", _KERAS_NPZ_WEIGHTS})
 """Files of a Keras model directory, named inside a model archive only, where no data sits."""
 _UNREAD_MODELS_LISTED = 5
 _LEGACY_STORAGES = "storages"
@@ -2237,6 +2245,20 @@ def _zip_member_head(archive: zipfile.ZipFile, info: zipfile.ZipInfo, size: int)
         return True
 
 
+def _openable_keras_members(
+    report: "_FileReport", members: list[zipfile.ZipInfo]
+) -> list[zipfile.ZipInfo]:
+    """Return the members of a `.keras` this rule may open, reporting the others unopened."""
+    foreign = [info for info in members if info.compress_type not in _SAVED_METHODS]
+    if foreign:
+        report.unscanned(
+            f"{report.container} holds {len(foreign)} member(s) compressed in a form Keras "
+            "never writes, which this scanner does not decompress "
+            f"({foreign[0].orig_filename} first); not scanned"
+        )
+    return [info for info in members if info.compress_type in _SAVED_METHODS]
+
+
 def _starts_as_model(head: bytes) -> bool:
     """Whether `head` starts as an NPY array or a pickle stream a loader reads whatever its name."""
     return head.startswith((NPY_MAGIC, *_PROTOCOL_HEADERS))
@@ -2564,6 +2586,10 @@ class _FileReport:
     opcodes it judges as data is examined and found to hold nothing a load runs.
     """
 
+    keras: bool = False
+    """Whether the file is a `.keras` archive, whose members are read as a plain zip's are and
+    whose `model.weights.npz` is opened."""
+
     @property
     def headed(self) -> bool:
         """Whether the file opens with the PROTO opcode of a pickle of protocol 2 to 5.
@@ -2590,13 +2616,17 @@ class _FileReport:
 
     @property
     def plain_zip(self) -> bool:
-        """Whether the file is a zip whose members a person extracts: a `.zip`, or unnamed."""
-        return self.head_only or self.path.suffix.lower() == _PLAIN_ZIP_SUFFIX
+        """Whether the file is a zip whose members are loaded by their names or first bytes.
+
+        A `.zip` or an unnamed file a person extracts, or a `.keras` archive, whose other
+        members a by-content loader may be pointed at.
+        """
+        return self.keras or self.head_only or self.path.suffix.lower() == _PLAIN_ZIP_SUFFIX
 
     @property
     def unpacked(self) -> bool:
         """Whether the file is named as an archive, which a person unpacks with a `tar` command."""
-        return not self.head_only and (self.tar_named or self.plain_zip)
+        return not self.head_only and not self.keras and (self.tar_named or self.plain_zip)
 
     def found(self, refs: Iterable[str], member: str | None = None) -> None:
         """Keep the callables one stream imports."""
@@ -2656,7 +2686,8 @@ class PickleOpcodeRule(ArtifactRule):
     unpickle read, by their names or their first bytes, without extracting anything to
     disk; a tar is also read as the one stream `pickle.load` would read from the same
     bytes, and its legacy `storages` and `tensors` members as torch reads them, pickles
-    between raw bytes. A
+    between raw bytes. A `.keras` archive has its members read as a plain zip's, and the
+    arrays of its `model.weights.npz`, which Keras loads with `np.load`, judged as pickles. A
     compressed tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, or a `.tar` or a file named only
     by a codec whose bytes decompress to a tar) is decompressed in memory, up to a bound that
     grows with its size, and its members are read as `tar` extracts them. zstd is never
@@ -2746,7 +2777,8 @@ class PickleOpcodeRule(ArtifactRule):
 
         A file named as a compressed pickle (`model.pkl.gz`) is read as joblib reads it, one
         named as a compressed tar (`weights.tar.gz`) as `tar` extracts it, and one whose name
-        says nothing of its format, or only its codec (`clf.gz`), by its first bytes.
+        says nothing of its format, or only its codec (`clf.gz`), by its first bytes. A `.keras`
+        archive has the members a loader would unpickle read; see `_scan_keras`.
         """
         if not isinstance(target, FileReader):
             return
@@ -2765,6 +2797,10 @@ class PickleOpcodeRule(ArtifactRule):
             yield from self._scan_compressed_name(path, ctx)
         for path in target.iter_files(_HEAD_READ_SUFFIXES):
             yield from self._scan_head_read(path, ctx)
+        for path in target.iter_files((_KERAS_SUFFIX,)):
+            # Never marked examined here: its config is the Keras rule's to clear, and a
+            # profile without that rule must not pass a config nothing read.
+            yield from self._scan_keras(_FileReport(path, ctx, keras=True))
         yield from self._scan_unpacked_packages(target, ctx)
 
     def _scan_unpacked_packages(self, target: FileReader, ctx: RuleContext) -> Iterator[Finding]:
@@ -2824,6 +2860,34 @@ class PickleOpcodeRule(ArtifactRule):
             raise
         yield from self._report(report)
         return read
+
+    def _scan_keras(self, report: _FileReport) -> Iterator[Finding]:
+        """Scan a `.keras` archive for what a load may unpickle and report it; see `_read_keras`."""
+        try:
+            self._read_keras(report)
+        except Exception:
+            # Kept for the same reason as in `_scan`: what was gathered is as real as ever.
+            yield from self._report(report)
+            raise
+        yield from self._report(report)
+
+    def _read_keras(self, report: _FileReport) -> None:
+        """Read a `.keras` archive's members as a plain zip's, its npz weights opened.
+
+        A file that does not start as a zip is also read by its first bytes, as the stream
+        `torch.load` or `pickle.load` would read, whether or not zip data is found from its
+        end; one that holds neither, or cannot be read, is left to the Keras rule.
+        """
+        sniffed = read_bytes_bounded(report.path, _MAGIC_SNIFF_BYTES)
+        if sniffed is None:
+            return
+        magic = report.magic = sniffed[0]
+        if magic.startswith((_ZIP_MAGIC, _EMPTY_ZIP_MAGIC)):
+            self._scan_zip(report)
+            return
+        if _is_zip(report.path):
+            self._scan_zip(report)
+        self._read_unarchived(report, magic, by_content=True)
 
     def _report(self, report: _FileReport) -> Iterator[Finding]:
         critical = self._critical(report)
@@ -3502,6 +3566,8 @@ class PickleOpcodeRule(ArtifactRule):
             # Every entry, not every name: two members may share a name, and
             # opening by name reads only the last of them.
             members = archive.infolist()
+            if report.keras:
+                members = _openable_keras_members(report, members)
             names = frozenset(name for info in members for name in _zip_names(info))
             unread = [
                 info.orig_filename
@@ -3535,7 +3601,9 @@ class PickleOpcodeRule(ArtifactRule):
                     for info in members
                 ),
             )
-            walked = report.plain_zip or report.tar_named
+            # Keras opens a `.keras` with `zipfile`, never by walking its local headers, and
+            # that walk reads the whole file, which for real weights is gigabytes.
+            walked = (report.plain_zip and not report.keras) or report.tar_named
             hidden = walked and self._unpacked_otherwise(report, handle, members, archive, size)
             apart = _apart_from_shared_headers(report, members)
             chosen, unpeeked, linked = self._choose_zip_members(
@@ -3817,7 +3885,7 @@ class PickleOpcodeRule(ArtifactRule):
             return False
         return self._scan_member_data(report, _zip_names(info), raw, budget, kind=kind)
 
-    def _scan_member_data(
+    def _scan_member_data(  # noqa: C901, PLR0911 — one outcome per way a member is read
         self,
         report: _FileReport,
         names: tuple[str, ...],
@@ -3834,7 +3902,8 @@ class PickleOpcodeRule(ArtifactRule):
         A member joblib would decompress is decompressed first. A member that starts as an
         NPY array file is read as one, since `np.load` reads it whatever it is named. One
         that is itself an archive is reported unscanned; a member `pickle.load` reads is
-        still read as a stream, since its bytes may be both. A legacy `storages` or
+        still read as a stream, since its bytes may be both. The npz weights of a `.keras`
+        archive are opened instead; see `_scan_keras_weights`. A legacy `storages` or
         `tensors` member of a tar is also read as torch reads it, pickles between raw bytes.
         """
         name = names[0]
@@ -3849,6 +3918,12 @@ class PickleOpcodeRule(ArtifactRule):
         cut = cut or inflated_cut
         if member_data.startswith(NPY_MAGIC):
             return self._scan_npy_member(report, name, member_data, budget, cut=cut)
+        if (
+            report.keras
+            and _KERAS_NPZ_WEIGHTS in names
+            and member_data.startswith((_ZIP_MAGIC, _EMPTY_ZIP_MAGIC))
+        ):
+            return self._scan_keras_weights(report, name, member_data, budget, cut=cut)
         if _nested_archive(member_data, kind):
             report.unscanned(f"{report.container} member is a nested archive ({name}); not scanned")
             if kind is not _Member.PICKLE:
@@ -3977,13 +4052,21 @@ class PickleOpcodeRule(ArtifactRule):
             )
         return False
 
-    def _scan_npy_member(
-        self, report: _FileReport, name: str, data: bytes, budget: _OpcodeBudget, *, cut: bool
+    def _scan_npy_member(  # noqa: PLR0913 — a member cut below the member bound names its own
+        self,
+        report: _FileReport,
+        name: str,
+        data: bytes,
+        budget: _OpcodeBudget,
+        *,
+        cut: bool,
+        limit: int | None = None,
     ) -> bool:
         """Scan one NPY member of an archive; return whether the opcode budget ran out in it.
 
         Its data is declared a pickle when its dtype holds objects, so a stream that does
-        not parse to its end is left unread, as a raw pickle file's would be.
+        not parse to its end is left unread, as a raw pickle file's would be. `limit` is
+        the bound `data` was cut at, when `cut` says it was and it is not the member bound.
         """
         try:
             header_start, header_end = npy_header_span(data)
@@ -4009,13 +4092,123 @@ class PickleOpcodeRule(ArtifactRule):
             return True
         if cut or scan.end in _UNFOLLOWED_ENDS:
             end = ParseEnd.RAN_OUT if cut else scan.end
-            report.unscanned(self._unfinished(report, end, name, _MEMBER_MAX_BYTES))
+            bound = _MEMBER_MAX_BYTES if limit is None else limit
+            report.unscanned(self._unfinished(report, end, name, bound))
         elif scan.truncated and not scan.refs:
             report.unscanned(
                 f"{report.container} member is an array of Python objects whose data is "
                 f"not a pickle stream ({name}); not scanned"
             )
         return False
+
+    def _scan_keras_weights(
+        self, report: _FileReport, name: str, data: bytes, budget: _OpcodeBudget, *, cut: bool
+    ) -> bool:
+        """Scan the arrays of a `.keras` archive's npz weights; return whether the budget ran out.
+
+        Keras opens this member with `np.load(..., allow_pickle=True)`, which unpickles an
+        array of Python objects whatever Keras' safe mode says, so the arrays' pickles are
+        judged as any other's. An npz that cannot be listed or read is reported unscanned.
+        """
+        if cut:
+            report.unscanned(
+                f"{report.container} member is an .npz larger than {_MEMBER_MAX_BYTES} bytes "
+                f"({name}); not scanned"
+            )
+            return False
+        handle = io.BytesIO(data)
+        try:
+            refusal = zip_listing_refusal(
+                handle,
+                max_entries=_ARCHIVE_MAX_ENTRIES,
+                max_directory_bytes=_ZIP_DIRECTORY_MAX_BYTES,
+            )
+            if refusal is not None:
+                report.unscanned(
+                    f"{report.container} member is an .npz this scanner refuses to list "
+                    f"({name}: {refusal}); not scanned"
+                )
+                return False
+            with zipfile.ZipFile(handle) as weights:
+                declared = declared_directory_start(handle)
+                if declared != weights.start_dir:
+                    report.unscanned(
+                        f"{report.container} member is an .npz zip readers would disagree on "
+                        f"({name}): its central directory is read at byte {weights.start_dir}, "
+                        "while its end record declares "
+                        f"{'no readable offset' if declared is None else f'byte {declared}'}; "
+                        "not scanned"
+                    )
+                    return False
+                return self._scan_npz_arrays(report, name, weights, budget)
+        except _ZIP_ERRORS as error:
+            report.unscanned(
+                f"{report.container} member is no .npz this scanner reads "
+                f"({name}: {type(error).__name__}); not scanned"
+            )
+            return False
+
+    def _scan_npz_arrays(
+        self, report: _FileReport, name: str, weights: zipfile.ZipFile, budget: _OpcodeBudget
+    ) -> bool:
+        """Scan each NPY member of the npz open as `weights`; return whether the budget ran out.
+
+        `np.load` returns a member that is no NPY file as its bytes, so only NPY members are
+        read on. What the members decompress to is bounded in total, and spent from the
+        archive's bound on decompressed bytes: an npz is a zip, so a small one may inflate
+        without end. A member compressed otherwise than `np.savez` writes is never opened,
+        since `zipfile` decompresses bzip2 and LZMA without bounding what a read returns.
+        """
+        members = weights.infolist()
+        foreign = [info for info in members if info.compress_type not in _SAVED_METHODS]
+        if foreign:
+            report.unscanned(
+                f"{report.container} member is an .npz holding {len(foreign)} member(s) "
+                "compressed in a form `np.savez` never writes, which this scanner does not "
+                f"decompress ({name}/{foreign[0].orig_filename} first); not scanned"
+            )
+        room = max(0, min(_MEMBER_MAX_BYTES, _MAX_PICKLE_BYTES - budget.inflated))
+        left = room
+        for info in members:
+            if info.compress_type not in _SAVED_METHODS:
+                continue
+            inner = f"{name}/{info.orig_filename}"
+            # `zipfile` inflates up to one read block to serve even a short read of a
+            # deflated member.
+            if left < _PEEK_HEAD_BYTES:
+                report.unscanned(self._npz_over_bound(report, name, inner, room))
+                return False
+            left -= _PEEK_HEAD_BYTES
+            budget.inflated += _PEEK_HEAD_BYTES
+            try:
+                with weights.open(info) as member:
+                    head = member.read(len(NPY_MAGIC))
+                    if head != NPY_MAGIC:
+                        continue
+                    rest = member.read(left + 1)  # +1 byte reveals a cut member
+            except _ZIP_ERRORS:
+                # One member `np.load` cannot read leaves every other one loadable.
+                report.unscanned(
+                    f"{report.container} member could not be read ({inner}); not scanned"
+                )
+                continue
+            over = len(rest) > left
+            rest = rest[:left]
+            left -= len(rest)
+            budget.inflated += len(rest)
+            if self._scan_npy_member(report, inner, head + rest, budget, cut=over, limit=room):
+                return True
+            if over:
+                report.unscanned(self._npz_over_bound(report, name, inner, room))
+                return False
+        return False
+
+    def _npz_over_bound(self, report: _FileReport, name: str, inner: str, room: int) -> str:
+        """Say why an npz's members from `inner` on were not read: they inflate past `room`."""
+        return (
+            f"{report.container} member is an .npz whose members decompress to more than "
+            f"{room} bytes ({name}); {inner} and the members after it not scanned"
+        )
 
     def _over_budget(self, report: _FileReport, budget: _OpcodeBudget, name: str) -> str:
         return (

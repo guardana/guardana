@@ -139,6 +139,13 @@ again. `grade` sends nothing to the collector.
 
 The secret scan and the MCP manifest scan report a text or JSON file over the 16 MiB read bound as unverified, not as a coverage gap.
 
+### A Keras scan can pass with unread members
+
+A profile that runs `keras_lambda` without `pickle_opcode` can count a `.keras` as examined
+after reading `config.json` and still end clean. The other members, including the root
+`model.weights.npz`, stay unread with no coverage shortfall. Keep both rules in profiles that
+scan Keras models.
+
 ### Protocol coverage is narrow on purpose
 
 MCP is spoken in `2026-07-28` and `2025-11-25`; a server answering in an older revision is

@@ -302,7 +302,7 @@ and in CI. A format name (`tflite`) is not a path and stays as it is.
 | a compressed pickle, checkpoint or array (`.pkl`, `.pickle` or `.joblib` followed by `.gz`, `.gzip`, `.z`, `.xz`, `.bz2` or `.lzma`; `.joblib.lz4`; `.pt.gz`; `.pth.gz`; `.ckpt.gz`; `.npy.gz`, read as an NPY array when it decompresses to one) | `guardana.supply_chain.pickle_opcode` |
 | a `.dat`, or a file with no suffix, whose first bytes are a pickle stream (listed as a model if it opens with a protocol 2 to 5 `PROTO` header or has no `PROTO` header and imports a callable with `GLOBAL` or `INST` within the first 64 KiB. Other pickles without `PROTO` are read without being listed); a `.dat.gz` or `.dat` with another codec above, or a file named only by a codec (`clf.gz`, as `joblib.dump` writes it, or `.gzip`, `.z`, `.xz`, `.bz2`, `.lzma`, `.lz4`), read when it decompresses to a pickle | `guardana.supply_chain.pickle_opcode` |
 | `.onnx` | `guardana.supply_chain.onnx_graph` |
-| `.keras`, `.h5`, `.hdf5`; a `.bin`, `.model`, `.hdf`, `.weights` or `.tf` that holds the HDF5 signature at its start or after a userblock; a file with no suffix that holds it in its first 64 KiB; a `config.json` beside `metadata.json`, `model.weights.h5` or `model.weights.npz` (an unzipped Keras model directory); a tf_keras SavedModel's `keras_metadata.pb` | `guardana.supply_chain.keras_lambda` |
+| `.keras`, `.h5`, `.hdf5`; a `.bin`, `.model`, `.hdf`, `.weights` or `.tf` that holds the HDF5 signature at its start or after a userblock; a file with no suffix that holds it in its first 64 KiB; a `config.json` beside `metadata.json`, `model.weights.h5` or `model.weights.npz` (an unzipped Keras model directory); a tf_keras SavedModel's `keras_metadata.pb` | `guardana.supply_chain.keras_lambda`, and `guardana.supply_chain.pickle_opcode` for the members of a `.keras` |
 | `.gguf` | `guardana.supply_chain.chat_template` |
 | `.safetensors`, `.pmml` | `guardana.supply_chain.model_format` |
 | `saved_model.pb`, `saved_model.pbtxt` (the text form TensorFlow loads when there is no `.pb`; its `op` values are decoded as protobuf decodes them, and one that cannot be decoded is a shortfall) | `guardana.supply_chain.saved_model_ops` |
@@ -339,10 +339,9 @@ start and after a userblock of 512, 1024, 2048 bytes and so on, up to the end of
 and in a file with no suffix up to the end of its first 64 KiB. The
 model config is read from the first 16 MiB, so a file whose signature or config lies past
 that, or a `.keras` whose `config.json` is longer, is reported as not scanned rather than
-clean, also when a Lambda layer was found in the part read. An `.h5` or `.hdf5` file that
-fits in the first 16 MiB and holds the signature at none of those positions is reported as not
-scanned, as an unreadable `.keras` archive is; a Lambda marker in it is a `high` finding, and
-a Git LFS pointer is reported with its LFS reason. A `.h5`, `.hdf5`, `.hdf`, `.weights` or
+clean, also when a Lambda layer was found in the part read. For an `.h5` or `.hdf5` file that fits in the first 16 MiB and holds the signature at none of those positions, a Lambda marker is reported as a `high` finding instead of the missing-signature reason, a Git LFS pointer is reported as not scanned with its LFS reason, and other files are reported as not scanned.
+An unreadable `.keras` archive, a Keras directory's `config.json` that does not parse, or a config nested too deeply to walk is reported as not scanned beside any `high` finding for a Lambda marker in its raw bytes, so a waiver of that finding does not hide the coverage shortfall.
+A `.hdf`, `.weights` or `.tf` file that cannot be opened is reported as not scanned with the reason "file could not be read", as an `.h5` file is. A `.h5`, `.hdf5`, `.hdf`, `.weights` or
 `.tf` file whose first bytes are a pickle `PROTO` opcode (`0x80` followed by a protocol byte
 from `0` to `5`) is also reported as not scanned, with the reason "begins with a pickle stream,
 which a pickle loader reads whatever follows it", even when an HDF5 signature follows in a
@@ -354,7 +353,8 @@ not decompress, or that still read as a pickle where they end, is reported as no
 the reason "begins with bytes a loader that opens files by content reads as a pickle stream,
 an array or an archive, whatever follows them". Either reason is reported beside a `high`
 finding for a Lambda marker in the file, and beside the missing-signature reason, so a waiver
-of the other finding does not hide it. An HDF5 model saved with no
+of the other finding does not hide it.
+A `.keras` file that starts with neither a zip local file header nor the end record of an empty zip archive is checked the same way and reported as not scanned with the same two reasons where applicable. `zipfile` finds the archive from its end, so Keras can read the config while a loader that opens files by content reads the leading bytes. An HDF5 model saved with no
 suffix behind a userblock that ends past its first 64 KiB is neither listed nor read. An
 HDF5 file holding a fractal heap stored compressed, where an attribute such as the model
 config is kept as bytes no search can read, is reported as not scanned. A `TFOpLambda` or
@@ -409,6 +409,35 @@ limit produces a coverage shortfall. A `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `
 or `.txz` is decompressed as `tar` decompresses it, as gzip, bz2 or xz by its first bytes and
 across streams written back to back, in memory and never to disk, and its members are read under
 the same bounds as those of a plain `.tar`.
+
+`pickle_opcode` lists `.keras` members from the zip central directory and applies the same
+bounds as for a plain `.zip`. It also walks local headers for a `.zip`, a file with no suffix or
+a zip named as a tar. For a `.keras`, it uses only the central directory to list members. The
+rule reads any bytes before the zip data as the stream `torch.load` or `pickle.load` would read.
+If a `.keras` does not start as a zip, the rule reads it from the start by content, as it does
+for a file with no suffix, whether or not zip data follows. A raw pickle saved as `model.keras`
+produces a finding. The rule excludes `config.json`, `model.weights.h5` and `model.weights.npz`
+from reports of unread models. Keras 3 releases earlier than 3.9 use `np.load(...,
+allow_pickle=True)` on the root `model.weights.npz` when `model.weights.h5` is absent,
+regardless of `safe_mode`. When that root member starts as a zip, the rule decompresses each NPY
+member and checks each object array for its pickle stream. Numeric arrays cannot hold a pickle,
+but their decompressed bytes count toward the bounds. The rule skips members that are not NPY
+files because `np.load` returns them as raw bytes. If `model.weights.npz` is itself an NPY array
+or a pickle stream, the rule reads it as one. The rule reports an npz as not scanned if it
+exceeds 64 MiB, if the rule cannot list or read it, or if its end records disagree on where the
+central directory starts and zip readers would resolve the disagreement differently. The rule
+reports unreadable members and continues reading the others. It leaves unopened any `.keras` or
+npz member that uses a compression method other than stored or deflate; Keras and `np.savez`
+write stored members and `np.savez_compressed` writes deflate. It reports those members as not
+scanned in one result per archive with their count and the first member's name. These methods
+include bzip2 and LZMA, which `zipfile` can decompress without bounding the bytes returned by a
+single read, and Zstandard. The rule reports arrays as not scanned starting with the array that
+takes total decompressed npz bytes past 64 MiB or past the remaining portion of the archive's
+512 MiB bound, whichever is lower. Only `keras_lambda` counts a `.keras` as examined by reading
+its config. A profile that omits `keras_lambda` reports the file as an unexamined component. A
+profile that runs `keras_lambda` but omits `pickle_opcode` can count the file as examined and
+end clean, with the other members, including the root `model.weights.npz`, unread and no
+coverage shortfall. Keep both rules in a profile that scans Keras models.
 
 Under names judged by content, the rule reads on for a pickle of any protocol, a stream still
 parsing as a pickle at the end of the block, an array or an archive. Under archive names, it
@@ -504,10 +533,14 @@ stream, a described member's stream decoding to other bytes than its entry decla
 stops at the declared size, a streaming reader writes every byte), a decoding failure, or encryption, another compression method or an LZMA stream without
 an end marker, which the scanner cannot decode to find an end, is a coverage shortfall. So is exceeding the decompression bound (32 bytes for each byte of the file, and at
 least 64 MiB) or matching more than 100,000 data descriptor signatures while finding the ends.
-Zips named as models are read by their central directory. In any zip the rule reads, a deflate, bzip2 or LZMA member read whole is a coverage shortfall if its stream decodes to more or different bytes than its entry declares. `zipfile` stops at the declared size, while `unzip` and other unpacking tools write every decoded byte. A zip member compressed with zstd
-(method 93), which `zipfile` decodes from Python 3.14 on, is a coverage shortfall on every Python
-version, so the verdict does not depend on the one that runs the scan; this holds for the Keras
-rule's `config.json` too.
+Zips named as models are read by their central directory. In any zip the rule reads, a deflate,
+bzip2 or LZMA member read whole is a coverage shortfall if its stream decodes to more or
+different bytes than its entry declares. `zipfile` stops at the declared size, while `unzip` and
+other unpacking tools write every decoded byte. A zip member compressed with zstd (method 93),
+which `zipfile` decodes from Python 3.14 on, is a coverage shortfall on every Python version, so
+the verdict is the same on every version. `keras_lambda` reports `config.json` as not scanned
+and leaves it unopened if it uses any compression method other than stored or deflate; Keras
+writes stored members.
 When central-directory entries of a zip share a local header, `pickle_opcode` reports them as
 unread without opening them and reads the other entries. This coverage shortfall does not depend
 on the Python version.
