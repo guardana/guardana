@@ -1,14 +1,21 @@
+import io
 import json
 import os
+import zipfile
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from typing import IO, BinaryIO
 
 import pytest
+from guardana.core.formats import content, find_hdf5_signature
+from guardana.core.formats.content import HEAD_MAX_BYTES
 from guardana.core.report import Finding, ShortfallKind
 from guardana.core.rule import RuleContext
 from guardana.core.severity import Severity
 from guardana.core.target import ArtifactTarget, EndpointTarget
 from guardana.core.testing import RefusingTransport, build_gguf
-from guardana.rules.supply_chain import _reading, chat_template
+from guardana.rules.supply_chain import _reading, _zip, chat_template
 from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES
 from guardana.rules.supply_chain.chat_template import ChatTemplateRule
 from guardana.rules.supply_chain.model_format import ModelFormatRule
@@ -422,7 +429,14 @@ def test_a_template_key_loaders_resolve_differently_is_reported_unread(
     assert _unread(tmp_path) == [str(tmp_path / "m.gguf")]
 
 
-_CONTENT_NAMES = ("model.dat", "llm.model", "weights.sav", "weights.p", "sha256-0123abcd")
+_CONTENT_NAMES = (
+    "model.bin",
+    "model.dat",
+    "llm.model",
+    "weights.sav",
+    "weights.p",
+    "sha256-0123abcd",
+)
 
 
 @pytest.mark.parametrize("name", _CONTENT_NAMES)
@@ -447,6 +461,19 @@ def test_a_plain_gguf_under_a_name_judged_by_content_is_examined_and_clean(
     assert str(tmp_path / name) in ctx.examined_paths()
 
 
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_an_unreadable_gguf_under_a_name_judged_by_content_is_unscanned(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).write_bytes(build_gguf({_KEY: _PAYLOAD})[:-8])
+
+    findings = _run(tmp_path)
+
+    assert [f.severity for f in findings] == [Severity.LOW]
+    assert "not scanned" in findings[0].evidence.summary
+    assert _unread(tmp_path) == [str(tmp_path / name)]
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [
@@ -454,6 +481,8 @@ def test_a_plain_gguf_under_a_name_judged_by_content_is_examined_and_clean(
         pytest.param("README", b"a model card\n", id="text"),
         pytest.param("notes.model", b"GGU", id="short of the magic"),
         pytest.param("empty.sav", b"", id="empty"),
+        pytest.param("firmware.bin", b"\x7fELF" + bytes(range(256)), id="firmware"),
+        pytest.param("weights.bin", b"\x80\x02K\x00.", id="pickle under bin"),
     ],
 )
 def test_a_name_judged_by_content_that_is_no_gguf_is_left_alone(
@@ -466,8 +495,9 @@ def test_a_name_judged_by_content_that_is_no_gguf_is_left_alone(
     assert ctx.examined_paths() == frozenset()
 
 
+@pytest.mark.parametrize("suffix", ["", ".bin"])
 def test_each_name_judged_by_content_costs_one_bounded_read_of_its_head(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:
     reads: list[int] = []
     real = _reading.read_bytes_bounded
@@ -479,7 +509,104 @@ def test_each_name_judged_by_content_costs_one_bounded_read_of_its_head(
     monkeypatch.setattr(chat_template, "read_bytes_bounded", counting)
     files = 200
     for index in range(files):
-        (tmp_path / f"blob{index}").write_bytes(b"\x7fELF" + bytes(4096))
+        (tmp_path / f"blob{index}{suffix}").write_bytes(b"\x7fELF" + bytes(4096))
 
     assert _run(tmp_path) == []
     assert reads == [len(b"GGUF")] * files
+
+
+def _gguf_then_zip(template: str, trailing: int = 0) -> bytes:
+    """A GGUF with a zip appended, which zip readers find by its end record."""
+    buffer = io.BytesIO(build_gguf({_KEY: template}))
+    buffer.seek(0, io.SEEK_END)
+    with zipfile.ZipFile(buffer, "a") as archive:
+        archive.writestr("archive/data.pkl", b"\x80\x02K\x01.")
+    return buffer.getvalue() + b" " * trailing
+
+
+def _gguf_then_hdf5(template: str, userblock: int) -> bytes:
+    """A GGUF the HDF5 library also opens, its signature after `userblock` bytes."""
+    return build_gguf({_KEY: template}).ljust(userblock, b"\x00") + b"\x89HDF\r\n\x1a\n" + bytes(64)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(_gguf_then_zip, id="a zip"),
+        pytest.param(partial(_gguf_then_zip, trailing=69_000), id="a zip past zipfile's window"),
+        pytest.param(partial(_gguf_then_hdf5, userblock=512), id="HDF5 after a userblock"),
+        pytest.param(partial(_gguf_then_hdf5, userblock=128 * 1024), id="HDF5 past the head"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("template", "severities"),
+    [(_PAYLOAD, [Severity.CRITICAL]), ("{{ messages }}", [])],
+    ids=["gadget", "clean"],
+)
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_a_gguf_judged_by_content_that_also_opens_otherwise_is_read_but_not_cleared(
+    tmp_path: Path,
+    name: str,
+    template: str,
+    severities: list[Severity],
+    build: Callable[[str], bytes],
+) -> None:
+    (tmp_path / name).write_bytes(build(template))
+    ctx = RuleContext()
+
+    findings = list(ChatTemplateRule().run(ArtifactTarget(tmp_path), ctx))
+
+    assert [f.severity for f in findings] == severities
+    assert ctx.examined_paths() == frozenset()
+
+
+def _zip_then(trailing: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("a", b"x")
+    return buffer.getvalue() + b" " * trailing
+
+
+@pytest.mark.parametrize(
+    ("trailing", "found"),
+    [(0, True), (65_536, True), (69_562, True), (69_633, False)],
+    ids=["at the end", "where zipfile looks last", "where miniz looks last", "past the search"],
+)
+def test_an_end_record_counts_as_far_from_the_end_as_a_zip_reader_looks(
+    trailing: int, found: bool
+) -> None:
+    assert _zip.holds_end_record(io.BytesIO(_zip_then(trailing))) is found
+
+
+def test_only_a_gguf_judged_by_content_is_checked_for_other_forms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    heads: list[int] = []
+    probes: list[int | None] = []
+    ends: list[bool] = []
+    real_reads, real_end = content.loader_reads, _zip.holds_end_record
+
+    def counting_reads(head: bytes, *, cut: bool) -> bool | None:
+        heads.append(len(head))
+        return real_reads(head, cut=cut)
+
+    def counting_probe(handle: BinaryIO, size: int) -> int | None:
+        probes.append(find_hdf5_signature(handle, size))
+        return probes[-1]
+
+    def counting_end(handle: IO[bytes]) -> bool:
+        ends.append(real_end(handle))
+        return ends[-1]
+
+    monkeypatch.setattr(chat_template, "loader_reads", counting_reads)
+    monkeypatch.setattr(chat_template, "find_hdf5_signature", counting_probe)
+    monkeypatch.setattr(chat_template, "holds_end_record", counting_end)
+    gguf = build_gguf({_KEY: "{{ messages }}"}) + bytes(2 * HEAD_MAX_BYTES)
+    (tmp_path / "model.bin").write_bytes(gguf)
+    (tmp_path / "model.gguf").write_bytes(gguf)
+    (tmp_path / "firmware.bin").write_bytes(b"\x7fELF" + bytes(4096))
+
+    assert _run(tmp_path) == []
+    assert heads == [HEAD_MAX_BYTES]
+    assert probes == [None]
+    assert ends == [False]

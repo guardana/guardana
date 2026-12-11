@@ -1,8 +1,10 @@
+import io
 import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from guardana.core.formats import FormatError, read_gguf_metadata
+from guardana.core.formats import FormatError, find_hdf5_signature, read_gguf_metadata
+from guardana.core.formats.content import HEAD_MAX_BYTES, loader_reads
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -25,10 +27,12 @@ from guardana.rules.supply_chain._jinja_gadgets import Gadget, jinja_gadgets
 from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
 from guardana.rules.supply_chain._reading import (
     MAX_SCAN_BYTES,
+    open_regular,
     read_bytes_bounded,
     read_model,
     read_text_prefix,
 )
+from guardana.rules.supply_chain._zip import holds_end_record
 
 _RULE_ID = "guardana.supply_chain.chat_template"
 _UNSCANNED_TITLE = "Chat template not scanned"
@@ -43,7 +47,7 @@ _GGUF_TEMPLATE_KEY = "tokenizer.chat_template"
 _GGUF_MAGIC = b"GGUF"
 # Names the inventory lists as a GGUF model by their first bytes: llama.cpp opens a GGUF by
 # its header, not its name, so such a file carries the template a `.gguf` does.
-_GGUF_SNIFFED_SUFFIXES = (".sav", ".p", ".model", ".dat", "")
+_GGUF_SNIFFED_SUFFIXES = (".bin", ".sav", ".p", ".model", ".dat", "")
 _CONFIG_NAMES = frozenset({"tokenizer_config.json", "chat_template.json", "processor_config.json"})
 _CONFIG_KEY = "chat_template"
 _TEMPLATE_STEM = "chat_template"
@@ -112,7 +116,8 @@ class ChatTemplateRule(ArtifactRule):
         """Scan every carrier of a chat template: GGUF metadata, tokenizer config, `.jinja`.
 
         GGUF metadata is read from a `.gguf` and from a name judged by content that starts
-        with the GGUF magic. A `.jinja` counts when it is named `chat_template*` or sits in
+        with the GGUF magic; such a name counts as examined only when nothing else in the file
+        opens. A `.jinja` counts when it is named `chat_template*` or sits in
         `additional_chat_templates/`, where transformers finds its named templates.
         """
         if not isinstance(target, FileReader):
@@ -123,7 +128,8 @@ class ChatTemplateRule(ArtifactRule):
         for path in target.iter_files(_GGUF_SNIFFED_SUFFIXES):
             if _starts_as_gguf(path):
                 yield from self._scan_gguf(path, ctx)
-                ctx.examined(path)
+                if not _opens_otherwise(path):
+                    ctx.examined(path)
         for path in target.iter_files(_TEMPLATE_SUFFIXES):
             if _is_template_file(path):
                 yield from self._scan_template_file(path, ctx)
@@ -233,6 +239,24 @@ def _starts_as_gguf(path: Path) -> bool:
     """Whether `path` opens with the GGUF magic; one read of its first four bytes."""
     head = read_bytes_bounded(path, len(_GGUF_MAGIC))
     return head is not None and head[0] == _GGUF_MAGIC
+
+
+def _opens_otherwise(path: Path) -> bool:
+    """Whether a GGUF under a name judged by content may also open as something a loader runs.
+
+    That is a pickle or tar in its first bytes, HDF5 behind a userblock, or a zip found by its
+    end record. A run counts a file as examined whichever rule marks it, so such a file is
+    left for the rule that reads that form, or reported unread.
+    """
+    try:
+        with io.BufferedReader(open_regular(path)) as handle:
+            head = handle.read(HEAD_MAX_BYTES + 1)
+            if loader_reads(head[:HEAD_MAX_BYTES], cut=len(head) > HEAD_MAX_BYTES) is not False:
+                return True
+            size = handle.seek(0, io.SEEK_END)
+            return find_hdf5_signature(handle, size) is not None or holds_end_record(handle)
+    except OSError:
+        return True
 
 
 def _is_template_file(path: Path) -> bool:

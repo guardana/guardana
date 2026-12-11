@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pickle
+import struct
 import zipfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -120,7 +121,14 @@ def test_a_bin_that_is_no_model_is_neither_a_component_nor_a_finding(tmp_path: P
     assert result.coverage_shortfall == ()
 
 
-_CONTENT_NAMES = ["sha256-0123abcd", "model.dat", "llm.model", "weights.sav", "weights.p"]
+_CONTENT_NAMES = [
+    "model.bin",
+    "sha256-0123abcd",
+    "model.dat",
+    "llm.model",
+    "weights.sav",
+    "weights.p",
+]
 
 
 @pytest.mark.parametrize(
@@ -152,6 +160,112 @@ def test_a_template_stored_as_an_array_leaves_the_scan_undecided(tmp_path: Path,
 
     assert list(_unexamined(result)) == [str(tmp_path / name)]
     assert gate_outcome(result, Policy()) is GateOutcome.INDETERMINATE
+
+
+def _gguf_that_is_a_pickle(padding: int = 0) -> bytes:
+    """A GGUF with a clean template whose bytes also unpickle into a call.
+
+    `GGUF` opens a BINFLOAT and the `V` in the tensor count a UNICODE line that runs to the
+    newline in the template, after which the pickle imports and calls a function; `padding`
+    pushes that newline further in.
+    """
+    key = b"tokenizer.chat_template"
+    template = b"{{ messages }}" + b" " * padding + b"\ncposix\nspawnv\n(S'x'\ntR."
+    return (
+        b"GGUF"
+        + struct.pack("<I", 3)
+        + bytes([0, ord("V"), 0, 0, 0, 0, 0, 0])
+        + struct.pack("<Q", 1)
+        + struct.pack("<Q", len(key))
+        + key
+        + struct.pack("<I", 8)
+        + struct.pack("<Q", len(template))
+        + template
+    )
+
+
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_a_gguf_whose_bytes_are_also_a_pickle_still_fails(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).write_bytes(_gguf_that_is_a_pickle())
+
+    result = _scan(tmp_path)
+
+    assert gate_outcome(result, Policy()) is GateOutcome.FAIL
+    assert {f.rule_id for f in result.findings} == {"guardana.supply_chain.pickle_opcode"}
+
+
+_WITHOUT_THE_PICKLE_RULE = Profile(
+    name="t", policy=Policy(exclude=("guardana.supply_chain.pickle_opcode",))
+)
+
+
+@pytest.mark.parametrize("padding", [0, 70_000], ids=["in its head", "past its head"])
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_a_profile_without_the_pickle_rule_does_not_pass_a_gguf_that_is_also_a_pickle(
+    tmp_path: Path, name: str, padding: int
+) -> None:
+    (tmp_path / name).write_bytes(_gguf_that_is_a_pickle(padding))
+
+    result = _scan(tmp_path, _WITHOUT_THE_PICKLE_RULE)
+
+    unexamined = _unexamined(result)
+    assert list(unexamined) == ["gguf"]
+    assert str(tmp_path / name) in unexamined["gguf"]
+    assert gate_outcome(result, _WITHOUT_THE_PICKLE_RULE.policy) is GateOutcome.INDETERMINATE
+
+
+_HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
+_LAMBDA_LAYER = b'{"class_name": "Lambda", "config": {"function": ["4wEAAAAAAAAA", null, null]}}'
+_NAMES_KERAS_READS_AS_HDF5 = ["model.bin", "llm.model", "sha256-0123abcd"]
+
+
+def _gguf_that_is_also_hdf5(template: str, body: bytes) -> bytes:
+    """A GGUF the HDF5 library also opens: its signature and `body` follow a userblock."""
+    gguf = build_gguf({"tokenizer.chat_template": template})
+    return gguf.ljust(512, b"\x00") + _HDF5_SIGNATURE + bytes(64) + body
+
+
+@pytest.mark.parametrize(
+    ("body", "rules"),
+    [
+        (b'{"class_name": "Dense"}', {"guardana.supply_chain.chat_template"}),
+        (
+            _LAMBDA_LAYER,
+            {"guardana.supply_chain.chat_template", "guardana.supply_chain.keras_lambda"},
+        ),
+    ],
+    ids=["clean HDF5", "HDF5 with a Lambda"],
+)
+@pytest.mark.parametrize("name", _NAMES_KERAS_READS_AS_HDF5)
+def test_a_gguf_that_is_also_hdf5_is_judged_as_both(
+    tmp_path: Path, name: str, body: bytes, rules: set[str]
+) -> None:
+    gadget = "{{ lipsum.__globals__['os'].popen('id') }}"
+    (tmp_path / name).write_bytes(_gguf_that_is_also_hdf5(gadget, body))
+
+    result = _scan(tmp_path)
+
+    assert {f.rule_id for f in result.findings} == rules
+    assert gate_outcome(result, Policy()) is GateOutcome.FAIL
+
+
+_WITHOUT_THE_KERAS_RULE = Profile(
+    name="t", policy=Policy(exclude=("guardana.supply_chain.keras_lambda",))
+)
+
+
+@pytest.mark.parametrize("name", _NAMES_KERAS_READS_AS_HDF5)
+def test_a_profile_without_the_keras_rule_does_not_pass_a_gguf_that_is_also_hdf5(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).write_bytes(_gguf_that_is_also_hdf5("{{ messages }}", _LAMBDA_LAYER))
+
+    result = _scan(tmp_path, _WITHOUT_THE_KERAS_RULE)
+
+    unexamined = _unexamined(result)
+    assert list(unexamined) == ["gguf"]
+    assert str(tmp_path / name) in unexamined["gguf"]
+    assert gate_outcome(result, _WITHOUT_THE_KERAS_RULE.policy) is GateOutcome.INDETERMINATE
 
 
 def test_a_profile_that_leaves_out_the_pickle_rule_does_not_pass_over_a_pickle(
