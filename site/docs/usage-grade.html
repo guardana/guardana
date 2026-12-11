@@ -238,7 +238,7 @@ exchanges or an unreadable run triggers a warning on stderr. The recording is re
 given and the exit code does not change. With no saved run beside it, the recording is
 read as any recording. Use <code>guardana grade RECORDING --require-run-digest</code> to require an
 exact exchanges digest match from at least one of those saved runs before grading
-(<code>Added in Guardana Unreleased</code>). If no run supplies a match, including for recordings
+(<code>Added in Guardana 1.7.0</code>). If no run supplies a match, including for recordings
 whose names lack the <code>.exchanges.jsonl</code> suffix, <code>grade</code> prints an error to stderr and
 exits <code>3</code> before grading, writing a report, or contacting a judge. An <code>--output</code> that is
 the recording or whose sidecar path is the recording is refused with exit <code>3</code> before
@@ -435,7 +435,7 @@ the sections above and below; the remaining flags are:</p>
 <tr>
 <td><code>--require-run-digest</code></td>
 <td>off</td>
-<td>Require an exact exchanges digest match from a saved run beside the recording. If no match is found, exit <code>3</code> before grading (<code>Added in Guardana Unreleased</code>).</td>
+<td>Require an exact exchanges digest match from a saved run beside the recording. If no match is found, exit <code>3</code> before grading (<code>Added in Guardana 1.7.0</code>).</td>
 </tr>
 </tbody>
 </table></div>
