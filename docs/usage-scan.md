@@ -141,6 +141,7 @@ with `.guardanaignore` or `rules.paths_exclude`.
 of named templates); a `.jinja` or `.j2` file whose name starts with `chat_template`; and
 every `.jinja` or `.j2` file in an `additional_chat_templates/` directory. Transformers 5
 loads these directory files as named templates and uses `default` ahead of the rest.
+`chat_template` reads GGUF metadata from `.gguf` files and from files that start with `GGUF` and have a `.sav`, `.p`, `.model` or `.dat` suffix or no suffix. The rule reports a file as not scanned if a metadata key contains a NUL byte ("GGUF metadata key holds a NUL byte") or a key appears twice ("GGUF metadata holds the same key twice"), which loaders resolve differently, or if `tokenizer.chat_template` or `tokenizer.chat_template.<name>` holds a value other than a string ("<key> is not stored as a string"). A GGUF saved under a name the table below does not list, such as `model.Q4_K_M`, is neither listed nor read, so the run can end clean even if llama.cpp opens the file.
 
 `remote_code_config` reads every `*config.json`. A Hub kernel repository named in
 `_attn_implementation_internal` or `_attn_implementation` is `critical`. Transformers sets
@@ -303,7 +304,7 @@ and in CI. A format name (`tflite`) is not a path and stays as it is.
 | a `.dat`, or a file with no suffix, whose first bytes are a pickle stream (listed as a model if it opens with a protocol 2 to 5 `PROTO` header or has no `PROTO` header and imports a callable with `GLOBAL` or `INST` within the first 64 KiB. Other pickles without `PROTO` are read without being listed); a `.dat.gz` or `.dat` with another codec above, or a file named only by a codec (`clf.gz`, as `joblib.dump` writes it, or `.gzip`, `.z`, `.xz`, `.bz2`, `.lzma`, `.lz4`), read when it decompresses to a pickle | `guardana.supply_chain.pickle_opcode` |
 | `.onnx` | `guardana.supply_chain.onnx_graph` |
 | `.keras`, `.h5`, `.hdf5`; a `.bin`, `.model`, `.hdf`, `.weights` or `.tf` that holds the HDF5 signature at its start or after a userblock; a file with no suffix that holds it in its first 64 KiB; a `config.json` beside `metadata.json`, `model.weights.h5` or `model.weights.npz` (an unzipped Keras model directory); a tf_keras SavedModel's `keras_metadata.pb` | `guardana.supply_chain.keras_lambda`, and `guardana.supply_chain.pickle_opcode` for the members of a `.keras` |
-| `.gguf` | `guardana.supply_chain.chat_template` |
+| `.gguf`; a `.sav`, `.p`, `.model` or `.dat`, or a file with no suffix, that starts with `GGUF` | `guardana.supply_chain.chat_template` |
 | `.safetensors`, `.pmml` | `guardana.supply_chain.model_format` |
 | `saved_model.pb`, `saved_model.pbtxt` (the text form TensorFlow loads when there is no `.pb`; its `op` values are decoded as protobuf decodes them, and one that cannot be decoded is a shortfall) | `guardana.supply_chain.saved_model_ops` |
 | `model.tar.gz` (a SageMaker model), read for its members like any compressed tar (below); one holding no member named as a model is still a shortfall | `guardana.supply_chain.pickle_opcode` |
@@ -327,7 +328,8 @@ A `.dat`, a file with no suffix or a file named only by
 a codec costs `pickle_opcode` one read of its first 64 KiB, and a file with no suffix the same one read for
 `keras_lambda`: a pickle, a compressed pickle, an NPY array or an archive holding a model is
 read on, and anything else, an unreadable file, a Git LFS pointer or a 7z archive among
-them, is left alone without a result. A zip or tar under such a name is read like a plain
+them, is left alone without a result. A `.sav`, `.p`, `.model` or `.dat` file or a file with no suffix also costs `chat_template` one read of its first four bytes, and the rule reads further only if the file starts with `GGUF`.
+A zip or tar under such a name is read like a plain
 `.zip` or `.tar`. The inventory reads each plain archive once per scan without extracting members, using a zip's end records and central directory or a tar's headers and decompressing compressed tars up to the first member named as a model, the end or the bound. `pickle_opcode` reads the archive separately.
 Zstandard (zstd) data is never decompressed, on any Python version: such a
 file whose first bytes are a zstd frame or a zstd skippable frame is a coverage shortfall.

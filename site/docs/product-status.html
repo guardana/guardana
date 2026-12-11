@@ -460,6 +460,8 @@ with no suffix; saved under another name, such as <code>model.txt</code>, it is 
 run can end clean. A <code>.package</code> inside another zip or tar is reported unread as a nested
 archive (exit <code>2</code>, unless another finding fails the run's policy). Save packages as
 <code>.package</code>, or scan the directory a package unpacks to.</p>
+<h3 id="a-gguf-model-saved-under-another-name-is-not-read">A GGUF model saved under another name is not read</h3>
+<p>llama.cpp opens a GGUF model by its header regardless of filename. Guardana reads <code>.gguf</code> files and files that start with <code>GGUF</code> and have a <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> suffix or no suffix; a <code>.bin</code> that starts like GGUF is listed but not read, so the run ends with a coverage shortfall. A GGUF saved under any other name, such as <code>model.Q4_K_M</code> or <code>Meta-Llama-3.1-8B-Instruct</code>, is neither listed nor read, so the run can end clean. Save GGUF models as <code>.gguf</code>.</p>
 <h3 id="monitor-is-scheduled-not-passive"><code>monitor</code> is scheduled, not passive</h3>
 <p>It re-runs checks on an interval. It does not observe production traffic, cannot
 see what your real users are doing, and is not an inline control. Watching live

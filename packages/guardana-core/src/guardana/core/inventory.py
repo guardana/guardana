@@ -113,13 +113,18 @@ when its first bytes say which model container it is; one that says nothing is n
 listed."""
 _PICKLE = "pickle"
 _PICKLE_SIGNATURES = tuple(entry for entry in _BIN_SIGNATURES if entry[1] == _PICKLE)
+# llama.cpp opens a GGUF by its header whatever the file is called, and a name judged by
+# content says nothing about which of the two it holds.
+_CONTENT_SIGNATURES = _PICKLE_SIGNATURES + tuple(
+    entry for entry in _BIN_SIGNATURES if entry[1] == "gguf"
+)
 _SNIFFED_SUFFIXES: dict[str, tuple[tuple[bytes, str], ...]] = {
     _BIN_SUFFIX: _BIN_SIGNATURES,
-    ".sav": _PICKLE_SIGNATURES,
-    ".p": _PICKLE_SIGNATURES,
-    ".model": _PICKLE_SIGNATURES,
-    ".dat": _PICKLE_SIGNATURES,
-    "": _PICKLE_SIGNATURES,
+    ".sav": _CONTENT_SIGNATURES,
+    ".p": _CONTENT_SIGNATURES,
+    ".model": _CONTENT_SIGNATURES,
+    ".dat": _CONTENT_SIGNATURES,
+    "": _CONTENT_SIGNATURES,
     ".hdf": (),
     ".weights": (),
     ".tf": (),

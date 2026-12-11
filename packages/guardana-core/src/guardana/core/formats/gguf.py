@@ -102,6 +102,14 @@ def _read_metadata(handle: BinaryIO, limits: Limits) -> GgufMetadata:
     entries: dict[str, GgufValue] = {}
     for _ in range(entry_count):
         key = _string(handle, limits)
+        if "\x00" in key:
+            # A C reader ends a key at its first NUL byte, so such a key can stand in for
+            # the key its leading bytes spell.
+            raise FormatError("GGUF metadata key holds a NUL byte")
+        if key in entries:
+            # Readers disagree on which of two equal keys counts: some keep the first,
+            # this map would keep the last.
+            raise FormatError("GGUF metadata holds the same key twice")
         entries[key] = _value(handle, _value_type(handle), limits, depth=0)
         _check_budget(handle, limits)
     return GgufMetadata(

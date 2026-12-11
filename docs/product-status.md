@@ -258,6 +258,10 @@ run can end clean. A `.package` inside another zip or tar is reported unread as 
 archive (exit `2`, unless another finding fails the run's policy). Save packages as
 `.package`, or scan the directory a package unpacks to.
 
+### A GGUF model saved under another name is not read
+
+llama.cpp opens a GGUF model by its header regardless of filename. Guardana reads `.gguf` files and files that start with `GGUF` and have a `.sav`, `.p`, `.model` or `.dat` suffix or no suffix; a `.bin` that starts like GGUF is listed but not read, so the run ends with a coverage shortfall. A GGUF saved under any other name, such as `model.Q4_K_M` or `Meta-Llama-3.1-8B-Instruct`, is neither listed nor read, so the run can end clean. Save GGUF models as `.gguf`.
+
 ### `monitor` is scheduled, not passive
 
 It re-runs checks on an interval. It does not observe production traffic, cannot

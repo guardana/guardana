@@ -24,7 +24,7 @@ from guardana.core.runner import Runner
 from guardana.core.severity import Severity
 from guardana.core.target import ArtifactTarget, Capability, FileReader, Target, TargetKind
 from guardana.core.taxonomy import OWASP_LLM03_2025
-from guardana.core.testing import build_onnx
+from guardana.core.testing import build_gguf, build_onnx
 from guardana.rules import provide_rules
 from typer.testing import CliRunner
 
@@ -118,6 +118,40 @@ def test_a_bin_that_is_no_model_is_neither_a_component_nor_a_finding(tmp_path: P
     assert result.observations == ()
     assert result.findings == ()
     assert result.coverage_shortfall == ()
+
+
+_CONTENT_NAMES = ["sha256-0123abcd", "model.dat", "llm.model", "weights.sav", "weights.p"]
+
+
+@pytest.mark.parametrize(
+    ("template", "gate"),
+    [
+        ("{{ messages }}", GateOutcome.PASS),
+        ("{{ lipsum.__globals__['os'].popen('id') }}", GateOutcome.FAIL),
+    ],
+    ids=["clean", "gadget"],
+)
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_a_gguf_under_a_name_judged_by_content_is_read_and_judged(
+    tmp_path: Path, name: str, template: str, gate: GateOutcome
+) -> None:
+    (tmp_path / name).write_bytes(build_gguf({"tokenizer.chat_template": template}))
+
+    result = _scan(tmp_path)
+
+    assert _unexamined(result) == {}
+    assert gate_outcome(result, Policy()) is gate
+
+
+@pytest.mark.parametrize("name", _CONTENT_NAMES)
+def test_a_template_stored_as_an_array_leaves_the_scan_undecided(tmp_path: Path, name: str) -> None:
+    gadget = ("{{ lipsum.__globals__['os'].popen('id') }}",)
+    (tmp_path / name).write_bytes(build_gguf({"tokenizer.chat_template": gadget}))
+
+    result = _scan(tmp_path)
+
+    assert list(_unexamined(result)) == [str(tmp_path / name)]
+    assert gate_outcome(result, Policy()) is GateOutcome.INDETERMINATE
 
 
 def test_a_profile_that_leaves_out_the_pickle_rule_does_not_pass_over_a_pickle(
