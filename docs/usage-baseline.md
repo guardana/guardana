@@ -30,8 +30,10 @@ waivers:
 
 **A generated baseline waives its findings as soon as a scan reads it and states
 that it is unreviewed.** Every waiver has placeholder text for its reason and
-approver. `scan` warns about each such waiver; `verify` fails for generated placeholders or a blank or whitespace-only reason or approver (v1: reason only). Gate on `guardana baseline verify` to require review. An unedited baseline lists findings somebody silenced in a
-hurry, and it should look like one.
+approver. `scan` warns about each such waiver; `verify` fails for generated
+placeholders or a blank or whitespace-only reason or approver (v1: reason only).
+Gate on `guardana baseline verify` to require review. An unedited baseline lists
+findings somebody silenced in a hurry, and it should look like one.
 
 ## Flags
 
@@ -41,7 +43,8 @@ hurry, and it should look like one.
 | Flag | Default | Meaning |
 |---|---|---|
 | `PATH` (positional) | — | Directory to scan; required unless `--target` is used |
-| `--file PATH` | `guardana-baseline.yaml` | The baseline to refresh (`update` only; `create` writes with `--output`) |
+| `--file PATH` | `guardana-baseline.yaml` | The baseline to refresh (`update` only) |
+| `--output PATH` | `guardana-baseline.yaml` | Where `create` writes the baseline (`create` only) |
 | `--profile PATH` | none (built-in default profile) | Path to a `guardana.yaml` policy file |
 | `--preset [ci\|pre-training\|monitor\|release]` | none | Named policy preset (mutually exclusive with `--profile`) — see [`profiles.md`](profiles.md#named-presets---preset) |
 | `--target SCHEME://LOCATOR` | none | Build a trusted installed artifact target for `create` or `update` |
@@ -84,13 +87,28 @@ looking complete; for `update`, it would delete every waiver as "fixed".
 
 ## `update` only removes, and only on a complete scan
 
-It drops waivers for findings confirmed absent and **never adds new ones**. On a path run, it lists a waiver as `kept: … unknown` if its rule did not run, its file exists but the run does not list it, or its directory is missing. On either kind of run, it preserves the waiver with its reason and approver and lists it as `kept: … unknown` if its rule reported its file as unverified, meaning the rule could not reach a verdict on that file. The same applies to a waiver with no location if its rule reported any file as unverified. Otherwise, on a `--target` run, it removes a waiver as fixed if its rule runs, its finding is absent, and the target lists its file, lists no files, or the waiver has no location. It reports `kept: … unknown` if the waiver names no rule, its rule did not run, or the run did not list its file. Only path runs remove waivers because their files were deleted.
-On a path run where the rule ran, a waiver whose file no longer exists under the scanned path and whose directory still does is removed and listed as `removed: <fingerprint> (<rule>) — <location> is no longer in the scanned tree`.
-Accepting a risk is a decision somebody makes; `create` is where that happens.
-An update that quietly widened a baseline would be the same failure as a gate that
-weakens itself.
+`update` drops waivers for findings confirmed absent. It never adds new waivers.
+Accepting a risk is a decision somebody makes in `create`. An update that quietly
+widened a baseline would be the same failure as a gate that weakens itself.
 
-It also **refuses to touch the file** when the scan behind it was incomplete — a
+A waiver is removed as **fixed** only when its rule ran, the finding is absent, and
+the run confirms the file is gone or clean:
+
+- On a `--target` run, the target lists the waiver's file, lists no files at all,
+  or the waiver has no location.
+- On a path run, the waiver's file no longer exists under the scanned path while its
+  directory still does. The output reads:
+  `removed: <fingerprint> (<rule>) — <location> is no longer in the scanned tree`
+
+A waiver is **kept** and reported as `kept: … unknown` when:
+
+- it names no rule, or its rule did not run;
+- the run did not list its file, or its directory is missing;
+- its rule reported its file as unverified (or, for a waiver with no location, any file).
+
+Kept waivers keep their reason, approver and expiry.
+
+`update` also **refuses to touch the file** when the scan behind it was incomplete — a
 rule that errored, a run cut short, a run that verified nothing. The command decides a
 finding is fixed by not seeing it, and a check that did not run produces exactly
 that absence. Until 0.7.1 one broken rule deleted the waiver, the reason and the
