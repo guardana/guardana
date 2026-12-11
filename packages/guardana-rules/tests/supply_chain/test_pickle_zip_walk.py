@@ -868,7 +868,8 @@ def test_a_zip_a_streaming_reader_unpacks_as_listed_stays_clean(
 ) -> None:
     summaries, _ctx, _path = _summaries(tmp_path, "bundle.zip", content)
 
-    assert summaries == []
+    # Members compressed with bzip2 or LZMA are never opened; that is all such a zip reports.
+    assert [summary for summary in summaries if _UNBOUNDED not in summary] == []
 
 
 def test_an_empty_zip_holding_a_local_entry_is_unscanned(tmp_path: Path) -> None:
@@ -1009,6 +1010,7 @@ def _piped_model(method: int, pickle: bytes) -> bytes:
 
 
 _PIPED_METHODS = [zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA]
+_UNBOUNDED = "compressed with bzip2 or LZMA, which this scanner does not decompress"
 
 
 _STREAMED = {
@@ -1041,7 +1043,7 @@ def test_a_stream_that_decodes_to_other_bytes_than_declared_is_not_read(
     assert _walk_refusals(tmp_path, "bundle.zip", archive)
 
 
-@pytest.mark.parametrize("method", _PIPED_METHODS, ids=["deflate", "bzip2", "lzma"])
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED], ids=["deflate"])
 def test_a_clean_pickle_in_a_piped_zip_is_read_and_clean(tmp_path: Path, method: int) -> None:
     summaries, ctx, path = _summaries(tmp_path, "bundle.zip", _piped_model(method, _CLEAN))
 
@@ -1050,7 +1052,7 @@ def test_a_clean_pickle_in_a_piped_zip_is_read_and_clean(tmp_path: Path, method:
     assert str(path) in ctx.examined_paths()
 
 
-@pytest.mark.parametrize("method", _PIPED_METHODS, ids=["deflate", "bzip2", "lzma"])
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED], ids=["deflate"])
 def test_a_harmful_pickle_in_a_piped_zip_is_found(tmp_path: Path, method: int) -> None:
     path = Path(tempfile.mkdtemp(dir=tmp_path)) / "bundle.zip"
     path.write_bytes(_piped_model(method, _SYSTEM))
@@ -1089,7 +1091,7 @@ def test_a_zstd_member_is_not_scanned_on_any_python(
 _OVERRUN = "has a stream that decodes to more bytes than its directory entry declares"
 
 
-@pytest.mark.parametrize("method", _PIPED_METHODS, ids=["deflate", "bzip2", "lzma"])
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED], ids=["deflate"])
 @pytest.mark.parametrize("name", ["bundle.zip", "model.pt", "arrays.npz", "weights.bin"])
 def test_a_member_without_a_descriptor_decoding_past_its_size_is_not_read(
     tmp_path: Path, method: int, name: str
@@ -1105,7 +1107,7 @@ def test_a_member_without_a_descriptor_decoding_past_its_size_is_not_read(
     assert not any("os.system" in summary for summary in summaries)
 
 
-@pytest.mark.parametrize("method", _PIPED_METHODS, ids=["deflate", "bzip2", "lzma"])
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED], ids=["deflate"])
 def test_a_member_decoding_to_its_declared_size_is_read(tmp_path: Path, method: int) -> None:
     archive = _walked_zip(
         _Member(b"model.pkl", _STREAMED[method](_SYSTEM), content=_SYSTEM, method=method)
@@ -1115,6 +1117,30 @@ def test_a_member_decoding_to_its_declared_size_is_read(tmp_path: Path, method: 
 
     assert len(summaries) == 1
     assert "os.system" in summaries[0]
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
+@pytest.mark.parametrize("name", ["model.pt", "bundle.zip"])
+def test_a_member_compressed_with_bzip2_or_lzma_is_unread_whatever_it_decodes_to(
+    tmp_path: Path, method: int, name: str
+) -> None:
+    archives = (
+        _walked_zip(
+            _Member(b"model.pkl", _STREAMED[method](_SYSTEM), content=_SYSTEM, method=method)
+        ),
+        _walked_zip(
+            _Member(
+                b"model.pkl", _STREAMED[method](_CLEAN + _SYSTEM), content=_CLEAN, method=method
+            )
+        ),
+        _piped_model(method, _CLEAN),
+    )
+    for archive in archives:
+        summaries, ctx, _path = _summaries(tmp_path, name, archive)
+
+        assert [summary for summary in summaries if _UNBOUNDED in summary], summaries
+        assert not any("os.system" in summary for summary in summaries), summaries
+        assert ctx.shortfalls()
 
 
 def test_decoding_a_member_stops_past_its_declared_size(

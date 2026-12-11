@@ -7,16 +7,17 @@ then reads the stream as the archive format whose check it passes best. GNU tar 
 file as a tar, block by block from the first, skipping each block it cannot read as a header.
 
 A tool resolves `.`, `..`, doubled and leading separators in a member's name, and a file system
-may ignore case and Unicode normalization; so names are compared as so resolved, with a
-backslash taken for a separator, ignoring case and Unicode normalization. A member listed at or
-below the path of a link member is written where the link points, or over it, as the tool
-decides, so where its bytes land is not where the listing places them.
+may ignore case, Unicode normalization and some code points; so names are compared as so
+resolved, with a backslash taken for a separator, folded as `folded` folds them. A member
+listed at or below the path of a link member is written where the link points, or over it, as
+the tool decides, so where its bytes land is not where the listing places them.
 """
 
 import re
-import unicodedata
 from collections.abc import Iterable
 from typing import BinaryIO
+
+from guardana.core.formats.names import folded
 
 _LINK, _MEMBER = 0, 1
 
@@ -319,8 +320,3 @@ def folded_path(path: list[str]) -> str:
     A directory's path then starts the path of everything below it, and of nothing else.
     """
     return "".join(f"{folded(step)}/" for step in path)
-
-
-def folded(text: str) -> str:
-    """Fold `text` for a comparison that ignores case and Unicode normalization."""
-    return unicodedata.normalize("NFD", text).casefold()

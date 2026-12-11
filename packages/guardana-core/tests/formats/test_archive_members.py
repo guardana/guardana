@@ -133,6 +133,62 @@ def test_a_zip_member_is_named_by_every_name_a_reader_gives_it(tmp_path: Path) -
     assert archive_holding_model(_write(tmp_path, "cut.zip", cut)) is not None
 
 
+def test_a_zip_member_is_named_by_its_unicode_path_cut_at_a_nul(tmp_path: Path) -> None:
+    # `zipfile` from Python 3.12 extracts this member as `model.pkl`.
+    unicode_path = b"model.pkl\x00.txt"
+    info = zipfile.ZipInfo("readme.txt")
+    info.extra = (
+        struct.pack("<HHBL", 0x7075, 5 + len(unicode_path), 1, zlib.crc32(b"readme.txt"))
+        + unicode_path
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(info, _PICKLE)
+
+    assert archive_holding_model(_write(tmp_path, "unicode.zip", buffer.getvalue())) is not None
+
+
+_EXTRACTED_AS_MODELS = (
+    "model.pk\u200cl",
+    "model.pkl.",
+    "dir\\model.pkl",
+    "ckpt\\storages",
+    "export\\saved_model.pb",
+    "model.\u017fav",
+)
+
+
+@pytest.mark.parametrize("member", _EXTRACTED_AS_MODELS, ids=ascii)
+@pytest.mark.parametrize("name", ["bundle.zip", "bundle.tar"])
+def test_a_member_is_named_as_the_file_an_extracting_tool_writes(
+    tmp_path: Path, name: str, member: str
+) -> None:
+    build, kind = _ARCHIVES[name]
+    data = build({"docs/readme.txt": b"x", member: _PICKLE})
+
+    assert archive_holding_model(_write(tmp_path, name, data)) is kind
+
+
+def test_a_zip_name_without_the_utf8_flag_is_also_read_as_the_utf8_it_is_written_as(
+    tmp_path: Path,
+) -> None:
+    stored = "model.\u017fav".encode()
+    placeholder = b"model.XYav"
+    data = _zip({placeholder.decode(): _PICKLE}).replace(placeholder, stored)
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert not archive.infolist()[0].flag_bits & 0x800
+        assert archive.namelist() == [stored.decode("cp437")]
+    assert archive_holding_model(_write(tmp_path, "flagless.zip", data)) is ArchiveKind.ZIP
+
+
+def test_a_zip_name_that_is_not_utf8_is_read_only_as_cp437(tmp_path: Path) -> None:
+    placeholder = b"model.XYtxt"
+    data = _zip({placeholder.decode(): _PICKLE}).replace(placeholder, b"model.\xff\xfetxt")
+
+    assert archive_holding_model(_write(tmp_path, "cp437.zip", data)) is None
+
+
 def test_a_zip64_end_record_is_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 1)
     data = _zip({"a.txt": b"x", "b.txt": b"y", "model.joblib": _PICKLE})
@@ -239,6 +295,16 @@ def test_a_compressed_tar_is_decompressed_no_further_than_its_bound(
         ("saved_model.pb", True),
         ("w.safetensors", True),
         ("w.keras", True),
+        ("model.pk\u200cl", True),
+        ("model.p\u00adkl", True),
+        ("model.pkl.", True),
+        ("model.PKL. .", True),
+        ("dir\\model.pkl", True),
+        ("ckpt\\storages", True),
+        ("export\\Saved_Model.pb", True),
+        ("model.\u017fav", True),
+        ("model.pkl\u00a0", False),
+        ("model.p\u200akl", False),
         ("train.h5", False),
         ("train.hdf5", False),
         ("weights.pkl/", False),

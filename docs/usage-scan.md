@@ -397,18 +397,27 @@ that reads another file is reported, and a path the graph builds from pieces non
 looks like one, or a constant of fewer than five characters, is not.
 
 `pickle_opcode` reads members named like a model in a `.tar` or `.zip` (`pickle`, `data.pkl`,
-`*.pt`, `*.pth.tar`, `*.pkl.gz`; a `*.bin`, `*.sav`, `*.p`, `*.model` or `*.dat` member only
-when its bytes are a pickle), and every member of a `.tar` that is in fact a zip. It treats
-backslashes in member names as directory separators and drops trailing dots and spaces. In a
-plain `.zip`, it checks the first 4,096 bytes of up to 10,000 other members, within 64 MiB
-including local headers. In plain and compressed tars, an NPY or pickle `PROTO` start triggers a
-read under any name. Tar's 4,096-byte, 10,000-member and 64 MiB limits apply to names judged by
-content: no suffix, `.dat`, HDF5 suffixes (`.h5`, `.hdf5`, `.hdf`, `.weights`, `.tf`), codec
-suffixes and archive names. Other names stay outside that budget. Passing either archive-wide
-limit produces a coverage shortfall. A `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`
-or `.txz` is decompressed as `tar` decompresses it, as gzip, bz2 or xz by its first bytes and
-across streams written back to back, in memory and never to disk, and its members are read under
-the same bounds as those of a plain `.tar`.
+`*.pt`, `*.pth.tar`, `*.pkl.gz`, plus `*.bin`, `*.sav`, `*.p`, `*.model` and `*.dat` when their
+bytes are a pickle) and checks every member of a `.tar` that is in fact a zip. It treats
+backslashes as directory separators and drops trailing dots and spaces. It compares names as the
+least distinguishing file systems do when unpacking them. It normalizes Unicode to NFD, folds
+case, and matches dotless i (U+0131) to `i` as NTFS does. It drops every Unicode default-ignorable
+code point, including U+00AD, U+034F, U+200B to U+200F, U+2060, U+FE0F, U+FEFF and U+E0000 to
+U+E0FFF, as case-insensitive directories on Linux ext4 and f2fs do. HFS+ ignores some of them:
+U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF. When a zip member's UTF-8 flag is
+clear, the rule judges both the CP437 name that `zipfile` reads and the UTF-8 name that a UTF-8
+file system shows when `unzip` or `bsdtar` writes the stored bytes. The `guardana-core` listing
+that detects model names in a plain `.zip` or tar uses the same name handling. When several member
+names fold to the same unpacked file name, the rule reads each member within the archive's read
+limits. In a plain `.zip`, it checks the first 4,096 bytes of up to 10,000 other members, within
+64 MiB including local headers. In plain and compressed tars, an NPY or pickle `PROTO` start
+triggers a read under any name. Tar's 4,096-byte, 10,000-member and 64 MiB limits apply to names
+judged by content, including names with no suffix, `.dat`, HDF5 suffixes (`.h5`, `.hdf5`, `.hdf`,
+`.weights`, `.tf`), codec suffixes and archive names. Other names stay outside that budget.
+Passing either archive-wide limit produces a coverage shortfall. For `.tar.gz`, `.tgz`,
+`.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz` and `.txz`, the rule decompresses the archive as `tar`
+does, choosing gzip, bz2 or xz by the first bytes and reading streams written back to back. It
+decompresses entirely in memory and reads members under the same bounds as in a plain `.tar`.
 
 `pickle_opcode` lists `.keras` members from the zip central directory and applies the same
 bounds as for a plain `.zip`. It also walks local headers for a `.zip`, a file with no suffix or
@@ -454,17 +463,34 @@ names (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`
 not read and the scan can exit `0` without reporting the gap; scan the directory the archive
 unpacks to instead.
 
-The rule checks the targets that archive readers and extraction tools open under the link's
-name. Tar links and linked directories are resolved once per archive. Compressed tars are read
-once forward, so a link can have a coverage shortfall if it needs an earlier target that started
-as a file a loader reads. For model names and names judged by content, unresolved links can
-produce coverage shortfalls. Paths over 4,096 bytes or 128 parts exceed the bounds, as do chains
-of 32 or more links in tar and more than 32 links in zip. For symbolic links in zip and tar
-archives, the rule checks for an exact target name first and falls back to matching each part of
-the target path, including directories, by folding case and Unicode normalization. If the rule
-finds a single match only after folding, it follows the link and also judges it as a link to
-nothing, reporting both results. Several folded matches leave the link unresolved even if one
-matches exactly, which produces a coverage shortfall for model names and names judged by content.
+The rule checks the targets that archive readers and extraction tools open under the link's name.
+It resolves tar links and linked directories once per walk per archive. It reads compressed tars
+once forward, so a link can have a coverage shortfall if it needs an earlier target that started as
+a file a loader reads. For model names and names judged by content, the rule reports a coverage
+shortfall for a symbolic link that leads to no member or directory, has an absolute target, or
+climbs above the archive's root with `..`. This applies in plain and compressed tars and in zips a
+person unpacks with a tool that restores links: a `.zip`, a zip with no suffix, and a zip named as
+a tar, which `bsdtar` extracts as a zip. The rule reports missing targets and links that lead
+outside the archive as a directory scan does. A directory scan reports those links under any name.
+A tar link leads to nothing if it opens no member or directory when unpacked at `/`, even if
+`tarfile` resolves it. The rule also reports a tar link as leading outside the archive if it does
+so only after case and Unicode form are folded. In a plain tar, the rule also reads any member the
+link reaches when unpacked at `/` as a root file system, so a pickle finding can appear beside the
+shortfall. Tar hard links with absolute targets or targets that climb above the root follow the
+same rule unless a member's name matches the target exactly. The rule also reports a coverage
+shortfall under those names for a tar hard link whose target climbs with `..` out of a directory it
+names. A zip link is unresolved, and under those names a coverage shortfall, if its target contains
+a backslash or if it reaches a member only under one interpretation of backslashes in member names,
+since extraction tools differ on whether a backslash separates directories. A link to a listed or
+implied directory gives no result of its own. The rule reads that directory's members under their
+own names. A link to nothing under a name such as `notes.txt` gives no result. Paths over 4,096
+bytes or 128 parts exceed the bounds, as do chains of 32 or more links in tar and more than 32
+links in zip. For symbolic links in zip and tar archives, the rule checks for an exact target name
+first, then matches each part of the target path, including directories, using the same name
+folding as for archive members. If it finds a single match only after folding, it follows the link
+and also reports it as a link to nothing. Several folded matches leave the link unresolved even if
+one matches exactly, which produces a coverage shortfall for model names and names judged by
+content.
 
 If the pickle opcode bound is reached inside a member, the rule keeps listing the remaining
 headers for checks that use the full member list. It skips the remaining member data.
@@ -483,13 +509,20 @@ is also read as the stream `joblib.load` would unpickle from them. A `.bin` whos
 compressed tar is not read as one. A `.tar.zst`, `.tar.zstd` or `.tzst` is read the same
 way by its bytes; one holding zstd data is a coverage shortfall, since zstd is not
 decompressed. A member named as
-a model that is itself an archive is a coverage shortfall, and one `pickle.load` would read is still read as a stream. A member named as a
-model it does not open inside an archive (`*.safetensors`, `*.gguf`, `*.onnx`, `*.keras`,
-a nested `model.tar.gz` and the rest of the last row above, and HDF5 files (`*.h5`, `*.hdf5`, `*.hdf`, `*.weights`, `*.tf`) and a Keras directory's
-`config.json`, `model.weights.h5` or `model.weights.npz` inside a model archive, though not inside a plain
-`.zip` or `.tar`, where HDF5 is as often a dataset) is a
-coverage shortfall that names it; a zip member counts under its directory name and under an
-Info-ZIP Unicode Path alike. A file or member it reads whose first bytes are a zlib, gzip,
+a model that is itself an archive is a coverage shortfall, and one `pickle.load` would read is still read as a stream. Using the same name folding, the rule reports a coverage shortfall that names a member in a model
+format the scanner leaves unopened inside archives (`*.safetensors`, `*.gguf`, `*.onnx`,
+`*.keras`, a nested `model.tar.gz` and the rest of the last row above, plus HDF5 files (`*.h5`,
+`*.hdf5`, `*.hdf`, `*.weights`, `*.tf`) and a Keras directory's `config.json`, `model.weights.h5`
+or `model.weights.npz` inside a model archive only, since HDF5 is as often a dataset in a plain
+`.zip` or `.tar`). The rule and the `guardana-core` listing check a zip member under its central
+directory name, also interpreted as UTF-8 when the flag is clear, and under its Info-ZIP Unicode
+Path up to the first NUL, as `zipfile` reads that field from Python 3.12 on. The rule reports a
+coverage shortfall that names any member it reads in a zip, tar or compressed tar that starts with
+`GGUF`, including members read through links. This applies to model names such as `model.pt`,
+`weights.pkl` and `model.joblib` as well as names the rule reads by their first bytes, such as
+`*.bin`, `*.sav`, `*.p`, `*.model`, `*.package`, `*.dat` or no suffix. The rule reads on within
+the existing per-member bound for names judged by content and still checks the member for a
+pickle. A file or member it reads whose first bytes are a zlib, gzip,
 bz2, lzma, xz or lz4 header, or joblib's own legacy one, is decompressed first, as
 `joblib.load` does whatever the name, up to 64 MiB per file or member, 512 MiB per archive
 and 1,024 streams back to back; past a bound, damaged part-way (what was decompressed
@@ -533,14 +566,23 @@ stream, a described member's stream decoding to other bytes than its entry decla
 stops at the declared size, a streaming reader writes every byte), a decoding failure, or encryption, another compression method or an LZMA stream without
 an end marker, which the scanner cannot decode to find an end, is a coverage shortfall. So is exceeding the decompression bound (32 bytes for each byte of the file, and at
 least 64 MiB) or matching more than 100,000 data descriptor signatures while finding the ends.
-Zips named as models are read by their central directory. In any zip the rule reads, a deflate,
-bzip2 or LZMA member read whole is a coverage shortfall if its stream decodes to more or
+The rule reads zips named as models by their central directory and opens only stored or deflate
+members in any zip. It reports one coverage shortfall per zip for the bzip2 or LZMA members it
+would read, giving their count and the first member's name and adding ", and others" when there is
+more than one. In a plain `.zip`, this includes any such member within the peek limits, even
+`notes.txt`, because the rule checks the first bytes of members regardless of their names. In a
+zip named as a model, it includes every such member the rule would read. Zstandard has its own
+result. A deflate member read whole is a coverage shortfall if its stream decodes to more or
 different bytes than its entry declares. `zipfile` stops at the declared size, while `unzip` and
-other unpacking tools write every decoded byte. A zip member compressed with zstd (method 93),
-which `zipfile` decodes from Python 3.14 on, is a coverage shortfall on every Python version, so
-the verdict is the same on every version. `keras_lambda` reports `config.json` as not scanned
-and leaves it unopened if it uses any compression method other than stored or deflate; Keras
-writes stored members.
+other unpacking tools write every decoded byte. The local-header walk that finds where streams end
+in a `.zip`, a zip with no suffix or a zip named as a tar still decodes bzip2 and LZMA within its
+own bound. By default, `zipfile`, Info-ZIP `zip`, `jar`, macOS `ditto`, `np.savez` and
+`torch.save` write stored or deflated members. Info-ZIP `unzip -v` lists each member's method,
+including `BZip2` and `LZMA`. A zip member compressed with zstd
+(method 93), which `zipfile` decodes from Python 3.14 on, is a coverage shortfall on every Python
+version, so the verdict is the same on every version. `keras_lambda` reports `config.json` as not
+scanned and leaves it unopened if it uses any compression method other than stored or deflate;
+Keras writes stored members.
 When central-directory entries of a zip share a local header, `pickle_opcode` reports them as
 unread without opening them and reads the other entries. This coverage shortfall does not depend
 on the Python version.

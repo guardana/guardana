@@ -22,7 +22,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from guardana.rules.supply_chain._unpacking import folded, gnu_checksum
+from guardana.core.formats.names import folded
+from guardana.rules.supply_chain._unpacking import gnu_checksum
 
 TAR_MAX_HEADERS = 1_000_000
 """Headers read from one tar; each costs a 512-byte block, and a checkpoint holds a few."""
@@ -113,6 +114,36 @@ def _normalised(name: str) -> str:
     return posixpath.normpath(name)
 
 
+def _climbs_out(path: str) -> bool:
+    """Whether `path` is absolute or climbs above the directory it is resolved from."""
+    normal = posixpath.normpath(path)
+    return normal == ".." or normal.startswith(("/", "../"))
+
+
+def _climbs_inside(path: str) -> bool:
+    """Whether `path` climbs with `..` out of a directory it names."""
+    named = False
+    for part in path.split("/"):
+        if part == "..":
+            if named:
+                return True
+        elif part not in ("", "."):
+            named = True
+    return False
+
+
+def _within_root(path: str) -> str:
+    """Return `path` with each `..` kept within the root, as extractors write a member's name."""
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part == "..":
+            if parts:
+                parts.pop()
+        elif part not in ("", "."):
+            parts.append(part)
+    return "/".join(parts)
+
+
 def _require_end_of_archive(archive: tarfile.TarFile) -> None:
     """Raise `TarListingError` unless the listing stopped at the end of the archive.
 
@@ -148,8 +179,9 @@ class Opened:
 
     dangling: bool = False
     """Whether `tarfile` and an unpacked copy that tells case and Unicode forms apart both
-    end without a member for it, missing or unknown, so the copy may open a file outside the
-    archive; `members` may still hold the one a file system folding them opens."""
+    end without a member or a directory for it, missing or unknown, so the copy may open a
+    file outside the archive; `members` may still hold the one a file system folding them
+    opens."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,10 +191,14 @@ class _LinkEnd:
     position: int | None
     links: int
     unknown: bool
+    directory: bool = False
+    """Whether the chain ends at a directory the unpacked copy writes for the members below
+    it, which no header lists."""
 
 
 _UNKNOWN = _LinkEnd(None, MAX_LINK_HOPS, unknown=True)
 _MISSING = _LinkEnd(None, 0, unknown=False)
+_DIRECTORY = _LinkEnd(None, 0, unknown=False, directory=True)
 
 
 @dataclass(slots=True, eq=False)
@@ -176,15 +212,29 @@ class _Node:
     """Where a file system walking into this path as a directory arrives, once resolved."""
     resolved_folded: "_Node | _LinkEnd | None" = None
     """Where one that folds case and Unicode form arrives, once resolved."""
+    resolved_elsewhere: "_Node | _LinkEnd | None" = None
+    """Where a copy unpacked elsewhere than `/` arrives, once resolved; see `TarListing.opened`."""
+    resolved_elsewhere_folded: "_Node | _LinkEnd | None" = None
+    """Where one that also folds case and Unicode form arrives, once resolved."""
     dotted: bool = False
     """Whether a member named through `..` is written here, which extractors refuse or keep."""
+    directory_written: bool = False
+    """Whether a directory member is written here."""
+    file_written: bool = False
+    """Whether a member that is not a directory is written here."""
     by_folded_name: "dict[str, list[_Node]] | None" = None
     """The children by their names folded for case and Unicode, once a walk has asked."""
 
     @property
     def contested(self) -> bool:
-        """Whether extractors may keep different members here, one named through `..`."""
-        return self.dotted and len(self.positions) > 1
+        """Whether extractors may keep different members here.
+
+        One named through `..` some extractors refuse, and a file and a directory under one
+        name some replace one with the other while `tarfile` stops at the second.
+        """
+        return (self.dotted and len(self.positions) > 1) or (
+            self.directory_written and self.file_written
+        )
 
     def up(self) -> "_Node":
         """Return the directory `..` leads to; the root's is the root."""
@@ -200,7 +250,7 @@ class TarListing:
 
     members: list[tarfile.TarInfo] = field(default_factory=list)
     _positions: dict[str, list[int]] = field(default_factory=dict)
-    _chains: dict[tuple[int, bool, bool], _LinkEnd] = field(default_factory=dict)
+    _chains: dict[tuple[int, bool, bool, bool], _LinkEnd] = field(default_factory=dict)
     _tree: _Node | None = None
     _indexed: int = 0
     _climbs: bool = False
@@ -243,28 +293,37 @@ class TarListing:
         """Return the members a reader may open for `members[index]`, following links.
 
         `tarfile` resolves a link as `resolve` does. An unpacked copy resolves a symbolic
-        link to an absolute path from the archive's root, through the directories the
-        archive links elsewhere, and a hard link to the bytes last written under its target's
-        name, which `tarfile` writes through the shared file. A hard link to a symbolic link
+        link to an absolute path from the archive's root, as a root file system unpacked at
+        `/` does, through the directories the archive links elsewhere, and a hard link to the
+        bytes last written under its target's name, which `tarfile` writes through the shared
+        file. A copy unpacked anywhere else resolves an absolute symbolic link, and a path
+        climbing past the archive's root, to a file outside it, so the member is `unknown`.
+        A hard link to a symbolic link
         in another directory or standing for a directory, a cycle of directory links, and a
         path longer than a file system resolves are resolved apart by different readers, so
         the member is `unknown`. A file system that folds case and Unicode form also opens
         the one path a name differing only so answers to: several such paths leave the member
-        `unknown`, and one the other readers do not find leaves it `dangling` as well.
+        `unknown`. A link an unpacked copy opens no member through is `dangling`, whatever
+        `tarfile` finds for it.
         """
         entry = self.members[index]
         if not (entry.islnk() or entry.issym()):
             return Opened((entry,), unknown=False)
         exact = (self._chain(index, unpacked=False), self._chain(index, unpacked=True))
         chains = (*exact, self._chain(index, unpacked=True, fold=True))
+        # A walk elsewhere only adds unknowns, and a folded walk stops as unknown wherever an
+        # exact one does, so the folded one alone stands for both.
+        elsewhere = self._chain(index, unpacked=True, fold=True, elsewhere=True)
         ends = dict.fromkeys(chain.position for chain in chains if chain.position is not None)
         return Opened(
             tuple(self.members[end] for end in ends),
-            unknown=any(chain.unknown for chain in chains),
-            dangling=all(chain.position is None for chain in exact),
+            unknown=elsewhere.unknown or any(chain.unknown for chain in chains),
+            dangling=exact[1].position is None and not exact[1].directory,
         )
 
-    def _chain(self, index: int, *, unpacked: bool, fold: bool = False) -> _LinkEnd:
+    def _chain(
+        self, index: int, *, unpacked: bool, fold: bool = False, elsewhere: bool = False
+    ) -> _LinkEnd:
         """Follow the links from `members[index]`, each link once per listing.
 
         A chain longer than readers follow is unknown for every link on it, though one
@@ -273,7 +332,7 @@ class TarListing:
         trail: list[int] = []
         position = index
         while True:
-            cached = self._chains.get((position, unpacked, fold))
+            cached = self._chains.get((position, unpacked, fold, elsewhere))
             if cached is not None:
                 end = cached
                 break
@@ -285,7 +344,7 @@ class TarListing:
                 end = _UNKNOWN
                 break
             trail.append(position)
-            step = self._step(position, unpacked=unpacked, fold=fold)
+            step = self._step(position, unpacked=unpacked, fold=fold, elsewhere=elsewhere)
             if isinstance(step, _LinkEnd):
                 end = step
                 break
@@ -294,20 +353,49 @@ class TarListing:
         for at in reversed(trail):
             links += 1
             unknown = end.unknown or links >= MAX_LINK_HOPS
-            self._chains[at, unpacked, fold] = (
-                _UNKNOWN if unknown else _LinkEnd(end.position, links, False)
+            self._chains[at, unpacked, fold, elsewhere] = (
+                _UNKNOWN if unknown else _LinkEnd(end.position, links, False, end.directory)
             )
-        return self._chains.get((index, unpacked, fold), end)
+        return self._chains.get((index, unpacked, fold, elsewhere), end)
 
-    def _step(self, position: int, *, unpacked: bool, fold: bool) -> "int | _LinkEnd":
-        """Return the member one link leads to, or how its chain ends there."""
+    def _step(
+        self, position: int, *, unpacked: bool, fold: bool, elsewhere: bool
+    ) -> "int | _LinkEnd":
+        """Return the member one link leads to, or how its chain ends there.
+
+        An unpacked copy writes a link where extractors write a member's name: within the root,
+        whatever `..` it holds. At `/` it finds a hard link's target through the links on the
+        way, as `tarfile` does on disk, while GNU `tar` keeps only what follows the target's
+        last `..`: unpacked elsewhere, a target climbing out of a directory it names is unknown,
+        and one climbing out of the root opens a file outside the archive unless a member
+        carries exactly its target's name, written where the link looks for it.
+        """
         entry = self.members[position]
-        if entry.islnk() or (unpacked and entry.linkname.startswith("/")):
+        if not unpacked:
+            path = (
+                entry.linkname
+                if entry.islnk()
+                else "/".join(filter(None, (posixpath.dirname(entry.name), entry.linkname)))
+            )
+        elif entry.islnk():
+            if elsewhere and (
+                _climbs_inside(entry.linkname)
+                or (
+                    _climbs_out(entry.linkname)
+                    and _normalised(entry.linkname) not in self._positions
+                )
+            ):
+                return _UNKNOWN
+            path = _within_root(entry.linkname) if elsewhere else entry.linkname
+        elif entry.linkname.startswith("/"):
+            if elsewhere:
+                return _UNKNOWN
             path = entry.linkname
         else:
-            path = "/".join(filter(None, (posixpath.dirname(entry.name), entry.linkname)))
+            directory = _within_root(posixpath.dirname(entry.name))
+            path = "/".join(filter(None, (directory, entry.linkname)))
         if unpacked:
-            unpacked_at = self._unpacked(path, fold=fold)
+            unpacked_at = self._unpacked(path, fold=fold, elsewhere=elsewhere)
             if isinstance(unpacked_at, _LinkEnd):
                 return unpacked_at
             positions = unpacked_at
@@ -349,15 +437,18 @@ class TarListing:
                     node = self._written(node, part)
             node.positions.append(at)
             node.dotted = node.dotted or ".." in parts
+            node.directory_written = node.directory_written or member.isdir()
+            node.file_written = node.file_written or not member.isdir()
             self._symlinked = self._symlinked or member.issym()
         self._indexed = len(self.members)
         return self._tree
 
-    def _unpacked(self, path: str, *, fold: bool) -> "list[int] | _LinkEnd":
+    def _unpacked(self, path: str, *, fold: bool, elsewhere: bool) -> "list[int] | _LinkEnd":
         """Return the positions of the members a file system opening `path` from the root finds.
 
         Each directory on the way is followed where the archive links it elsewhere, and each
-        name compared as one folding case and Unicode form compares it when `fold`.
+        name compared as one folding case and Unicode form compares it when `fold`. A path
+        only the members below it make a directory ends the walk as `_DIRECTORY`.
         """
         parts = path.split("/")
         if len(path) > _PATH_MAX or len(parts) > _MAX_PATH_PARTS:
@@ -371,34 +462,38 @@ class TarListing:
             # A name climbing out of a directory the archive links elsewhere is written
             # through that link by `tarfile`, where no lexical tree places it.
             return _UNKNOWN
-        directory = self._directory_of(root, parts, 0, fold=fold)
+        directory = self._directory_of(root, parts, 0, fold=fold, elsewhere=elsewhere)
         if isinstance(directory, _LinkEnd):
             return directory
         if last is None:
-            return directory.positions
+            return directory.positions or _DIRECTORY
         child = self._child(directory, last, fold=fold)
         if isinstance(child, _LinkEnd):
             return child
-        return _UNKNOWN if child.contested else child.positions
+        # A path written for no member of its own is a directory of the members below it.
+        return _UNKNOWN if child.contested else child.positions or _DIRECTORY
 
     def _directory_of(
-        self, start: _Node, parts: Iterable[str], hops: int, *, fold: bool
+        self, start: _Node, parts: Iterable[str], hops: int, *, fold: bool, elsewhere: bool
     ) -> "_Node | _LinkEnd":
         """Return the directory a file system walks to from `start` through `parts`.
 
-        `hops` counts the directory links followed to get there.
+        `hops` counts the directory links followed to get there. Climbing past the archive's
+        root stays at it in a copy unpacked at `/`, and is unknown in one unpacked elsewhere.
         """
         node = start
         for part in parts:
             if part in ("", "."):
                 continue
             if part == "..":
+                if elsewhere and node.parent is None:
+                    return _UNKNOWN
                 node = node.up()
                 continue
             child = self._child(node, part, fold=fold)
             if isinstance(child, _LinkEnd):
                 return child
-            found = self._directory(child, hops, fold=fold)
+            found = self._directory(child, hops, fold=fold, elsewhere=elsewhere)
             if isinstance(found, _LinkEnd):
                 return found
             node = found
@@ -434,17 +529,20 @@ class TarListing:
             return _UNKNOWN
         return found[0] if found else _MISSING
 
-    def _directory(self, node: _Node, hops: int, *, fold: bool) -> "_Node | _LinkEnd":
+    def _directory(
+        self, node: _Node, hops: int, *, fold: bool, elsewhere: bool
+    ) -> "_Node | _LinkEnd":
         """Return where walking into `node` as a directory arrives, resolving it once per listing.
 
         One met again while it resolves is a cycle, a hard link standing for it is unpacked
-        differently by different readers, and one past the hop bound stays unknown for every
-        walk; each errs towards not reading.
+        differently by different readers, one past the hop bound stays unknown for every
+        walk, and an absolute link leads outside a copy unpacked elsewhere than `/`; each
+        errs towards not reading.
         """
-        cached = node.resolved_folded if fold else node.resolved
+        cached = self._resolved(node, fold=fold, elsewhere=elsewhere)
         if cached is not None:
             return cached
-        self._settle(node, _UNKNOWN, fold=fold)
+        self._settle(node, _UNKNOWN, fold=fold, elsewhere=elsewhere)
         entry = self.members[node.positions[-1]] if node.positions else None
         resolved: _Node | _LinkEnd = node
         if node.contested or (entry is not None and entry.islnk()):
@@ -455,18 +553,32 @@ class TarListing:
                 hops >= MAX_LINK_HOPS
                 or len(target) > _PATH_MAX
                 or target.count("/") >= _MAX_PATH_PARTS
+                or (elsewhere and target.startswith("/"))
             ):
                 resolved = _UNKNOWN
             else:
                 start = self._root() if target.startswith("/") else node.up()
-                resolved = self._directory_of(start, target.split("/"), hops + 1, fold=fold)
-        self._settle(node, resolved, fold=fold)
+                resolved = self._directory_of(
+                    start, target.split("/"), hops + 1, fold=fold, elsewhere=elsewhere
+                )
+        self._settle(node, resolved, fold=fold, elsewhere=elsewhere)
         return resolved
 
     @staticmethod
-    def _settle(node: _Node, resolved: "_Node | _LinkEnd", *, fold: bool) -> None:
-        """Record where walking into `node` arrives, for the walks that fold or the others."""
-        if fold:
+    def _resolved(node: _Node, *, fold: bool, elsewhere: bool) -> "_Node | _LinkEnd | None":
+        """Return where walking into `node` arrives for the walk asked, once resolved."""
+        if elsewhere:
+            return node.resolved_elsewhere_folded if fold else node.resolved_elsewhere
+        return node.resolved_folded if fold else node.resolved
+
+    @staticmethod
+    def _settle(node: _Node, resolved: "_Node | _LinkEnd", *, fold: bool, elsewhere: bool) -> None:
+        """Record where walking into `node` arrives, for the walk asked."""
+        if elsewhere and fold:
+            node.resolved_elsewhere_folded = resolved
+        elif elsewhere:
+            node.resolved_elsewhere = resolved
+        elif fold:
             node.resolved_folded = resolved
         else:
             node.resolved = resolved
