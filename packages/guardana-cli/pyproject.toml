@@ -46,7 +46,7 @@ dependencies = [
     "guardana-core==1.7.0",
     "guardana-rules==1.7.0",
     "guardana-report==1.7.0",
-    "typer>=0.27.3,<0.29",
+    "typer>=0.29.3,<0.30",
     "pyyaml>=6.0.4",
 ]
 
