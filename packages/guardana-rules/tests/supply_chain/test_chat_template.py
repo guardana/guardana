@@ -561,31 +561,13 @@ def test_a_gguf_judged_by_content_that_also_opens_otherwise_is_read_but_not_clea
     assert ctx.examined_paths() == frozenset()
 
 
-def _zip_then(trailing: int) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        write_entry(archive, "a", b"x")
-    return buffer.getvalue() + b" " * trailing
-
-
-@pytest.mark.parametrize(
-    ("trailing", "found"),
-    [(0, True), (65_536, True), (69_562, True), (69_633, False)],
-    ids=["at the end", "where zipfile looks last", "where miniz looks last", "past the search"],
-)
-def test_an_end_record_counts_as_far_from_the_end_as_a_zip_reader_looks(
-    trailing: int, found: bool
-) -> None:
-    assert _zip.holds_end_record(io.BytesIO(_zip_then(trailing))) is found
-
-
 def test_only_a_gguf_judged_by_content_is_checked_for_other_forms(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     heads: list[int] = []
     probes: list[int | None] = []
     ends: list[bool] = []
-    real_reads, real_end = content.loader_reads, _zip.holds_end_record
+    real_reads, real_end = content.loader_reads, _zip.opens_by_its_end
 
     def counting_reads(head: bytes, *, cut: bool) -> bool | None:
         heads.append(len(head))
@@ -601,7 +583,7 @@ def test_only_a_gguf_judged_by_content_is_checked_for_other_forms(
 
     monkeypatch.setattr(chat_template, "loader_reads", counting_reads)
     monkeypatch.setattr(chat_template, "find_hdf5_signature", counting_probe)
-    monkeypatch.setattr(chat_template, "holds_end_record", counting_end)
+    monkeypatch.setattr(chat_template, "opens_by_its_end", counting_end)
     gguf = build_gguf({_KEY: "{{ messages }}"}) + bytes(2 * HEAD_MAX_BYTES)
     (tmp_path / "model.bin").write_bytes(gguf)
     (tmp_path / "model.gguf").write_bytes(gguf)

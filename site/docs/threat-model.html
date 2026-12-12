@@ -261,12 +261,15 @@ model files: its <code>.guardanaignore</code> excludes ordinary files only, neve
 model loader reads (a model, an archive or compressed file, a <code>torch.package</code>'s
 <code>.data/extern_modules</code> record (matched in any case) and every <code>.py</code> file below the
 directory holding it, and configuration, chat templates and Keras metadata beside a
-model or tokenizer). The output names every applied pattern and counts model files
-inside directories every scan skips (<code>build</code>, <code>env</code>, <code>node_modules</code>, …). Only the
-profile's <code>rules.paths_exclude</code> excludes such a file. A link to a directory is
-recorded as a source the scan cannot read even when <code>.guardanaignore</code> matches it
-(exit <code>2</code> under the default <code>fail_on_error</code>); <code>rules.paths_exclude</code> and names of
-directories every scan skips still suppress that record.</p>
+model or tokenizer). This includes a <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> file, or a
+file with no suffix, that holds the HDF5 signature at its start or after a userblock, or a zip end record
+within 69,654 bytes of its end. For a symbolic link to a file inside the scanned
+directory, the scan checks the file it leads to. The output names every applied pattern
+and counts model files inside directories every scan skips (<code>build</code>, <code>env</code>,
+<code>node_modules</code>, …). Only the profile's <code>rules.paths_exclude</code> excludes such a file. A link
+to a directory is recorded as a source the scan cannot read even when <code>.guardanaignore</code>
+matches it (exit <code>2</code> under the default <code>fail_on_error</code>). <code>rules.paths_exclude</code> and names
+of directories every scan skips still suppress that record.</p>
 <p><strong>Residual risk:</strong> a parser bug is still a parser bug. Every rule that
 opens a file is property-tested against generated input — arbitrary bytes behind
 each format's magic number, declared lengths up to 2⁶³ pointed past the end of the

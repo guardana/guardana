@@ -346,7 +346,9 @@ that holds a model or a tokenizer (<code>tokenizer_config.json</code> or <code>t
 <code>keras_metadata.pb</code>, with the templates in its <code>additional_chat_templates/</code>. Nor does it
 exclude a file ending in <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code>, or with no suffix, whose
 first bytes show an archive, a compressed file, an NPY array or a pickle stream that
-imports a callable: loaders open these files by content. A symbolic link to a file is judged by its
+imports a callable. The same applies if the file holds the HDF5 signature at its start or
+after a userblock, or a zip end record within 69,654 bytes of its end. Loaders open these files
+by content. A symbolic link to a file is judged by its
 name, and also by the bytes of the file it leads to when that file is inside the scanned
 directory. An ordinary directory it matches is still walked for such files. A symbolic link to a directory is not followed and is recorded as a
 source the scan cannot read even when <code>.guardanaignore</code> matches it; only
@@ -586,7 +588,7 @@ and in CI. A format name (<code>tflite</code>) is not a path and stays as it is.
 <td><code>guardana.supply_chain.onnx_graph</code></td>
 </tr>
 <tr>
-<td><code>.keras</code>, <code>.h5</code>, <code>.hdf5</code>; a <code>.bin</code>, <code>.model</code>, <code>.hdf</code>, <code>.weights</code> or <code>.tf</code> that holds the HDF5 signature at its start or after a userblock; a file with no suffix that holds it in its first 64 KiB; a <code>config.json</code> beside <code>metadata.json</code>, <code>model.weights.h5</code> or <code>model.weights.npz</code> (an unzipped Keras model directory); a tf_keras SavedModel's <code>keras_metadata.pb</code></td>
+<td><code>.keras</code>, <code>.h5</code>, <code>.hdf5</code>; a <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code>, <code>.dat</code>, <code>.hdf</code>, <code>.weights</code> or <code>.tf</code>, or a file with no suffix, that holds the HDF5 signature at its start or after a userblock; a <code>config.json</code> beside <code>metadata.json</code>, <code>model.weights.h5</code> or <code>model.weights.npz</code> (an unzipped Keras model directory); a tf_keras SavedModel's <code>keras_metadata.pb</code></td>
 <td><code>guardana.supply_chain.keras_lambda</code>, and <code>guardana.supply_chain.pickle_opcode</code> for the members of a <code>.keras</code></td>
 </tr>
 <tr>
@@ -621,28 +623,38 @@ if listing cannot finish due to damage or truncation, over 100,000 declared zip 
 a global PAX header that names, sizes or lays out later tar members, a tar member given
 more than one name or PAX header, an extended header exceeding 1 MiB, over 1,000,000 header
 blocks, over 1,024 compressed streams, or compressed tar expansion past the larger of 64 MiB
-and 32 times its compressed size. A <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code>, or
-a file with no suffix, is listed as a model only if its first bytes match a format above.
+and 32 times its compressed size. A <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code>, or a file with no suffix, is listed as a model
+if its first bytes match a format above or it holds the HDF5 signature after a userblock.
+A zip found by its end record behind other bytes does not change the inventory entry.
 A protocol 2 to 5 <code>PROTO</code> header is enough to list it as a pickle model component. For
 protocols 0 and 1 without <code>PROTO</code>, only streams that import a callable with <code>GLOBAL</code> or
 <code>INST</code> within the first 64 KiB are listed. <code>pickle_opcode</code> also reads streams without such
 imports. <code>pickle_opcode</code> counts the component as examined once it reads the file, even if
 every unpickler rejects the byte immediately after the header as an invalid opcode.
-A <code>.dat</code>, a file with no suffix or a file named only by
-a codec costs <code>pickle_opcode</code> one read of its first 64 KiB, and a file with no suffix the same one read for
-<code>keras_lambda</code>: a pickle, a compressed pickle, an NPY array or an archive holding a model is
-read on, and anything else, an unreadable file, a Git LFS pointer or a 7z archive among
-them, is left alone without a result. A <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> file or a file with no suffix also costs <code>chat_template</code> one read of its first four bytes. If the file starts with <code>GGUF</code>, the rule reads its metadata and makes one read of up to its first 64 KiB, one read of up to 8 KiB at each HDF5 signature offset (0, then 512 and each doubling up to the file's size), and one read of up to its last 69,654 bytes.
+A <code>.dat</code>, a file with no suffix or a file named only by a codec costs <code>pickle_opcode</code> one
+read of its first 64 KiB. The rule reads on for a pickle, a compressed pickle, an NPY
+array or an archive holding a model. Other files, including unreadable files, Git LFS
+pointers and 7z archives, get no result from this check. Each file <code>pickle_opcode</code> reads
+that does not start as a zip costs one more read of up to its last 69,654 bytes. For a
+<code>.dat</code>, a file with no suffix or a file named only by a codec, both reads use the same
+open file. <code>zipfile</code> probes only files that hold a zip end record. The <code>keras_lambda</code>
+HDF5 signature check costs one read of up to 8 bytes at each signature offset. A <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> file or a file with no suffix also costs <code>chat_template</code> one read of its first four bytes. If the file starts with <code>GGUF</code>, the rule reads its metadata and makes one read of up to its first 64 KiB, one read of up to 8 KiB at each HDF5 signature offset (0, then 512 and each doubling up to the file's size), and one read of up to its last 69,654 bytes.
 A zip or tar under such a name is read like a plain
-<code>.zip</code> or <code>.tar</code>. The inventory reads each plain archive once per scan without extracting members, using a zip's end records and central directory or a tar's headers and decompressing compressed tars up to the first member named as a model, the end or the bound. <code>pickle_opcode</code> reads the archive separately.
-Zstandard (zstd) data is never decompressed, on any Python version: such a
+<code>.zip</code> or <code>.tar</code>. The inventory reads each plain archive once per scan without extracting members, using a zip's end records and central directory or a tar's headers and decompressing compressed tars up to the first member named as a model, the end or the bound. <code>pickle_opcode</code> reads the archive separately.</p>
+<p>For files read by content, <code>keras_lambda</code> reads HDF5 behind a pickle, an NPY array, an
+archive, a compressed stream or a GGUF header, or alongside a zip that a loader can open
+by its end record, without marking the file as examined. <code>pickle_opcode</code> also leaves a
+file it reads by content unmarked as examined if it contains HDF5 behind a userblock,
+and <code>chat_template</code> leaves these files to the other rules. A run counts a file as
+examined if any rule marks it. A file that opens as two forms is a coverage shortfall
+(exit <code>2</code>) if the profile omits the rule for one form or if all rules run and find nothing.</p>
+<p>Zstandard (zstd) data is never decompressed, on any Python version: such a
 file whose first bytes are a zstd frame or a zstd skippable frame is a coverage shortfall.
 Named only by a codec includes <code>bundle.zst</code>, <code>x.dat.zst</code> and a <code>.zst</code> or <code>.zstd</code> named as a
 model, an archive or another codec (<code>model.pkl.zst</code>, <code>bundle.zip.zst</code>, <code>weights.tgz.zst</code>, which
 <code>tar</code> reads as the archive inside); any other <code>.zst</code> or <code>.zstd</code> (<code>data.jsonl.zst</code>) is left alone, as the
-name without the codec is. The HDF5 signature is looked for where the HDF5 library looks: at the
-start and after a userblock of 512, 1024, 2048 bytes and so on, up to the end of the file,
-and in a file with no suffix up to the end of its first 64 KiB. The
+name without the codec is. The HDF5 signature is looked for where the HDF5 library looks: at the start and after a
+userblock of 512, 1024, 2048 bytes and so on, up to the end of the file. The
 model config is read from the first 16 MiB, so a file whose signature or config lies past
 that, or a <code>.keras</code> whose <code>config.json</code> is longer, is reported as not scanned rather than
 clean, also when a Lambda layer was found in the part read. For an <code>.h5</code> or <code>.hdf5</code> file that fits in the first 16 MiB and holds the signature at none of those positions, a Lambda marker is reported as a <code>high</code> finding instead of the missing-signature reason, a Git LFS pointer is reported as not scanned with its LFS reason, and other files are reported as not scanned.
@@ -660,8 +672,7 @@ the reason &quot;begins with bytes a loader that opens files by content reads as
 an array or an archive, whatever follows them&quot;. Either reason is reported beside a <code>high</code>
 finding for a Lambda marker in the file, and beside the missing-signature reason, so a waiver
 of the other finding does not hide it.
-A <code>.keras</code> file that starts with neither a zip local file header nor the end record of an empty zip archive is checked the same way and reported as not scanned with the same two reasons where applicable. <code>zipfile</code> finds the archive from its end, so Keras can read the config while a loader that opens files by content reads the leading bytes. An HDF5 model saved with no
-suffix behind a userblock that ends past its first 64 KiB is neither listed nor read. An
+A <code>.keras</code> file that starts with neither a zip local file header nor the end record of an empty zip archive is checked the same way and reported as not scanned with the same two reasons where applicable. <code>zipfile</code> finds the archive from its end, so Keras can read the config while a loader that opens files by content reads the leading bytes. An
 HDF5 file holding a fractal heap stored compressed, where an attribute such as the model
 config is kept as bytes no search can read, is reported as not scanned. A <code>TFOpLambda</code> or
 <code>SlicingOpLambda</code> layer, which tf_keras rebuilds by calling the TensorFlow function its
@@ -827,14 +838,26 @@ bz2, lzma, xz or lz4 header, or joblib's own legacy one, is decompressed first, 
 <code>joblib.load</code> does whatever the name, up to 64 MiB per file or member, 512 MiB per archive
 and 1,024 streams back to back; past a bound, damaged part-way (what was decompressed
 before the damage is still read), or in lz4 or another form it cannot decompress, it is a
-coverage shortfall. A zip whose
-central directory is not where its end record declares it, as with bytes before the zip
-or two directories, is a coverage shortfall rather than read, because zip readers would
-disagree on its members, and so is a member stored with two different sizes or whose local
-header disagrees with its directory entry, and a pickle read that crosses the end of a
-frame; a <code>.zip</code> is found by its end record wherever the zip data starts, and is
-also read as a stream when its first bytes are not a zip's,
-and a file that starts with an end record is opened as a zip, as <code>np.load</code> does. In a
+coverage shortfall. Under any name <code>pickle_opcode</code> reads other than <code>.zip</code>, if a file starts with other bytes and holds a zip
+end record within 69,654 bytes of its end, the rule checks the zip. When <code>zipfile</code> opens
+it and torch's reader finds the central directory where the end record declares it, the
+rule reads the members as it does for any zip. If <code>zipfile</code> opens it but torch's reader
+finds no central directory at that offset, the rule reads only what loaders that use
+<code>zipfile</code> unpickle. These are the sole file in a single-file zip, as loaded by <code>torch.hub</code>,
+and <code>serialized_state_dict.pt</code>, <code>serialized_state_dict.json</code>, <code>serialized_constants.pt</code>,
+<code>serialized_constants.json</code> and <code>serialized_example_inputs.pt</code> in a zip with a <code>version</code>
+record, as loaded by <code>torch.export.load</code> for its older format. If the two readers would
+read different central directories, the file is reported as not scanned because &quot;zip
+readers would disagree on its members&quot;. If <code>zipfile</code> cannot open the zip, the reason is
+&quot;a zip end record lies where torch's zip reader finds one, but the zip does not open;
+not scanned&quot;. Reading a zip behind other bytes does not count the file as examined.
+A member stored with two different sizes or whose local header disagrees with its
+directory entry is a coverage shortfall, as is a pickle read that crosses the end of a
+frame. A <code>.zip</code> is found by its end record wherever the zip data starts, and is refused as not
+scanned when its central directory is not where its end record declares it, as with
+bytes before the zip or two directories; it is also read as a stream when its first
+bytes are not a zip's. A file that starts with an end record
+is opened as a zip, as <code>np.load</code> does. In a
 legacy tar, the <code>storages</code> and <code>tensors</code> members are read as <code>torch.load</code> reads them, a
 pickle before each run of raw tensor bytes; a layout it cannot follow is a coverage
 shortfall. A file that starts as a zip and whose first 512-byte block is a tar header is also

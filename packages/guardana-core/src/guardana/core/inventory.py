@@ -22,12 +22,9 @@ from guardana.core.formats.content import (
     loader_reads,
     raw_pickle_imports,
 )
-from guardana.core.formats.hdf5 import (
-    HDF5_HEAD_BYTES,
-    find_hdf5_signature,
-    find_hdf5_signature_in_head,
-)
+from guardana.core.formats.hdf5 import find_hdf5_signature
 from guardana.core.formats.names import extracted_name
+from guardana.core.formats.zip_end import holds_end_record
 from guardana.core.observation import Observation, ObservationKind
 from guardana.core.target import Target
 from guardana.core.target.protocols import ChatEndpoint, FileReader
@@ -130,11 +127,11 @@ _SNIFFED_SUFFIXES: dict[str, tuple[tuple[bytes, str], ...]] = {
     ".tf": (),
 }
 """Suffixes other formats share, listed only when the first bytes name a model container."""
-_HDF5_SNIFFED_SUFFIXES = frozenset({".bin", ".model", ".hdf", ".weights", ".tf", ""})
-"""Suffixes also listed when they hold an HDF5 file, which a Keras loader opens by content."""
-_HEAD_SNIFFED_SUFFIXES = frozenset({""})
-"""Suffixes that name nothing at all, so the HDF5 signature is looked for in one bounded read
-of the file's head rather than wherever a userblock may put it."""
+_HDF5_SNIFFED_SUFFIXES = frozenset(
+    {".bin", ".sav", ".p", ".model", ".dat", "", ".hdf", ".weights", ".tf"}
+)
+"""Suffixes also listed when they hold an HDF5 file, which a Keras loader opens by content:
+the names loaders open by content and the ones HDF5 files are saved under."""
 _KERAS_HDF5 = "keras-hdf5"
 _MODEL_DIRECTORY_FILES: dict[str, tuple[tuple[str, ...], str]] = {
     "config.json": (("metadata.json", "model.weights.h5", "model.weights.npz"), "keras-directory"),
@@ -235,13 +232,13 @@ def _regular_file(path: Path) -> bool:
 
 
 def _sniffed_format(
-    path: Path, signatures: tuple[tuple[bytes, str], ...], *, hdf5: bool, head_only: bool
+    path: Path, signatures: tuple[tuple[bytes, str], ...], *, hdf5: bool
 ) -> str | None:
     if not _regular_file(path):
         return None
     try:
         with path.open("rb") as handle:
-            head = handle.read((HDF5_HEAD_BYTES if head_only else FIRST_READ_BYTES) + 1)
+            head = handle.read(FIRST_READ_BYTES + 1)
             named = next((name for magic, name in signatures if head.startswith(magic)), None)
             if named is not None:
                 return named
@@ -249,10 +246,7 @@ def _sniffed_format(
                 return _PICKLE
             if not hdf5:
                 return None
-            if head_only:
-                found = find_hdf5_signature_in_head(head[:HDF5_HEAD_BYTES])
-            else:
-                found = find_hdf5_signature(handle, os.fstat(handle.fileno()).st_size)
+            found = find_hdf5_signature(handle, os.fstat(handle.fileno()).st_size)
             return _KERAS_HDF5 if found is not None else None
     except OSError:
         return None
@@ -298,7 +292,6 @@ def _model_format(path: Path, suffix: str, name: str) -> str | None:
             path,
             _SNIFFED_SUFFIXES[suffix],
             hdf5=suffix in _HDF5_SNIFFED_SUFFIXES,
-            head_only=suffix in _HEAD_SNIFFED_SUFFIXES,
         )
     return None
 
@@ -425,7 +418,10 @@ def read_by_model_loaders(
 def _loaded_by_content(path: Path) -> bool:
     """Whether a loader opening `path` by content reads it; True for a file it cannot read.
 
-    One short read, and a longer one only while the head reads as a pickle to its end.
+    One short read, and a longer one only while the head reads as a pickle to its end. A
+    head no loader reads is still read when an HDF5 signature sits where the HDF5 library
+    looks for one, or a zip end record where a zip reader looks for one: those loaders find
+    their data past the head.
     """
     if not _regular_file(path):
         return False
@@ -436,6 +432,9 @@ def _loaded_by_content(path: Path) -> bool:
             if found is None:
                 head += handle.read(HEAD_MAX_BYTES + 1 - len(head))
                 found = loader_reads(head[:HEAD_MAX_BYTES], cut=len(head) > HEAD_MAX_BYTES)
+            if found is False:
+                size = os.fstat(handle.fileno()).st_size
+                found = find_hdf5_signature(handle, size) is not None or holds_end_record(handle)
     except OSError:
         return True
     return found is not False

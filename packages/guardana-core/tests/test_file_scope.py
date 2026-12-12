@@ -1,5 +1,7 @@
 """A file run records every file it listed and the excludes it applied, with their source."""
 
+import io
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -283,6 +285,40 @@ def test_a_file_a_loader_opens_by_content_is_kept_by_its_first_bytes(tmp_path: P
     (tmp_path / ".guardanaignore").write_text("*\n")
 
     assert _kept(tmp_path) == ["bundle", "clf.sav", "weights.dat", "x.p"]
+
+
+def _zip_bytes() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("data.pkl", date_time=(2020, 1, 1, 0, 0, 0)), b"N.")
+    return buffer.getvalue()
+
+
+def test_a_file_a_loader_finds_past_its_first_bytes_is_kept(tmp_path: Path) -> None:
+    hdf5 = b"\x89HDF\r\n\x1a\n" + bytes(16)
+    (tmp_path / "model.bin").write_bytes(b"JUNKJUNK" + _zip_bytes())
+    (tmp_path / "weights.p").write_bytes(b"JUNKJUNK" + _zip_bytes() + b" " * 69_000)
+    (tmp_path / "model.sav").write_bytes(bytes(512) + hdf5)
+    (tmp_path / "blob").write_bytes(bytes(128 * 1024) + hdf5)
+    (tmp_path / "table.dat").write_bytes(bytes(range(256)) * 300)
+    (tmp_path / "late.dat").write_bytes(b"JUNKJUNK" + _zip_bytes() + b" " * 70_000)
+    (tmp_path / "notes.txt").write_bytes(b"JUNKJUNK" + _zip_bytes())
+    (tmp_path / ".guardanaignore").write_text("*\n")
+
+    assert _kept(tmp_path) == ["blob", "model.bin", "model.sav", "weights.p"]
+
+
+def test_a_link_to_a_file_a_loader_finds_past_its_first_bytes_is_kept(tmp_path: Path) -> None:
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "blobs" / "a.txt").write_bytes(bytes(512) + b"\x89HDF\r\n\x1a\n" + bytes(16))
+    (tmp_path / "blobs" / "b.txt").write_bytes(b"JUNKJUNK" + _zip_bytes())
+    (tmp_path / "blobs" / "c.txt").write_bytes(bytes(range(256)) * 300)
+    (tmp_path / "weights.p").symlink_to(tmp_path / "blobs" / "a.txt")
+    (tmp_path / "x.dat").symlink_to(tmp_path / "blobs" / "b.txt")
+    (tmp_path / "plain").symlink_to(tmp_path / "blobs" / "c.txt")
+    (tmp_path / ".guardanaignore").write_text("*\n")
+
+    assert _kept(tmp_path) == ["weights.p", "x.dat"]
 
 
 def test_a_link_named_as_a_model_is_kept_and_its_destination_checked(tmp_path: Path) -> None:

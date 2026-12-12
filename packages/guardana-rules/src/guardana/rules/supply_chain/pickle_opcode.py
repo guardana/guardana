@@ -17,9 +17,11 @@ from enum import Enum, StrEnum
 from pathlib import Path
 from typing import IO
 
+from guardana.core.formats import find_hdf5_signature
 from guardana.core.formats.content import HEAD_MAX_BYTES, raw_pickle_imports
 from guardana.core.formats.names import extracted_name as _extracted_name
 from guardana.core.formats.names import folded
+from guardana.core.formats.zip_end import holds_end_record
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -113,7 +115,9 @@ from guardana.rules.supply_chain._zip import (
     declared_directory_start,
     decoded_disagreement,
     member_disagreement,
+    torch_finds_directory,
     unpacking_disagreement,
+    zipfile_loaded_members,
 )
 from guardana.rules.supply_chain._zip import listing_refusal as zip_listing_refusal
 
@@ -486,6 +490,10 @@ _CROSSED_FRAME_SUMMARY = (
     "places; not scanned past it"
 )
 _UNREADABLE = "not a readable regular file; not scanned"
+_END_RECORD_UNOPENED = (
+    "a zip end record lies where torch's zip reader finds one, but the zip does not open; "
+    "not scanned"
+)
 _SET_DIGEST_HEX = 12
 
 
@@ -1216,6 +1224,24 @@ def _oversized_summary(oversized: bool) -> str | None:
     return f"raw pickle larger than {_MAX_PICKLE_BYTES} bytes; not scanned in full"
 
 
+def _head_and_end(path: Path) -> tuple[bytes, bool, bool] | None:
+    """Read a file's first `_BIN_PROBE_BYTES`, and whether its end holds a zip end record.
+
+    One open, judged as `read_bytes_bounded` judges a file: None when it is no regular file
+    or cannot be read. The flag after the head says the file goes on past it.
+    """
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            raw = handle.read(_BIN_PROBE_BYTES + 1)
+            cut = len(raw) > _BIN_PROBE_BYTES
+            ended = holds_end_record(handle if cut else io.BytesIO(raw))
+    except OSError:
+        return None
+    return raw[:_BIN_PROBE_BYTES], cut, ended
+
+
 def _is_zip(path: Path) -> bool:
     """Whether `zipfile` finds a zip in the regular file at `path`, opened without blocking."""
     try:
@@ -1223,6 +1249,54 @@ def _is_zip(path: Path) -> bool:
             return zipfile.is_zipfile(handle)
     except OSError:
         return False
+
+
+def _opens_as_hdf5(path: Path) -> bool:
+    """Whether the HDF5 library also opens `path`, so it is left for the rule that reads HDF5.
+
+    A run counts a file as examined whichever rule marks it, and a Keras loader opens HDF5
+    behind a userblock whatever comes first.
+    """
+    try:
+        with io.BufferedReader(open_regular(path)) as handle:
+            return find_hdf5_signature(handle, os.fstat(handle.fileno()).st_size) is not None
+    except OSError:
+        return True
+
+
+def _zip_view(
+    report: "_FileReport", handle: IO[bytes], archive: zipfile.ZipFile, *, torch_refuses: bool
+) -> list[zipfile.ZipInfo] | None:
+    """Return the members to read from `archive`, or None when none is read.
+
+    When torch's reader finds no directory, only the members loaders that open the file with
+    `zipfile` unpickle are read. Otherwise a zip whose readers would disagree on its directory
+    is refused unread. Every entry is returned, not every name: two members may share a name,
+    and opening by name reads only the last of them.
+    """
+    if torch_refuses:
+        return zipfile_loaded_members(archive) or None
+    # `start_dir` is where `zipfile` found the central directory; it is public on `ZipFile`
+    # in every supported Python, unlike the end record.
+    declared = declared_directory_start(handle)
+    if declared != archive.start_dir:
+        report.unscanned(
+            "zip readers would disagree on its members: its central directory "
+            f"is read at byte {archive.start_dir}, while its end record declares "
+            f"{'no readable offset' if declared is None else f'byte {declared}'}; "
+            "not scanned"
+        )
+        return None
+    return archive.infolist()
+
+
+def _torch_finds_directory(path: Path) -> bool:
+    """Whether torch's zip reader finds the central directory of the zip `zipfile` opens here."""
+    try:
+        with open_regular(path) as handle:
+            return torch_finds_directory(handle)
+    except OSError:
+        return True
 
 
 def _blank(path: Path) -> bool:
@@ -2919,7 +2993,8 @@ class PickleOpcodeRule(ArtifactRule):
                 ctx.examined(path)
             else:
                 report = _FileReport(path, ctx)
-                if (yield from self._scan(report, by_content=True)) or report.counted:
+                read = yield from self._scan(report, by_content=True)
+                if (read or report.counted) and not _opens_as_hdf5(path):
                     ctx.examined(path)
         for path in target.iter_files(_COMPRESSED_SUFFIXES):
             yield from self._scan_compressed_name(path, ctx)
@@ -2964,7 +3039,8 @@ class PickleOpcodeRule(ArtifactRule):
     def _scan_head_read(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         """Scan a file whose name says nothing of its format; count it when it held a model."""
         report = _FileReport(path, ctx, head_only=True)
-        if (yield from self._scan(report, by_content=True)) or report.counted:
+        read = yield from self._scan(report, by_content=True)
+        if (read or report.counted) and not _opens_as_hdf5(path):
             ctx.examined(path)
 
     def _scan(
@@ -3058,7 +3134,34 @@ class PickleOpcodeRule(ArtifactRule):
             as_stream = self._read_unarchived(report, magic, by_content=True)
             as_tar = _read_as_tar(report, magic) and self._scan_tar(report)
             return as_zip or as_stream or as_tar or refused
-        return self._read_unzipped(report, magic, by_content=by_content, refused=refused)
+        read = self._read_unzipped(report, magic, by_content=by_content, refused=refused)
+        self._read_zip_by_its_end(report, None)
+        return read
+
+    def _read_zip_by_its_end(self, report: _FileReport, found: bool | None) -> None:
+        """Read zip data a file that does not start as a zip holds, found by its end record.
+
+        `torch.package` and `torch.jit.load` open a file by its end record whatever comes
+        before it, and `torch.export.load` and `torch.hub` open it with `zipfile` when torch's
+        reader refuses it, so its members are read and reported, or the file is reported
+        unread when only torch's zip reader would find them. `found` says whether the end
+        record was already found, None to look for it. Never counted as examined on this
+        account: the inventory lists such a file by its first bytes, and what they hold is for
+        the rule that reads that form.
+        """
+        if found is None:
+            try:
+                with io.BufferedReader(open_regular(report.path)) as handle:
+                    found = holds_end_record(handle)
+            except OSError:
+                report.unscanned(_UNREADABLE)
+                return
+        if not found:
+            return
+        if _is_zip(report.path):
+            self._scan_zip(report, torch_refuses=not _torch_finds_directory(report.path))
+        else:
+            report.unscanned(_END_RECORD_UNOPENED)
 
     def _read_unzipped(
         self, report: _FileReport, magic: bytes, *, by_content: bool, refused: bool
@@ -3412,18 +3515,26 @@ class PickleOpcodeRule(ArtifactRule):
         """Read a file whose name says nothing of its format, by its first bytes.
 
         One bounded read decides: a file that is no pickle, compressed pickle, NPY array,
-        zip or tar costs nothing more and is left alone, unreadable or not, as is a Git LFS
-        pointer or a 7z archive, which no loader opens. An archive is read as a plain one.
+        zip or tar is left alone, unreadable or not, as is a Git LFS pointer or a 7z archive,
+        which no loader opens. Its end is still searched for a zip end record, from the
+        same open; see `_read_zip_by_its_end`. An archive is read as a plain one.
         """
-        head = read_bytes_bounded(report.path, _BIN_PROBE_BYTES)
+        head = _head_and_end(report.path)
         if head is None:
             return False
-        data, cut = head
+        data, cut, ended = head
         magic = report.magic = data[:_MAGIC_SNIFF_BYTES]
         report.listed = _listed_as_pickle(data, cut=cut)
         if magic.startswith((_ZIP_MAGIC, _EMPTY_ZIP_MAGIC)):
             as_zip = self._scan_zip(report)
             return (_opens_as_tar(magic) and self._scan_tar(report)) or as_zip
+        read = self._read_head_unzipped(report, data, cut=cut)
+        self._read_zip_by_its_end(report, ended)
+        return read
+
+    def _read_head_unzipped(self, report: _FileReport, data: bytes, *, cut: bool) -> bool:
+        """Read a file that does not start as a zip by its first bytes `data`; see `_read_head`."""
+        magic = report.magic
         if magic.startswith(NPY_MAGIC):
             self._scan_npy(report)
             return True
@@ -3646,16 +3757,19 @@ class PickleOpcodeRule(ArtifactRule):
             unparsed="array of Python objects whose data is not a pickle stream",
         )
 
-    def _scan_zip(self, report: _FileReport) -> bool:
+    def _scan_zip(self, report: _FileReport, *, torch_refuses: bool = False) -> bool:
         """Scan a zip's members; return whether it was a model this rule read.
 
         A model archive has every member read. A plain `.zip` has only the members named
         as models read, and is a model only when it holds one. The member bound counts
         only the members read. A zip whose end records declare more entries, or a larger
         central directory, than one archive may list is refused before it is opened; one
-        whose readers would disagree on its members is not read at all, and a member named
-        as a model no reader here opens is named unread.
+        whose readers would disagree on its members is not read at all, unless torch's zip
+        reader finds no directory in it (`torch_refuses`): then only the members loaders that
+        open it with `zipfile` unpickle are read. A member named as a model no reader here
+        opens is named unread.
         """
+        report.container = "zip"
         # Opened from the path, not from bytes in memory: a checkpoint for a 7B
         # model is a multi-GB zip, and holding it whole just to list its members
         # would make scanning a real model cost more RAM than serving it.
@@ -3669,31 +3783,23 @@ class PickleOpcodeRule(ArtifactRule):
                 if refusal is not None:
                     report.unscanned(f"{refusal}; not scanned")
                     return True
-                return self._scan_zip_members(report, handle)
+                return self._scan_zip_members(report, handle, torch_refuses=torch_refuses)
         except _ZIP_ERRORS as error:
             report.unscanned(f"malformed zip container ({type(error).__name__}); not scanned")
             return True
 
-    def _scan_zip_members(self, report: _FileReport, handle: IO[bytes]) -> bool:
+    def _scan_zip_members(
+        self, report: _FileReport, handle: IO[bytes], *, torch_refuses: bool = False
+    ) -> bool:
         """Scan the members of the zip open on `handle`, whose listing bounds were checked."""
         every_member = not report.plain_zip
         size = os.fstat(handle.fileno()).st_size
         budget = _OpcodeBudget(_ARCHIVE_OPCODE_FLOOR + size)
         with zipfile.ZipFile(handle) as archive:
-            # `start_dir` is where `zipfile` found the central directory; it is
-            # public on `ZipFile` in every supported Python, unlike the end record.
-            declared = declared_directory_start(handle)
-            if declared != archive.start_dir:
-                report.unscanned(
-                    "zip readers would disagree on its members: its central directory "
-                    f"is read at byte {archive.start_dir}, while its end record declares "
-                    f"{'no readable offset' if declared is None else f'byte {declared}'}; "
-                    "not scanned"
-                )
-                return True
-            # Every entry, not every name: two members may share a name, and
-            # opening by name reads only the last of them.
-            members = archive.infolist()
+            members = _zip_view(report, handle, archive, torch_refuses=torch_refuses)
+            if members is None:
+                return not torch_refuses
+            listed = archive.infolist()
             if report.keras:
                 members = _openable_keras_members(report, members)
             names = frozenset(name for info in members for name in _zip_names(info))
@@ -3732,7 +3838,7 @@ class PickleOpcodeRule(ArtifactRule):
             # Keras opens a `.keras` with `zipfile`, never by walking its local headers, and
             # that walk reads the whole file, which for real weights is gigabytes.
             walked = (report.plain_zip and not report.keras) or report.tar_named
-            hidden = walked and self._unpacked_otherwise(report, handle, members, archive, size)
+            hidden = walked and self._unpacked_otherwise(report, handle, listed, archive, size)
             apart = _apart_from_shared_headers(report, members)
             chosen, unpeeked, linked = self._choose_zip_members(
                 archive, apart, budget, every_member=every_member, restored=walked

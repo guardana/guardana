@@ -23,6 +23,8 @@ import zlib
 from dataclasses import dataclass
 from typing import IO, Protocol
 
+from guardana.core.formats.zip_end import holds_end_record
+
 ARCHIVE_MAX_ENTRIES = 100_000
 """Entries one archive may list, read or not.
 
@@ -61,9 +63,6 @@ _END64_SIGNATURE = b"PK\x06\x06"
 _CENTRAL_RECORD = struct.Struct("<4s24x3H12x")
 _CENTRAL_SIGNATURE = b"PK\x01\x02"
 _MAX_COMMENT = 0xFFFF
-# miniz, the zip reader inside `torch`, looks for the end record in 4 KiB reads back from the
-# end and stops only after the read that passes 64 KiB plus the record.
-_FURTHEST_END_RECORD = _MAX_COMMENT + 1 + _END.size + 4096
 _UNSET16 = 0xFFFF
 _UNSET32 = 0xFFFFFFFF
 _ENTRIES_HERE, _ENTRIES, _SIZE, _OFFSET = 3, 4, 5, 6
@@ -103,20 +102,6 @@ def _end_record(handle: IO[bytes], file_size: int) -> tuple[int, tuple[int, ...]
     if at < 0 or len(window) - at < _END.size:
         return None
     return window_start + at, _END.unpack(window[at : at + _END.size])
-
-
-def holds_end_record(handle: IO[bytes]) -> bool:
-    """Whether `handle` holds a zip end record signature where `zipfile` or miniz looks for one.
-
-    A record either would then refuse still counts: this tells whether a file may open as a
-    zip, not whether it does.
-    """
-    file_size = handle.seek(0, os.SEEK_END)
-    if file_size < _END.size:
-        return False
-    window_start = max(file_size - _FURTHEST_END_RECORD, 0)
-    window = _read_at(handle, window_start, file_size - window_start)
-    return window.find(_END_SIGNATURE, 0, len(window) - _END.size + len(_END_SIGNATURE)) >= 0
 
 
 def _end_records(handle: IO[bytes]) -> _EndRecords | None:
@@ -165,6 +150,72 @@ def declared_directory_start(handle: IO[bytes]) -> int | None:
         if plain not in (_UNSET32, wide):
             return None
     return end64[_OFFSET64]
+
+
+def torch_finds_directory(handle: IO[bytes]) -> bool:
+    """Whether torch's zip reader finds a central directory where the end records declare one.
+
+    It reads the directory at the declared offset only, so it refuses a zip whose offsets
+    count from where the zip data starts, such as one stored as the last member of a tar.
+    End records that declare no single directory count as found: readers differ on them.
+    """
+    size = handle.seek(0, os.SEEK_END)
+    declared = declared_directory_start(handle)
+    if declared is None:
+        return True
+    if declared >= size:
+        return False
+    handle.seek(declared)
+    return handle.read(len(_CENTRAL_SIGNATURE)) == _CENTRAL_SIGNATURE
+
+
+_EXPORT_UNPICKLED = frozenset(
+    {
+        "serialized_state_dict.pt",
+        "serialized_state_dict.json",
+        "serialized_constants.pt",
+        "serialized_constants.json",
+        "serialized_example_inputs.pt",
+    }
+)
+
+
+def zipfile_loaded_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """Return the members loaders that open with `zipfile` unpickle once torch refuses the file.
+
+    `torch.hub` loads the one entry of a zip that holds a single file, and `torch.export.load`
+    the serialized state, constants and inputs of a zip that holds a `version` record. No other
+    model loader opens a file that does not start as a zip with `zipfile`.
+    """
+    members = archive.infolist()
+    if len(members) == 1 and not members[0].is_dir():
+        return members
+    if "version" in archive.namelist():
+        return [info for info in members if info.filename in _EXPORT_UNPICKLED]
+    return []
+
+
+def opens_by_its_end(handle: IO[bytes]) -> bool:
+    """Whether a loader that finds a zip by its end record, as torch does, may open the file.
+
+    That is an end record where torch looks for one in a zip `zipfile` cannot open, one whose
+    central directory torch finds where it is declared, or one whose `zipfile` view holds
+    members a loader unpickles. A listing past the bounds counts, as nothing here reads it.
+    """
+    if not holds_end_record(handle):
+        return False
+    try:
+        if not zipfile.is_zipfile(handle):
+            return True
+        refusal = listing_refusal(
+            handle, max_entries=ARCHIVE_MAX_ENTRIES, max_directory_bytes=ZIP_DIRECTORY_MAX_BYTES
+        )
+        if refusal is not None or torch_finds_directory(handle):
+            return True
+        with zipfile.ZipFile(handle) as archive:
+            return bool(zipfile_loaded_members(archive))
+    except (OSError, *ZIP_ERRORS):
+        return True
 
 
 @dataclass(frozen=True, slots=True)
