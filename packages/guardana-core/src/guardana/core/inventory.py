@@ -27,6 +27,7 @@ from guardana.core.formats.hdf5 import (
     find_hdf5_signature,
     find_hdf5_signature_in_head,
 )
+from guardana.core.formats.names import extracted_name
 from guardana.core.observation import Observation, ObservationKind
 from guardana.core.target import Target
 from guardana.core.target.protocols import ChatEndpoint, FileReader
@@ -112,13 +113,18 @@ when its first bytes say which model container it is; one that says nothing is n
 listed."""
 _PICKLE = "pickle"
 _PICKLE_SIGNATURES = tuple(entry for entry in _BIN_SIGNATURES if entry[1] == _PICKLE)
+# llama.cpp opens a GGUF by its header whatever the file is called, and a name judged by
+# content says nothing about which of the two it holds.
+_CONTENT_SIGNATURES = _PICKLE_SIGNATURES + tuple(
+    entry for entry in _BIN_SIGNATURES if entry[1] == "gguf"
+)
 _SNIFFED_SUFFIXES: dict[str, tuple[tuple[bytes, str], ...]] = {
     _BIN_SUFFIX: _BIN_SIGNATURES,
-    ".sav": _PICKLE_SIGNATURES,
-    ".p": _PICKLE_SIGNATURES,
-    ".model": _PICKLE_SIGNATURES,
-    ".dat": _PICKLE_SIGNATURES,
-    "": _PICKLE_SIGNATURES,
+    ".sav": _CONTENT_SIGNATURES,
+    ".p": _CONTENT_SIGNATURES,
+    ".model": _CONTENT_SIGNATURES,
+    ".dat": _CONTENT_SIGNATURES,
+    "": _CONTENT_SIGNATURES,
     ".hdf": (),
     ".weights": (),
     ".tf": (),
@@ -319,9 +325,10 @@ def named_as_model(name: str) -> bool:
 def named_as_archived_model(member: str) -> bool:
     """Whether a member of a plain archive is named as a model a person loads once it is extracted.
 
-    `member` is the path inside the archive; only its last part counts, in any case.
+    `member` is the path inside the archive, judged by the file name an extracting tool writes
+    it as, folded as the file system it lands on folds it (`extracted_name`).
     """
-    base = member.rsplit("/", 1)[-1].lower()
+    base = extracted_name(member)
     suffix = base[base.rfind(".") :] if "." in base else ""
     if base in _ARCHIVED_TORCH_NAMES or suffix in _ARCHIVED_MODEL_SUFFIXES:
         return True

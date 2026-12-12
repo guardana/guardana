@@ -52,11 +52,11 @@ Or as a container, where the same three commands are three `docker run`s:
 
 ```bash
 docker run --rm -e GUARDANA_DATABASE_URL="$GUARDANA_DATABASE_URL" \
-  ghcr.io/guardana/guardana-collector:1.6 migrate
+  ghcr.io/guardana/guardana-collector:1.7 migrate
 docker run --rm -e GUARDANA_DATABASE_URL="$GUARDANA_DATABASE_URL" \
-  ghcr.io/guardana/guardana-collector:1.6 bootstrap --org acme --project web
+  ghcr.io/guardana/guardana-collector:1.7 bootstrap --org acme --project web
 docker run -d -p 8000:8000 -e GUARDANA_DATABASE_URL="$GUARDANA_DATABASE_URL" \
-  ghcr.io/guardana/guardana-collector:1.6
+  ghcr.io/guardana/guardana-collector:1.7
 ```
 
 The image's default command is `serve --host 0.0.0.0 --port 8000`, and it does
@@ -536,7 +536,7 @@ out. `guardana-collector run list --limit N` still lists the older runs.
 
 The list of sources with only older submissions and its completeness flag are
 `window.sources_outside` and `window.sources_outside_complete`
-(`Added in Guardana Unreleased`). The list is sorted by name and is empty when
+(`Added in Guardana 1.7.0`). The list is sorted by name and is empty when
 `window.complete` is `true`. A source that has never submitted appears in neither
 `by_source` nor `window.sources_outside`. The flag is `false` when the collector
 stops at its limit of checking the first 1,000 source names in name order, so the

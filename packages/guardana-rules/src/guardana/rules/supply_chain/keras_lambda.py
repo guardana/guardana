@@ -7,7 +7,7 @@ import zipfile
 from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, NamedTuple
 
 from guardana.core.formats import (
     HDF5_HEAD_BYTES,
@@ -42,7 +42,6 @@ from guardana.rules.supply_chain._zip import (
     ARCHIVE_MAX_ENTRIES,
     ZIP_DIRECTORY_MAX_BYTES,
     ZIP_ERRORS,
-    ZSTD_METHOD,
     listing_refusal,
 )
 from guardana.rules.supply_chain.saved_model_ops import SavedModelOpsRule, names_a_file_elsewhere
@@ -407,6 +406,9 @@ def _tf_call(node: object) -> _TfCall:
 
 # Not None: a config whose JSON is `null` was read, and is no model either.
 _UNREADABLE = object()
+_KERAS_CONFIG_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+"""The compression methods a config is opened under: the ones Keras writes. `zipfile` inflates
+bzip2 and LZMA with no bound on what one read yields, and zstd only on some Python versions."""
 _PARTLY_READ = f"only the first {_MAX_CONFIG_BYTES} bytes were read"
 _NOT_HDF5 = "not an HDF5 file: the HDF5 signature is neither at its start nor after a userblock"
 _PICKLE_HEAD = "begins with a pickle stream, which a pickle loader reads whatever follows it"
@@ -422,6 +424,9 @@ _LOADER_HEAD = (
 # at the head of those is examined there; under these names nothing else reads it.
 _PICKLE_UNREAD_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".weights", ".tf"})
 _PICKLE_PROTO_HEADS = tuple(bytes((0x80, protocol)) for protocol in range(6))
+# A local file header, or the end record of an archive with no entries.
+_ZIP_HEADS = (b"PK\x03\x04", b"PK\x05\x06")
+_UNREAD_FILE = "file could not be read"
 
 
 @dataclass(frozen=True, slots=True)
@@ -675,7 +680,12 @@ class KerasLambdaRule(ArtifactRule):
                 ctx.examined(path)
 
     def _scan_keras(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
-        refusal, config = _checked_keras_config(path)
+        head, refusal, config = _checked_keras_config(path)
+        if head is not None:
+            # `zipfile` finds a Keras archive from its end, so bytes in front of its first
+            # entry are read only by a loader that opens files by content, and nothing the
+            # config shows says what that loader runs.
+            yield self._unscanned(path, head, ctx)
         if refusal is not None:
             # An archive whose listing costs more than any model does, or whose config entry
             # `zipfile` reads differently across Python versions, is not opened for its config;
@@ -702,8 +712,10 @@ class KerasLambdaRule(ArtifactRule):
     def _scan_config(
         self, path: Path, config: object, ctx: RuleContext, unreadable: str
     ) -> Iterator[Finding]:
+        # A config that was not read is unread whatever markers its bytes show, so a waiver
+        # of a marker finding cannot hide it.
         if config is _UNREADABLE:
-            yield from self._byte_scan(path, ctx, fallback_reason=unreadable)
+            yield from self._byte_scan(path, ctx, fallback_reason=unreadable, whole=True)
             return
         try:
             modules = [_dangerous_module(found) for found in _iter_lambda_configs(config)]
@@ -713,7 +725,7 @@ class KerasLambdaRule(ArtifactRule):
             lookups = list(_iter_lookup_layers(config))
         except RecursionError:
             reason = "its model config is nested too deeply to walk"
-            yield from self._byte_scan(path, ctx, fallback_reason=reason)
+            yield from self._byte_scan(path, ctx, fallback_reason=reason, whole=True)
             return
         for module in modules:
             summary = "Keras Lambda layer runs arbitrary code on load"
@@ -775,7 +787,7 @@ class KerasLambdaRule(ArtifactRule):
         """
         prefix = read_bytes_bounded(path, _MAX_CONFIG_BYTES)
         if prefix is None:
-            yield self._unscanned(path, "file could not be read", ctx)
+            yield self._unscanned(path, _UNREAD_FILE, ctx)
             return
         data, truncated = prefix
         if hdf5 and not truncated and find_hdf5_signature_in_head(data) is None:
@@ -815,7 +827,8 @@ class KerasLambdaRule(ArtifactRule):
         """Search bytes read from `path` for class markers; `cut` says why the rest was not read.
 
         A Lambda found in the part read says nothing about the part that was not, so a cut
-        is reported beside the finding. Returns whether `fallback_reason` was reported.
+        is reported beside the finding. Returns whether the file was reported unread for
+        `fallback_reason`, or as a Git LFS pointer, which says why it holds no model.
         """
         found = _CLASS_MARKER.search(data) is not None
         reported = False
@@ -836,6 +849,7 @@ class KerasLambdaRule(ArtifactRule):
                 yield self._finding(path, summary)
         elif cut is None and is_lfs_pointer(data):
             yield self._unscanned(path, LFS_POINTER_REASON, ctx)
+            reported = True
         elif fallback_reason is not None:
             yield self._unscanned(path, fallback_reason, ctx)
             reported = True
@@ -1005,19 +1019,20 @@ def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None]:
     as read only in part instead of passing over it. Without one, a name `pickle_opcode`
     does not read by content is judged by its first bytes here, from the same open.
     """
+    named = path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES
     try:
-        if not path.is_file():
-            return False, None
-        with path.open("rb") as handle:
+        with io.BufferedReader(open_regular(path)) as handle:
             size = os.fstat(handle.fileno()).st_size
             if find_hdf5_signature(handle, size) is not None:
                 return True, None
-            if path.suffix.lower() not in _PICKLE_UNREAD_SUFFIXES:
+            if not named:
                 return False, None
             handle.seek(0)
             head = handle.read(HEAD_MAX_BYTES + 1)
     except OSError:
-        return False, None
+        # Nothing else reads these names by content, so one that is no regular file or
+        # cannot be opened is reported here rather than passed over.
+        return False, _UNREAD_FILE if named else None
     return False, _loader_head(head, cut=len(head) > HEAD_MAX_BYTES)
 
 
@@ -1033,24 +1048,41 @@ def _read_json_file(path: Path) -> object:
     return parsed
 
 
-def _checked_keras_config(path: Path) -> tuple[str | None, object]:
-    """Why a `.keras` archive must not be listed, else its parsed `config.json`.
+class _KerasArchive(NamedTuple):
+    """What one open of a `.keras` file showed."""
 
-    Both come from one open handle, so the archive `zipfile` lists is the one the bounds
-    were checked on. The config is `_UNREADABLE` when the archive was refused, is not a
-    regular file or cannot be read, and an `_OversizedConfig` when it is longer than the
-    read bound.
+    head: str | None
+    """Why a loader that opens files by content reads its first bytes, or None."""
+
+    refusal: str | None
+    """Why the archive must not be listed, or None."""
+
+    config: object
+    """Its parsed `config.json`, `_UNREADABLE`, or an `_OversizedConfig`."""
+
+
+def _checked_keras_config(path: Path) -> _KerasArchive:
+    """Read a `.keras` file's first bytes, its listing bounds and its `config.json`.
+
+    All come from one open handle, so the archive `zipfile` lists is the one the bounds
+    were checked on and the head judged. A head that starts the archive is what every reader
+    opens alike. The config is `_UNREADABLE` when the archive was refused, is not a regular
+    file or cannot be read, and an `_OversizedConfig` when it is longer than the read bound.
     """
+    head: str | None = None
     try:
         with io.BufferedReader(open_regular(path)) as handle:
+            first = handle.read(HEAD_MAX_BYTES + 1)
+            if not first.startswith(_ZIP_HEADS):
+                head = _loader_head(first[:HEAD_MAX_BYTES], cut=len(first) > HEAD_MAX_BYTES)
             refusal = listing_refusal(
                 handle, max_entries=ARCHIVE_MAX_ENTRIES, max_directory_bytes=ZIP_DIRECTORY_MAX_BYTES
             )
             if refusal is not None:
-                return refusal, _UNREADABLE
-            return _read_keras_config(handle)
+                return _KerasArchive(head, refusal, _UNREADABLE)
+            return _KerasArchive(head, *_read_keras_config(handle))
     except (OSError, ValueError, OverflowError, struct.error):
-        return None, _UNREADABLE
+        return _KerasArchive(head, None, _UNREADABLE)
 
 
 def _read_keras_config(handle: BinaryIO) -> tuple[str | None, object]:
@@ -1070,7 +1102,7 @@ def _read_keras_config(handle: BinaryIO) -> tuple[str | None, object]:
                 for other in archive.infolist()
             ):
                 return _SHARED_CONFIG_HEADER, _UNREADABLE
-            if info.compress_type == ZSTD_METHOD:
+            if info.compress_type not in _KERAS_CONFIG_METHODS:
                 return None, _UNREADABLE
             with archive.open(info) as member:
                 raw = member.read(_MAX_CONFIG_BYTES + 1)

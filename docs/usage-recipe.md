@@ -141,19 +141,28 @@ imports it is.
   `recipe lock` and `recipe run` write them. Symlinks are followed, so a linked file is pinned
   by what it holds, and a linked directory is also pinned by where it points, so retargeting it
   changes the pin. The `.pth` files and setuptools `__editable__…finder.py` modules the
-  install's `RECORD` lists are read first: a path they add or map outside the directory, or
-  into a directory the tree pin leaves out (such as `build/`, where a setuptools strict
-  editable install maps its packages, `.venv/` or `*.egg-info/`), is code the pin would not
-  cover, so the distribution stays unpinned. A finder is read only when it is the template a
-  setuptools release 64.0.0 through 84.0.0 writes, with nothing but its mapping, namespaces
-  and own name filled in, and the mapping and namespaces as absolute paths; a `.pth` file
-  imports the finder, which runs all of it, so a finder with any other code leaves the
-  distribution unpinned, and one from a later setuptools whose template differs does too,
-  with that reason. A `.pth` file is read as UTF-8 as `site` reads it, past a byte order
-  mark; setuptools writes it in the locale's encoding, so under a locale that is not UTF-8
-  a `.pth` file naming a path outside ASCII cannot be read and leaves the distribution
-  unpinned. Otherwise each is also pinned by its content and each package
-  and path it maps, relative to the directory. Where they name the directory's absolute path,
+  install's `RECORD` lists are read first: a path they add or map outside the directory, or into
+  a directory the tree pin leaves out (such as `build/`, where a setuptools strict editable
+  install maps its packages, `.venv/` or `*.egg-info/`), is code the pin would not cover, so the
+  distribution stays unpinned. For paths in `.pth` files, Guardana removes `..` steps before
+  following symlinks, as Python's `site` does, and follows setuptools finder paths as written,
+  as Python's import system does. A finder is read only when it is the template a setuptools
+  release 64.0.0 through 84.0.0 writes, with nothing but its mapping, namespaces and own name
+  filled in, and the mapping and namespaces as absolute paths; a `.pth` file imports the finder,
+  which runs all of it, so a finder with any other code leaves the distribution unpinned, and
+  one from a later setuptools whose template differs does too, with that reason. Python 3.11 and
+  Python 3.12 before 3.12.4 read `.pth` files using the locale's encoding (for example, cp1252
+  on Windows) and treat a byte order mark as part of the first line, so the same bytes can
+  import a different module or name a different directory. Guardana leaves the distribution
+  unpinned if its `.pth` file contains any character outside ASCII, including a byte order mark,
+  or if the file cannot be read as UTF-8. Since setuptools writes `.pth` files in the locale's
+  encoding, an editable install whose `.pth` file names a project path with a character outside
+  ASCII stays unpinned. A `.pth` file also leaves the distribution unpinned if it contains a
+  vertical tab, a form feed, `\x1c`, `\x1d`, `\x1e`, `\x85`, `U+2028` or `U+2029` because Python
+  3.12.4 and later also end lines at these characters, while Python 3.11 and Python 3.12 before
+  3.12.4 end lines only at a newline and execute a line starting with `import ` whole. Otherwise
+  each is also pinned by its content and each package and path it maps, relative to the
+  directory. Where they name the directory's absolute path,
   followed by a path separator, a quote or a line end, that path is pinned as a placeholder,
   so moving the project and installing it editable again keeps the pin; a `.pth` line written
   relative to the environment is pinned as written, so it moves with the environment. An

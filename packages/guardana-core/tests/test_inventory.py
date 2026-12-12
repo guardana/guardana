@@ -197,6 +197,16 @@ def test_an_hdf5_file_under_a_shared_name_is_a_model(tmp_path: Path) -> None:
     )
 
 
+def test_a_gguf_under_a_name_judged_by_content_is_a_model(tmp_path: Path) -> None:
+    names = ("model.dat", "llm.model", "weights.sav", "weights.p", "sha256-0123abcd")
+    for name in names:
+        (tmp_path / name).write_bytes(b"GGUF" + bytes(16))
+    (tmp_path / "notes.dat").write_bytes(b"GGU" + bytes(16))
+    (tmp_path / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+
+    assert _model_formats(tmp_path) == dict.fromkeys(names, "gguf")
+
+
 def test_a_config_json_is_a_model_only_inside_a_keras_model_directory(tmp_path: Path) -> None:
     model = tmp_path / "my_model"
     model.mkdir()

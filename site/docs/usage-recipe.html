@@ -15,7 +15,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="w">
 <a class="logo" href="../index.html"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 4.5 5.6v6.1c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V5.6z"/><path d="m8.6 12.1 2.4 2.4 4.5-4.8"/></svg><span>guard<b>ana</b></span></a>
-<a class="vlink" href="https://github.com/guardana/guardana/releases"><span class="ver mono">v1.6.1</span></a>
+<a class="vlink" href="https://github.com/guardana/guardana/releases"><span class="ver mono">v1.7.0</span></a>
 <nav class="links" aria-label="Primary">
 <a href="../docs/index.html" class="sm-keep">Docs</a>
 <a href="../docs/rules/index.html" class="sm-keep">Rules</a>
@@ -380,19 +380,28 @@ recipe's own lock file and output directory when the recipe sits inside the dire
 <code>recipe lock</code> and <code>recipe run</code> write them. Symlinks are followed, so a linked file is pinned
 by what it holds, and a linked directory is also pinned by where it points, so retargeting it
 changes the pin. The <code>.pth</code> files and setuptools <code>__editable__…finder.py</code> modules the
-install's <code>RECORD</code> lists are read first: a path they add or map outside the directory, or
-into a directory the tree pin leaves out (such as <code>build/</code>, where a setuptools strict
-editable install maps its packages, <code>.venv/</code> or <code>*.egg-info/</code>), is code the pin would not
-cover, so the distribution stays unpinned. A finder is read only when it is the template a
-setuptools release 64.0.0 through 84.0.0 writes, with nothing but its mapping, namespaces
-and own name filled in, and the mapping and namespaces as absolute paths; a <code>.pth</code> file
-imports the finder, which runs all of it, so a finder with any other code leaves the
-distribution unpinned, and one from a later setuptools whose template differs does too,
-with that reason. A <code>.pth</code> file is read as UTF-8 as <code>site</code> reads it, past a byte order
-mark; setuptools writes it in the locale's encoding, so under a locale that is not UTF-8
-a <code>.pth</code> file naming a path outside ASCII cannot be read and leaves the distribution
-unpinned. Otherwise each is also pinned by its content and each package
-and path it maps, relative to the directory. Where they name the directory's absolute path,
+install's <code>RECORD</code> lists are read first: a path they add or map outside the directory, or into
+a directory the tree pin leaves out (such as <code>build/</code>, where a setuptools strict editable
+install maps its packages, <code>.venv/</code> or <code>*.egg-info/</code>), is code the pin would not cover, so the
+distribution stays unpinned. For paths in <code>.pth</code> files, Guardana removes <code>..</code> steps before
+following symlinks, as Python's <code>site</code> does, and follows setuptools finder paths as written,
+as Python's import system does. A finder is read only when it is the template a setuptools
+release 64.0.0 through 84.0.0 writes, with nothing but its mapping, namespaces and own name
+filled in, and the mapping and namespaces as absolute paths; a <code>.pth</code> file imports the finder,
+which runs all of it, so a finder with any other code leaves the distribution unpinned, and
+one from a later setuptools whose template differs does too, with that reason. Python 3.11 and
+Python 3.12 before 3.12.4 read <code>.pth</code> files using the locale's encoding (for example, cp1252
+on Windows) and treat a byte order mark as part of the first line, so the same bytes can
+import a different module or name a different directory. Guardana leaves the distribution
+unpinned if its <code>.pth</code> file contains any character outside ASCII, including a byte order mark,
+or if the file cannot be read as UTF-8. Since setuptools writes <code>.pth</code> files in the locale's
+encoding, an editable install whose <code>.pth</code> file names a project path with a character outside
+ASCII stays unpinned. A <code>.pth</code> file also leaves the distribution unpinned if it contains a
+vertical tab, a form feed, <code>\x1c</code>, <code>\x1d</code>, <code>\x1e</code>, <code>\x85</code>, <code>U+2028</code> or <code>U+2029</code> because Python
+3.12.4 and later also end lines at these characters, while Python 3.11 and Python 3.12 before
+3.12.4 end lines only at a newline and execute a line starting with <code>import </code> whole. Otherwise
+each is also pinned by its content and each package and path it maps, relative to the
+directory. Where they name the directory's absolute path,
 followed by a path separator, a quote or a line end, that path is pinned as a placeholder,
 so moving the project and installing it editable again keeps the pin; a <code>.pth</code> line written
 relative to the environment is pinned as written, so it moves with the environment. An

@@ -15,7 +15,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="w">
 <a class="logo" href="../index.html"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 4.5 5.6v6.1c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V5.6z"/><path d="m8.6 12.1 2.4 2.4 4.5-4.8"/></svg><span>guard<b>ana</b></span></a>
-<a class="vlink" href="https://github.com/guardana/guardana/releases"><span class="ver mono">v1.6.1</span></a>
+<a class="vlink" href="https://github.com/guardana/guardana/releases"><span class="ver mono">v1.7.0</span></a>
 <nav class="links" aria-label="Primary">
 <a href="../docs/index.html" class="sm-keep">Docs</a>
 <a href="../docs/rules/index.html" class="sm-keep">Rules</a>
@@ -247,11 +247,11 @@ uvicorn 'guardana.server:create_app' --factory        # what serve does for you
 </code></pre>
 <p>Or as a container, where the same three commands are three <code>docker run</code>s:</p>
 <pre><code class="language-bash">docker run --rm -e GUARDANA_DATABASE_URL=&quot;$GUARDANA_DATABASE_URL&quot; \
-  ghcr.io/guardana/guardana-collector:1.6 migrate
+  ghcr.io/guardana/guardana-collector:1.7 migrate
 docker run --rm -e GUARDANA_DATABASE_URL=&quot;$GUARDANA_DATABASE_URL&quot; \
-  ghcr.io/guardana/guardana-collector:1.6 bootstrap --org acme --project web
+  ghcr.io/guardana/guardana-collector:1.7 bootstrap --org acme --project web
 docker run -d -p 8000:8000 -e GUARDANA_DATABASE_URL=&quot;$GUARDANA_DATABASE_URL&quot; \
-  ghcr.io/guardana/guardana-collector:1.6
+  ghcr.io/guardana/guardana-collector:1.7
 </code></pre>
 <p>The image's default command is <code>serve --host 0.0.0.0 --port 8000</code>, and it does
 <strong>not</strong> migrate on start — see
@@ -699,7 +699,7 @@ project for years. The response says which: <code>window.limit</code> is the bou
 out. <code>guardana-collector run list --limit N</code> still lists the older runs.</p>
 <p>The list of sources with only older submissions and its completeness flag are
 <code>window.sources_outside</code> and <code>window.sources_outside_complete</code>
-(<code>Added in Guardana Unreleased</code>). The list is sorted by name and is empty when
+(<code>Added in Guardana 1.7.0</code>). The list is sorted by name and is empty when
 <code>window.complete</code> is <code>true</code>. A source that has never submitted appears in neither
 <code>by_source</code> nor <code>window.sources_outside</code>. The flag is <code>false</code> when the collector
 stops at its limit of checking the first 1,000 source names in name order, so the

@@ -347,8 +347,11 @@ def _deflated_with_a_broken_stream() -> bytes:
 @pytest.mark.parametrize(
     ("content", "expected"),
     [
-        (_with_member_field(_keras({"layers": [_LAMBDA_LAYER]}), 6, 8, 1), [_FIRM]),
-        (_with_member_field(_keras({"layers": [_LAMBDA_LAYER]}), 8, 10, 99), [_FIRM]),
+        (_with_member_field(_keras({"layers": [_LAMBDA_LAYER]}), 6, 8, 1), [_FIRM, "inconclusive"]),
+        (
+            _with_member_field(_keras({"layers": [_LAMBDA_LAYER]}), 8, 10, 99),
+            [_FIRM, "inconclusive"],
+        ),
         (_deflated_with_a_broken_stream(), ["inconclusive"]),
     ],
     ids=["encrypted", "unknown-method", "broken-deflate"],
