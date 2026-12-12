@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- **Clarify how single-turn fixtures handle multiple prompts (#442).** The guides explain that a single-turn fixture scripts one reply that every prompt in the rule receives, and that the fixture counts once however many prompts the rule has. The worked example helps rule authors read the fixture count of a rule with multiple prompts.
+
+## [1.7.0] - 2026-12-11 — the seventh minor release
+
 ### Added
 
 - **Add the opt-in `--require-run-digest` flag to `guardana grade` (#439).** Use it to grade a recording only when at least one saved run beside it records the exact same exchanges digest. If no saved run supplies a match, `grade` prints an error to stderr and exits `3` before grading, writing a report, or contacting a judge. Gate impact: none without the flag.
