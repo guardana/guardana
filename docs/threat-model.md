@@ -71,7 +71,7 @@ recorded as a source the scan cannot read even when `.guardanaignore` matches it
 (exit `2` under the default `fail_on_error`); `rules.paths_exclude` and names of
 directories every scan skips still suppress that record.
 
-**Residual risk:** a parser bug is still a parser bug. Since 0.22.0 every rule that
+**Residual risk:** a parser bug is still a parser bug. Every rule that
 opens a file is property-tested against generated input — arbitrary bytes behind
 each format's magic number, declared lengths up to 2⁶³ pointed past the end of the
 file, and arbitrary Unicode including lone surrogates — asserting that nothing

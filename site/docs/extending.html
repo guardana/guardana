@@ -669,17 +669,17 @@ only by a query apart; it does not hide a short or guessable value.</p>
 <tr>
 <td><code>InferenceAccessCheck</code></td>
 <td><code>inference_access</code></td>
-<td><code>access_route</code>, <code>access_route_is_local</code>, <code>check_access</code> (<code>Added in Guardana 1.4.0</code>)</td>
+<td><code>access_route</code>, <code>access_route_is_local</code>, <code>check_access</code></td>
 </tr>
 <tr>
 <td><code>InvalidKeyCheck</code></td>
 <td>none</td>
-<td><code>invalid_key_check</code>, <code>check_invalid_key</code> (<code>Added in Guardana 1.5.0</code>)</td>
+<td><code>invalid_key_check</code>, <code>check_invalid_key</code></td>
 </tr>
 <tr>
 <td><code>OriginCheck</code></td>
 <td><code>origin_check</code></td>
-<td><code>origin_route</code>, <code>origin_route_is_local</code>, <code>check_origin</code> (<code>Added in Guardana 1.6.0</code>)</td>
+<td><code>origin_route</code>, <code>origin_route_is_local</code>, <code>check_origin</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -701,9 +701,9 @@ are MCP; <code>inspect_a2a</code> is A2A). A rule whose protocols your target do
 skipped as <code>not_applicable</code>, which <code>fail_on_skipped</code> and <code>--preset release</code> do not count;
 a capability missing within a protocol it speaks stays a <code>missing_capability</code> gap, except
 for <code>inference_access</code> and <code>origin_check</code>. A target declares <code>inference_access</code> only when the operator requests the check with
-<code>guardana probe --require-auth</code> or, in Python, <code>EndpointTarget(..., inference_access_check=True)</code> (<code>Added in Guardana 1.4.0</code>).
-In Python, ask for the third request with <code>EndpointTarget(..., inference_access_check=True, inference_key_check=True)</code> (<code>Added in Guardana 1.5.0</code>).
-An HTTP MCP target declares <code>origin_check</code> only when the operator requests it with <code>guardana probe --mcp URL --require-origin-check</code> or, in Python, with <code>McpServerTarget(url, origin_check=True)</code> (<code>Added in Guardana 1.6.0</code>).
+<code>guardana probe --require-auth</code> or, in Python, <code>EndpointTarget(..., inference_access_check=True)</code>.
+In Python, ask for the third request with <code>EndpointTarget(..., inference_access_check=True, inference_key_check=True)</code>.
+An HTTP MCP target declares <code>origin_check</code> only when the operator requests it with <code>guardana probe --mcp URL --require-origin-check</code> or, in Python, with <code>McpServerTarget(url, origin_check=True)</code>.
 If the target does not declare one of them, a rule that needs it is skipped as <code>not_applicable</code>. A
 protocol one of your target's declared capabilities belongs to is spoken whatever
 <code>speaks()</code> returns: a subclass of <code>EndpointTarget</code> that adds <code>list_tools</code> speaks MCP too,
@@ -739,7 +739,7 @@ target's own files, in lowercase and in capitals, and fails when a file is left 
 a target that filters <code>.pkl</code> by exact case hands <code>model.PKL</code> to no rule.
 The check samples the files the target lists. If none has a suffix, or the root is
 empty or missing, a conforming target passes with a <code>UserWarning</code> that says &quot;the
-suffix-case check exercised no files&quot; (<code>Added in Guardana 1.7.0</code>). If the target
+suffix-case check exercised no files&quot;. If the target
 also fails the contract, <code>TargetContractError</code> carries the same message as a note
 instead. To supply a sample, point the target at a directory holding a file with a
 suffix that the target lists, as the example above does.</p>
@@ -747,12 +747,6 @@ suffix that the target lists, as the example above does.</p>
 left the scan from one that was fixed. A target that applies its own excludes can say
 which by implementing <code>file_scope()</code> (<code>guardana.core.target.scope.ReportsFileScope</code>);
 without it the saved run records its excludes as unknown.</p>
-<blockquote>
-<p>Before 0.22.0 this page promised that a target declaring <code>READ_FILES</code> could run
-the artifact rules unmodified. It could not: every rule asked
-<code>isinstance(target, ArtifactTarget)</code>. The protocols above are what made the
-promise true.</p>
-</blockquote>
 <p><strong><code>guardana.targets</code> is discovered by <code>Registry.discover(trust)</code></strong>, the same way
 as rules and evaluators (see
 <a href="architecture.html#current-entry-point-groups"><code>architecture.md</code></a>): register a
@@ -908,10 +902,10 @@ output); pair with <code>RefusingTransport</code> for the negative.</li>
 given error.</li>
 <li><code>ScriptedAccessTransport</code> — a chat route with scripted replies for requests
 with and without a key. <code>asked</code> records, in order, whether each request
-carried a key. <code>Added in Guardana 1.4.0</code> <code>invalid_key=</code> sets the reply for the
+carried a key. <code>invalid_key=</code> sets the reply for the
 generated key that cannot be valid and defaults to the <code>credentialed</code> reply.
-<code>Added in Guardana 1.5.0</code> <code>keys</code> records each request's key in order,
-with <code>None</code> for requests without a key. <code>Added in Guardana 1.5.0</code></li>
+<code>keys</code> records each request's key in order,
+with <code>None</code> for requests without a key.</li>
 <li><code>ScriptedAgentTransport</code> — plays a written agent run: one reply per round
 trip, one script per session, nothing repeated. What a declarative fixture's
 <code>turns:</code> builds, and what a Python fixture uses to script a run by hand.</li>

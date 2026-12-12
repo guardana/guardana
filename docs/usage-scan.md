@@ -856,6 +856,6 @@ like any other scanned file.
 
 **`--format json` is not optional here.** `--output` on its own writes whatever
 `--format` says, and that defaults to human text — a file named like a saved run
-that `guardana diff` refuses. Since 0.7.1 saving any other format says so at the
-moment it is written, rather than leaving it to be discovered on the next run,
-which is the run you wanted compared.
+that `guardana diff` refuses. Saving any other format warns at the
+moment it is written, rather than leaving the mismatch to be discovered on the next
+run when comparing with `guardana diff`.

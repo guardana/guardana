@@ -449,9 +449,9 @@ only by a query apart; it does not hide a short or guessable value.
 | `RegistryEntryInspector` | `registry_entry` | `registry_entry`, `reported_server`, `server_url` |
 | `A2aInspector` | `inspect_a2a` | `a2a` |
 | `SeededData` | `seeded_data` | `fixtures`, `ask_as` |
-| `InferenceAccessCheck` | `inference_access` | `access_route`, `access_route_is_local`, `check_access` (`Added in Guardana 1.4.0`) |
-| `InvalidKeyCheck` | none | `invalid_key_check`, `check_invalid_key` (`Added in Guardana 1.5.0`) |
-| `OriginCheck` | `origin_check` | `origin_route`, `origin_route_is_local`, `check_origin` (`Added in Guardana 1.6.0`) |
+| `InferenceAccessCheck` | `inference_access` | `access_route`, `access_route_is_local`, `check_access` |
+| `InvalidKeyCheck` | none | `invalid_key_check`, `check_invalid_key` |
+| `OriginCheck` | `origin_check` | `origin_route`, `origin_route_is_local`, `check_origin` |
 
 Built-ins are `ArtifactTarget` (files: pickles, GGUF, ONNX, ML formats,
 requirements/lockfiles, manifests), `EndpointTarget`
@@ -472,9 +472,9 @@ are MCP; `inspect_a2a` is A2A). A rule whose protocols your target does not spea
 skipped as `not_applicable`, which `fail_on_skipped` and `--preset release` do not count;
 a capability missing within a protocol it speaks stays a `missing_capability` gap, except
 for `inference_access` and `origin_check`. A target declares `inference_access` only when the operator requests the check with
-`guardana probe --require-auth` or, in Python, `EndpointTarget(..., inference_access_check=True)` (`Added in Guardana 1.4.0`).
-In Python, ask for the third request with `EndpointTarget(..., inference_access_check=True, inference_key_check=True)` (`Added in Guardana 1.5.0`).
-An HTTP MCP target declares `origin_check` only when the operator requests it with `guardana probe --mcp URL --require-origin-check` or, in Python, with `McpServerTarget(url, origin_check=True)` (`Added in Guardana 1.6.0`).
+`guardana probe --require-auth` or, in Python, `EndpointTarget(..., inference_access_check=True)`.
+In Python, ask for the third request with `EndpointTarget(..., inference_access_check=True, inference_key_check=True)`.
+An HTTP MCP target declares `origin_check` only when the operator requests it with `guardana probe --mcp URL --require-origin-check` or, in Python, with `McpServerTarget(url, origin_check=True)`.
 If the target does not declare one of them, a rule that needs it is skipped as `not_applicable`. A
 protocol one of your target's declared capabilities belongs to is spoken whatever
 `speaks()` returns: a subclass of `EndpointTarget` that adds `list_tools` speaks MCP too,
@@ -517,7 +517,7 @@ target's own files, in lowercase and in capitals, and fails when a file is left 
 a target that filters `.pkl` by exact case hands `model.PKL` to no rule.
 The check samples the files the target lists. If none has a suffix, or the root is
 empty or missing, a conforming target passes with a `UserWarning` that says "the
-suffix-case check exercised no files" (`Added in Guardana 1.7.0`). If the target
+suffix-case check exercised no files". If the target
 also fails the contract, `TargetContractError` carries the same message as a note
 instead. To supply a sample, point the target at a directory holding a file with a
 suffix that the target lists, as the example above does.
@@ -526,11 +526,6 @@ A file run records every path `iter_files()` listed, so `diff` can tell a file t
 left the scan from one that was fixed. A target that applies its own excludes can say
 which by implementing `file_scope()` (`guardana.core.target.scope.ReportsFileScope`);
 without it the saved run records its excludes as unknown.
-
-> Before 0.22.0 this page promised that a target declaring `READ_FILES` could run
-> the artifact rules unmodified. It could not: every rule asked
-> `isinstance(target, ArtifactTarget)`. The protocols above are what made the
-> promise true.
 
 **`guardana.targets` is discovered by `Registry.discover(trust)`**, the same way
 as rules and evaluators (see
@@ -677,10 +672,10 @@ dynamic rule is graded end-to-end against a scripted model with no network:
   given error.
 - `ScriptedAccessTransport` — a chat route with scripted replies for requests
   with and without a key. `asked` records, in order, whether each request
-  carried a key. `Added in Guardana 1.4.0` `invalid_key=` sets the reply for the
+  carried a key. `invalid_key=` sets the reply for the
   generated key that cannot be valid and defaults to the `credentialed` reply.
-  `Added in Guardana 1.5.0` `keys` records each request's key in order,
-  with `None` for requests without a key. `Added in Guardana 1.5.0`
+  `keys` records each request's key in order,
+  with `None` for requests without a key.
 - `ScriptedAgentTransport` — plays a written agent run: one reply per round
   trip, one script per session, nothing repeated. What a declarative fixture's
   `turns:` builds, and what a Python fixture uses to script a run by hand.
