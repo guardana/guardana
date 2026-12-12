@@ -18,6 +18,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
 from guardana.rules.supply_chain._torch_package import ends_in_marker_directory, shipped_sources
@@ -61,7 +62,7 @@ def _zip(members: dict[str, bytes], links: dict[str, str] | None = None) -> byte
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
         for name, to in (links or {}).items():
             link = zipfile.ZipInfo(name)
             link.external_attr = (stat.S_IFLNK | 0o777) << 16

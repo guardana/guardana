@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import IO, NoReturn
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.report import Finding
 from guardana.core.rule import RuleContext
 from guardana.core.severity import Severity
@@ -172,8 +173,8 @@ def test_a_tensor_storage_whose_first_block_sums_like_a_tar_header_stays_quiet(
         pytest.fail("these values no longer form a tar header; this fixture no longer bites")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("archive/data.pkl", _PLAIN)
-        archive.writestr("archive/data/0", storage)
+        write_entry(archive, "archive/data.pkl", _PLAIN)
+        write_entry(archive, "archive/data/0", storage)
 
     findings, ctx = _run(tmp_path, "model.pt", buffer.getvalue())
 
@@ -203,7 +204,7 @@ def test_a_pickle_member_shaped_like_an_archive_is_still_read_as_a_stream(
     member[257:262] = b"ustar"
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("archive/data.pkl", bytes(member))
+        write_entry(archive, "archive/data.pkl", bytes(member))
 
     findings, _ctx = _run(tmp_path, "model.pt", buffer.getvalue())
 

@@ -10,6 +10,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.rule import Rule, RuleContext
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture
 from guardana.core.target.artifact import ArtifactTarget
@@ -91,8 +92,8 @@ _SYSTEM_V2 = b"\x80\x02" + _SYSTEM
 def _zipped(name: str, data: bytes) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(name, data)
-        archive.writestr("archive/version", "3")
+        write_entry(archive, name, data)
+        write_entry(archive, "archive/version", "3")
     return buffer.getvalue()
 
 

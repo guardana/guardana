@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.report import Finding, ShortfallKind
 from guardana.core.rule import Rule, RuleContext
 from guardana.core.target import ArtifactTarget
@@ -58,8 +59,8 @@ def _assert_clean(rule: Rule, root: Path) -> None:
 def _keras(config: object) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("config.json", json.dumps(config))
-        archive.writestr("metadata.json", json.dumps({"keras_version": "3.6.0"}))
+        write_entry(archive, "config.json", json.dumps(config))
+        write_entry(archive, "metadata.json", json.dumps({"keras_version": "3.6.0"}))
     return buffer.getvalue()
 
 
@@ -335,7 +336,9 @@ def _with_member_field(content: bytes, local_at: int, central_at: int, value: in
 def _deflated_with_a_broken_stream() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("config.json", json.dumps({"class_name": "Sequential", "x": "a" * 200}))
+        write_entry(
+            archive, "config.json", json.dumps({"class_name": "Sequential", "x": "a" * 200})
+        )
     data = bytearray(buffer.getvalue())
     local = data.find(b"PK\x03\x04")
     name_length, extra_length = struct.unpack("<HH", data[local + 26 : local + 30])

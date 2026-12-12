@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import IO
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.profile import Policy, Profile
 from guardana.core.registry import Registry
 from guardana.core.report import ScanResult, ShortfallKind
@@ -40,7 +41,7 @@ def _zip(members: dict[str, bytes], compression: int = zipfile.ZIP_DEFLATED) -> 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression) as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
     return buffer.getvalue()
 
 
@@ -239,10 +240,10 @@ def test_an_entry_shadowed_by_a_later_one_of_the_same_name_is_still_scanned(
     """Every entry is read, including one that opening the archive by name would skip."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("model/data.pkl", pickle.dumps(_Evil(), protocol=2))
+        write_entry(archive, "model/data.pkl", pickle.dumps(_Evil(), protocol=2))
         benign = pickle.dumps({"weights": [1, 2]}, protocol=2)
         with pytest.warns(UserWarning, match="Duplicate"):
-            archive.writestr("model/data.pkl", benign)
+            write_entry(archive, "model/data.pkl", benign)
     (tmp_path / "model.pt").write_bytes(buffer.getvalue())
 
     result = _run(tmp_path)

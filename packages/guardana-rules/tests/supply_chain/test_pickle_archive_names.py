@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.inventory import read_by_model_loaders
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
@@ -82,7 +83,7 @@ def _cpio(name: bytes, data: bytes) -> bytes:
 def _appended_zip(prefix: bytes) -> bytes:
     buffer = io.BytesIO(prefix)
     with zipfile.ZipFile(buffer, "a") as archive:
-        archive.writestr("model.pkl", _SYSTEM)
+        write_entry(archive, "model.pkl", _SYSTEM)
     return buffer.getvalue()
 
 
@@ -90,7 +91,7 @@ def _zip(members: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
     return buffer.getvalue()
 
 
@@ -233,7 +234,7 @@ def test_a_zip_after_another_archive_is_unscanned(tmp_path: Path) -> None:
 def test_a_zip_of_text_after_another_archive_is_unscanned(tmp_path: Path) -> None:
     buffer = io.BytesIO(_cpio(b"model.pkl", _SYSTEM))
     with zipfile.ZipFile(buffer, "a") as archive:
-        archive.writestr("readme.txt", b"hello\n")
+        write_entry(archive, "readme.txt", b"hello\n")
 
     critical, unscanned, examined = _scan(tmp_path, "bundle.zip", buffer.getvalue())
 
@@ -370,8 +371,8 @@ def _zip_hiding(content: bytes) -> tuple[bytes, int]:
     def build(filler: int) -> tuple[bytes, int]:
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr("archive/data.pkl", _CLEAN)
-            archive.writestr("archive/blob.bin", b"A" * filler + content)
+            write_entry(archive, "archive/data.pkl", _CLEAN)
+            write_entry(archive, "archive/blob.bin", b"A" * filler + content)
             info = archive.getinfo("archive/blob.bin")
         return buffer.getvalue(), info.header_offset + 30 + len(info.filename) + len(info.extra)
 

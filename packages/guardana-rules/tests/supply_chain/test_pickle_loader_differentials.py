@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core import inventory
 from guardana.core.report import Finding
 from guardana.core.rule import RuleContext
@@ -82,7 +83,7 @@ def _zip(*members: tuple[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
         for name, data in members:
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
     return buffer.getvalue()
 
 
@@ -317,9 +318,9 @@ def test_a_zip64_behind_a_prefix_is_unscanned(tmp_path: Path) -> None:
 def test_members_sharing_a_name_are_each_read(tmp_path: Path) -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("archive/data.pkl", _HEADER + _CALL)
+        write_entry(archive, "archive/data.pkl", _HEADER + _CALL)
         with pytest.warns(UserWarning, match="Duplicate name"):
-            archive.writestr("archive/data.pkl", _PLAIN)
+            write_entry(archive, "archive/data.pkl", _PLAIN)
 
     findings, _ctx = _run(tmp_path, "model.pt", buffer.getvalue())
 
