@@ -239,3 +239,5 @@ recording, rule, evaluator or flag, and for an evaluator that raised. `case list
 or `3` for a recording it cannot read ([`usage-case.md`](usage-case.md)). `rule test` exits
 `1` when a regression pair's side graded the wrong way, `2` when one declined or raised, and
 `3` when a suite holds pairs its evaluator cannot regrade without sending.
+
+An unused code is better than a second table.
