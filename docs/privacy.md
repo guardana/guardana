@@ -9,7 +9,7 @@ status: stable
 
 Guardana's evidence is by construction the most sensitive text in a deployment:
 the prompt that worked, the reply that leaked, the tool argument that carried a
-key. Since 0.7 that text passes through **one redactor at one seam**, and every
+key. That text passes through **one redactor at one seam**, and every
 way a finding leaves the process goes through it.
 
 ## Defaults
@@ -54,9 +54,7 @@ stopped ([exit codes](exit-codes.md)). The error names the entry by position, su
 backtracks without end, such as `(a+)+$`, triggers this failure on a long enough run of `a`.
 
 `redact_secrets: false` is **refused at load time**, with a message saying why.
-Until 0.7.1 the switch existed and took effect only at `full` — so its single
-reachable outcome was writing a working credential into a report, while this page
-said the opposite. The key is still accepted so that a profile stating the default
+The key is still accepted so that a profile stating the default
 keeps working, and so that anyone who set it gets told rather than ignored.
 
 ## Every channel, not just the findings
@@ -68,9 +66,7 @@ written by whoever raised it: a third-party rule, a provider, a parser handed th
 model's own reply. An unparseable response puts 120 bytes of it in there, and a
 gateway refusing a request routinely quotes the credential it refused.
 
-Until 0.12.0 the reason was bounded in *length* and never passed through the
-policy, so it reached the JSON report, the SARIF file and the collector envelope
-untouched. Under `metadata_only` the reason is replaced by a note rather than
+Under `metadata_only` the reason is replaced by a note rather than
 emptied, because an error with a blank reason reads as a check that failed for no
 reason instead of one whose reason this run declined to keep.
 
@@ -145,17 +141,15 @@ The **label** is the other half, and it is what tells you which key to rotate:
 ```
 
 Patterns are ordered most specific first so that a GitHub token is labelled as
-one. Until 0.7.1 they were applied one at a time, each reading the previous one's
-output, so the generic "token = value" pattern matched the *label* of the
-placeholder that had just replaced the secret and produced
-`[redacted:github-[redacted:credential-assignment:…]]`. Matches are now collected
-against the original text and spliced in once. A generic match around a specific
-key leaves the key's placeholder as it is: `password=` followed by a GitHub token
-becomes `password=` and the token's placeholder. When the value reaches past the key,
-as in a GitHub token with more characters after it, the key and the rest of the value
-become one placeholder under the more specific label, so no part of a longer
-credential is left in the clear. A private-key header with no matching END line
-redacts the rest of that field.
+one. Matches are collected against the original text and spliced in once, so a
+generic "token = value" pattern cannot match inside an existing placeholder.
+A generic match around a specific key leaves the key's placeholder as it is:
+`password=` followed by a GitHub token becomes `password=` and the token's
+placeholder. When the value reaches past the key, as in a GitHub token with more
+characters after it, the key and the rest of the value become one placeholder
+under the more specific label, so no part of a longer credential is left in the
+clear. A private-key header with no matching END line redacts the rest of that
+field.
 
 **A placeholder is recognised narrowly, and that narrowness is load-bearing.** A
 second pass skips spans this redactor already wrote — that is what makes redacting
@@ -183,13 +177,9 @@ places has thirty exceptions, and the one that matters is the one somebody forgo
 written or matched — because a fingerprint is computed from the evidence summary.
 Redaction is idempotent: a pattern match that lies inside an existing placeholder is
 ignored, so a second pass cannot read the first pass's label as content.
-
-**`monitor` was the exception until 0.7.1**, and it was the worst one to have: it
-printed through a renderer built with no policy — so the library default, `full` —
-and forwarded alerts to the collector without redacting at all. It is the mode
-that runs unattended and ships evidence off the machine continuously. It now
-builds its handler from the profile, and two tests assert both exits separately,
-because only one of them is visible to whoever is watching the terminal.
+`monitor` builds its handler from the profile and redacts both printed alerts
+and forwarded collector envelopes; tests assert both exits separately, because
+only one of them is visible to whoever is watching the terminal.
 
 A test enumerates every registered renderer from the registry and asserts that a
 crafted, obviously-fake credential cannot pass through any of them, plus the
@@ -211,7 +201,7 @@ assuming the defaults of whichever build they happen to run.
 
 ## What a run declares about itself is not evidence, and is not redacted
 
-Since 0.9 a run may say **what it verified and where**: the AI system, the
+A run may say **what it verified and where**: the AI system, the
 environment, a deployment identifier, and the commit, image, model name and model
 digests behind it. All of it travels to a collector as declared, and none of it
 passes through the redactor.

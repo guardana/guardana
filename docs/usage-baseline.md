@@ -66,11 +66,9 @@ expired: 705c2429 (guardana.supply_chain.insecure_transport) lapsed on
   2026-07-01 — it no longer waives anything
 ```
 
-Since 0.7.1 `guardana scan --baseline` says the same thing, and names any waiver
-still carrying the generated placeholder. `verify` is the command nobody runs in a
-pipeline, so the two facts a red build most needs — *this lapsed* and *nobody ever
-wrote a reason for this* — were only ever available to somebody who already
-suspected them.
+`guardana scan --baseline` says the same thing, and names any waiver
+still carrying the generated placeholder, so both facts are visible in CI output
+without running `verify` separately.
 
 ## Written only from a complete scan
 
@@ -93,8 +91,7 @@ weakens itself.
 It also **refuses to touch the file** when the scan behind it was incomplete — a
 rule that errored, a run cut short, a run that verified nothing. The command decides a
 finding is fixed by not seeing it, and a check that did not run produces exactly
-that absence. Until 0.7.1 one broken rule deleted the waiver, the reason and the
-approver, printed "is fixed", and exited `0`.
+that absence. A broken rule preserves the waiver, its reason, and its approver.
 
 `create` and `update` write the file whole, through a temporary file and a rename, so a
 write that fails part-way leaves the approved baseline as it was and exits `3`. `create`
@@ -109,14 +106,13 @@ long:
 ```yaml
 waivers:
   - fingerprint: 705c242957abe403
-    expries: 2026-01-01      # refused since 0.21.0
+    expries: 2026-01-01      # refused
 ```
 
 Read around, that waiver has no expiry and never lapses, `verify` reports it "still
 active", and the finding stays waived indefinitely. It is the one mistake this file
-is least able to survive, and until 0.21.0 it was the one mistake this file did not
-catch — while the parser beside it already refused an unreadable *date* for exactly
-that reason.
+is least able to survive, and the parser refuses it for the same reason it
+refuses an unreadable *date*.
 
 ## Versions
 

@@ -347,12 +347,7 @@ recorded, so a cycle refused only for a skip (<code>fail_on_skipped</code>, as i
 says so instead of printing <code>✓ No findings.</code></p>
 <h2 id="evidence-leaves-this-command-twice-and-both-are-redacted">Evidence leaves this command twice, and both are redacted</h2>
 <p>An alert is printed <em>and</em> — with <code>--reporter</code> — sent to a collector, so the
-profile's <a href="privacy.html"><code>privacy:</code></a> block governs both. <strong>In 0.7.0 it governed
-neither</strong>: the printed alert went through a renderer built with no policy, which
-falls back to <code>full</code>, and the forwarded result had passed through no redactor at
-all. Of the three commands that emit findings this is the one that runs unattended
-for hours and ships every alert somewhere central, so it is the worst of the three
-to have missed. Fixed in 0.7.1, with a test on each exit.</p>
+profile's <a href="privacy.html"><code>privacy:</code></a> block governs both.</p>
 <h2 id="what-each-cycle-runs">What each cycle runs</h2>
 <p>Each cycle is a full probe — literally the same probe pass <code>guardana probe</code>
 runs. That includes the canary handling: every cycle plants a <strong>fresh random
