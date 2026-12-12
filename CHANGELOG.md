@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- **Clarify how single-turn fixtures handle multiple prompts (#442).** The guides explain that a single-turn fixture scripts one reply that every prompt in the rule receives, and that the fixture counts once however many prompts the rule has. The worked example helps rule authors read the fixture count of a rule with multiple prompts.
+
 ## [1.7.0] - 2026-12-11 — the seventh minor release
 
 ### Added
