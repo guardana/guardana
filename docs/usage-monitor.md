@@ -58,12 +58,7 @@ says so instead of printing `✓ No findings.`
 ## Evidence leaves this command twice, and both are redacted
 
 An alert is printed *and* — with `--reporter` — sent to a collector, so the
-profile's [`privacy:`](privacy.md) block governs both. **In 0.7.0 it governed
-neither**: the printed alert went through a renderer built with no policy, which
-falls back to `full`, and the forwarded result had passed through no redactor at
-all. Of the three commands that emit findings this is the one that runs unattended
-for hours and ships every alert somewhere central, so it is the worst of the three
-to have missed. Fixed in 0.7.1, with a test on each exit.
+profile's [`privacy:`](privacy.md) block governs both.
 
 ## What each cycle runs
 

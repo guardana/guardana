@@ -180,10 +180,9 @@ never builds one. In JSON, `judge_calls` carries `max`, `meters`, `unknown_cost`
 
 `plan probe` takes `--safety` and `--allow-destructive`, with the same meaning
 they have on `probe`. They are not decoration: the runner refuses a rule that
-reaches further than the run permits, and until 0.7.1 the plan did not apply that
-check — so pricing a `--safety passive` probe listed every active rule that run
-would go on to refuse. The selection is now literally the runner's, called from
-one place, so a second copy cannot drift from the first.
+reaches further than the run permits, and `plan probe` uses that same selection
+logic so pricing a `--safety passive` probe only counts rules the run will
+actually execute.
 
 ```bash
 guardana plan probe --url https://api.example.com --model m --safety passive

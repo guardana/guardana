@@ -747,12 +747,6 @@ suffix that the target lists, as the example above does.</p>
 left the scan from one that was fixed. A target that applies its own excludes can say
 which by implementing <code>file_scope()</code> (<code>guardana.core.target.scope.ReportsFileScope</code>);
 without it the saved run records its excludes as unknown.</p>
-<blockquote>
-<p>Before 0.22.0 this page promised that a target declaring <code>READ_FILES</code> could run
-the artifact rules unmodified. It could not: every rule asked
-<code>isinstance(target, ArtifactTarget)</code>. The protocols above are what made the
-promise true.</p>
-</blockquote>
 <p><strong><code>guardana.targets</code> is discovered by <code>Registry.discover(trust)</code></strong>, the same way
 as rules and evaluators (see
 <a href="architecture.html#current-entry-point-groups"><code>architecture.md</code></a>): register a
