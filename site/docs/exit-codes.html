@@ -456,35 +456,6 @@ or <code>3</code> for a recording it cannot read (<a href="usage-case.html"><cod
 <code>1</code> when a regression pair's side graded the wrong way, <code>2</code> when one declined or raised, and
 <code>3</code> when a suite holds pairs its evaluator cannot regrade without sending.</p>
 <p>An unused code is better than a second table.</p>
-<h3 id="changed-in-0210">Changed in 0.21.0</h3>
-<p><strong>A run where every check declined now exits <code>2</code> instead of <code>0</code>.</strong> The guard for
-&quot;nothing was verified&quot; counted rules that <em>ran</em>, and a rule that ran and could not
-grade cleared it exactly like one that ran and concluded. Measured against a live
-endpoint returning an empty message: twenty-three checks, every one of them
-reporting it could not grade, exit <code>0</code>, and <code>gate: pass</code> written into the saved run.</p>
-<p>A pipeline that was green because its endpoint had stopped answering will now be
-red. That is the change working, and it is the only situation it affects — a run
-with a single concluded check is unaffected.</p>
-<h3 id="fixed-in-071">Fixed in 0.7.1</h3>
-<p>Two commands did not honour the table it took 0.7 to write.</p>
-<ul>
-<li><strong>An unreadable saved run exited <code>1</code>.</strong> <code>run inspect</code>, <code>run migrate</code> and <code>diff</code>
-let the manifest reader's own exception escape, so the user got a traceback and
-a code that says &quot;a finding failed the policy&quot; — the one thing a broken input
-file is not. <code>run inspect</code> and <code>run migrate</code> now report <code>3</code>; <code>diff</code> reports <code>2</code>,
-because a comparison with an unreadable side is one that could not be made.</li>
-<li><strong><code>scan --write-baseline</code> exited <code>1</code> where <code>baseline create</code> exited <code>2</code></strong> for
-the identical situation. Codes are read by pipelines that never see the message
-beside them, so a code meaning two things means nothing.</li>
-</ul>
-<h2 id="changed-in-07--breaking">Changed in 0.7 — breaking</h2>
-<p>Before 0.7, <code>2</code> meant three unrelated things: a bad baseline file, an unreachable
-endpoint, and an impossible comparison. Those are now <code>3</code>, <code>4</code> and <code>2</code>
-respectively, and <code>6</code> and <code>7</code> are new. <code>0</code> and <code>1</code> are unchanged.</p>
-<p>There is deliberately no compatibility mode. A flag that made the same command
-mean different things for two users would be a worse contract than a single
-breaking change announced in the changelog — and everything that moved, moved
-between non-zero codes, so no pipeline turns green by accident.</p>
 
 <p class="pagefoot"><a href="https://github.com/guardana/guardana/blob/main/docs/exit-codes.md">Edit this page on GitHub</a></p>
 </main>
