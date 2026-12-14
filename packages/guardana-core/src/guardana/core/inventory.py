@@ -50,6 +50,7 @@ _MODEL_SUFFIXES: dict[str, str] = {
     ".npz": "numpy-zip",
     ".pdparams": "paddle",
     ".ptl": "pytorch",
+    ".pt2": "pytorch",
     ".mar": "torchserve",
     ".nemo": "nemo",
     ".llamafile": "llamafile",

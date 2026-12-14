@@ -73,6 +73,7 @@ _HOSTILE_SUFFIXES = (
     ".model",
     ".pdparams",
     ".ptl",
+    ".pt2",
     ".tar",
     ".zip",
     ".ipynb",

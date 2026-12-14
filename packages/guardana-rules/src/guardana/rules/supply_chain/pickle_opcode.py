@@ -2,6 +2,7 @@ import collections
 import dataclasses
 import hashlib
 import io
+import json
 import os
 import pickletools
 import posixpath
@@ -131,6 +132,7 @@ _SUFFIXES = (
     ".th",
     ".ckpt",
     ".ptl",
+    ".pt2",
     ".joblib",
     ".dill",
     ".pdparams",
@@ -437,6 +439,28 @@ _TORCH_STORAGE = re.compile(r"(?P<prefix>.+)/data/\d+")
 are, so parsing them as a pickle reads float values as opcodes; `_holds_a_pickle`
 tells the two apart.
 """
+_PT2_SUFFIX = ".pt2"
+_PT2_ARCHIVE_RECORD = "archive_format"
+_PT2_ARCHIVE_MARK = b"pt2"
+"""What the `archive_format` record of a `torch.export` archive root holds."""
+_PT2_TEXT_RECORDS = frozenset(
+    {_PT2_ARCHIVE_RECORD, "archive_version", "byteorder", ".data/version", ".data/serialization_id"}
+)
+"""Records under a `.pt2` archive root that `torch.export.load` reads as strings."""
+_PT2_EXTRA = "extra/"
+_PT2_PAYLOADS = ("data/weights/", "data/constants/")
+"""Directories under a `.pt2` root whose members torch copies into tensors when a payload config
+marks them not `use_pickle`, and may otherwise unpickle."""
+_PT2_PAYLOAD_CONFIG = "_config.json"
+_PT2_PICKLED_OBJECTS = ("custom_obj_", "opaque_obj_")
+"""Name prefixes of the constants `torch.export.load` unpickles whatever their config says."""
+_FOREIGN_CODE = ("data/aotinductor/", "data/executorch/", "data/mtia")
+"""Where, below the first directory of any zip, torch finds shared objects, C++ sources or
+programs for another runtime; its loaders check neither the archive's name nor its format."""
+_PT2_LEGACY_TEXT = frozenset({"version", "serialized_exported_program.json"})
+_PT2_LEGACY_EXTRA = "extra_files"
+_TORCH_LOADED_SUFFIX = ".pt"
+_JSON_SUFFIX = ".json"
 _MEMBER_MAX_BYTES = 64 * 1024 * 1024
 _ARCHIVE_OPCODE_FLOOR = 1_000_000
 """Opcodes an archive may cost on top of one per byte it occupies on disk.
@@ -2752,6 +2776,223 @@ def _holds_a_pickle(head: bytes, scan: _OpcodeScan, *, cut: bool) -> bool:
     return _unproven_pickle(scan) or (cut and scan.end is ParseEnd.RAN_OUT)
 
 
+class _Pt2Member(Enum):
+    """What `torch.export.load` does with a `.pt2` member, by one of its names."""
+
+    READ = "read"
+    """Unpickled, or not proven to be copied as raw bytes or read as text, so read as a pickle."""
+
+    SKIPPED = "skipped"
+    """Read as text or JSON, or copied into a tensor as raw bytes, and never unpickled."""
+
+    FOREIGN = "foreign"
+    """Code compiled for, or a program of, a runtime this scanner cannot judge."""
+
+
+def _runs_elsewhere(name: str) -> bool:
+    """Whether the zip member named `name` holds code for another runtime; see `_FOREIGN_CODE`."""
+    _, slash, rel = name.partition("/")
+    return bool(slash) and rel.startswith(_FOREIGN_CODE) and not rel.endswith("/")
+
+
+@dataclass(slots=True, frozen=True)
+class _Pt2Layout:
+    """The archive roots of a `.pt2` and the payload records its configs name."""
+
+    roots: frozenset[str]
+    pickled: frozenset[str]
+    """The folded record names of the payloads a config marks `use_pickle`."""
+    raw: frozenset[str]
+    """The exact record names of the payloads a config marks not `use_pickle`."""
+
+    def judged(self, name: str) -> _Pt2Member:
+        """Say what torch does with the member named `name`; see `_PT2_TEXT_RECORDS`."""
+        if _runs_elsewhere(name):
+            return _Pt2Member.FOREIGN
+        root, slash, rel = name.partition("/")
+        if slash and root in self.roots:
+            return self._under_root(name, rel)
+        # The older layout reads its version and graph as text and its extra files as text;
+        # its state, constants and inputs are unpickled whether named `.pt` or `.json`.
+        skipped = name in _PT2_LEGACY_TEXT or name.startswith(_PT2_LEGACY_EXTRA)
+        return _Pt2Member.SKIPPED if skipped else _Pt2Member.READ
+
+    def _under_root(self, name: str, rel: str) -> _Pt2Member:
+        """Say what torch does with the member `name`, at `rel` under an archive root."""
+        base = folded(rel.rpartition("/")[2])
+        # A config may mark any record pickled, a text record or a `.json` one included.
+        if folded(name) in self.pickled or base.startswith(_PT2_PICKLED_OBJECTS):
+            return _Pt2Member.READ
+        if rel.startswith(_PT2_PAYLOADS):
+            if base.endswith(_PT2_PAYLOAD_CONFIG):
+                return _Pt2Member.SKIPPED
+            raw = name in self.raw and not base.endswith(_TORCH_LOADED_SUFFIX)
+            return _Pt2Member.SKIPPED if raw else _Pt2Member.READ
+        if rel in _PT2_TEXT_RECORDS or rel.endswith(_JSON_SUFFIX):
+            return _Pt2Member.SKIPPED
+        if rel.startswith(_PT2_EXTRA):
+            loaded = folded(rel).endswith(_TORCH_LOADED_SUFFIX)
+            return _Pt2Member.READ if loaded else _Pt2Member.SKIPPED
+        return _Pt2Member.READ
+
+
+def _pt2_roots(archive: zipfile.ZipFile, members: Iterable[zipfile.ZipInfo]) -> frozenset[str]:
+    """Return each top-level directory whose `archive_format` record says it is a `.pt2` root."""
+    roots: set[str] = set()
+    for info in members:
+        candidates = {
+            root
+            for root, slash, rel in (name.partition("/") for name in _restored_names(info))
+            if slash and rel == _PT2_ARCHIVE_RECORD
+        }
+        if (
+            candidates
+            and _zip_member_head(archive, info, len(_PT2_ARCHIVE_MARK) + 1) == _PT2_ARCHIVE_MARK
+        ):
+            roots.update(candidates)
+    return frozenset(roots)
+
+
+def _payload_config_directory(name: str, roots: frozenset[str]) -> str | None:
+    """Return the payload directory, with its root, a member named as a payload config is in.
+
+    A config may sit at any depth, since a model name may hold slashes, while the path
+    names it lists stay relative to the payload directory.
+    """
+    root, slash, rel = name.partition("/")
+    if not slash or root not in roots or not folded(rel).endswith(_PT2_PAYLOAD_CONFIG):
+        return None
+    directory = next((each for each in _PT2_PAYLOADS if rel.startswith(each)), None)
+    return None if directory is None else f"{root}/{directory}"
+
+
+def _config_bytes(
+    handle: IO[bytes], archive: zipfile.ZipFile, info: zipfile.ZipInfo
+) -> bytes | None:
+    """Return a payload config's bytes, or None when they cannot be read as every reader reads them.
+
+    Only a stored or deflated member within the member bound, whose zip readers agree on it,
+    is opened.
+    """
+    if info.compress_type not in _ZIP_OPENED_METHODS or info.file_size > _MEMBER_MAX_BYTES:
+        return None
+    if member_disagreement(handle, info) or decoded_disagreement(handle, info):
+        return None
+    try:
+        with archive.open(info) as member:
+            data = member.read(_MEMBER_MAX_BYTES + 1)
+    except _ZIP_ERRORS:
+        return None
+    return data if len(data) <= _MEMBER_MAX_BYTES else None
+
+
+def _payload_entries(data: bytes) -> list[tuple[str, bool]] | None:
+    """Return each path name a payload config lists, with its `use_pickle`; None if malformed."""
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    config = document.get("config") if isinstance(document, dict) else None
+    if not isinstance(config, dict):
+        return None
+    entries: list[tuple[str, bool]] = []
+    for entry in config.values():
+        if not isinstance(entry, dict):
+            return None
+        path_name, use_pickle = entry.get("path_name"), entry.get("use_pickle")
+        if not isinstance(path_name, str) or not isinstance(use_pickle, bool):
+            return None
+        entries.append((path_name, use_pickle))
+    return entries
+
+
+def _payload_record(directory: str, path_name: str) -> str:
+    """Return the record torch reads for `path_name` in `directory`, a payload dir with its root.
+
+    Joined as torch joins it, unnormalised: an absolute path name replaces the directory and
+    keeps the root, and `..` stays in the name.
+    """
+    root, _, payloads = directory.partition("/")
+    return f"{root}/{posixpath.join(payloads, path_name)}"
+
+
+def _pt2_layout(
+    report: "_FileReport",
+    handle: IO[bytes],
+    archive: zipfile.ZipFile,
+    members: list[zipfile.ZipInfo],
+) -> _Pt2Layout:
+    """Read a `.pt2`'s roots and payload configs, reporting each config that cannot be read.
+
+    A config that cannot be read proves no payload raw, so every payload it would list is read.
+    """
+    roots = _pt2_roots(archive, members)
+    pickled: set[str] = set()
+    raw: set[str] = set()
+    for info in members:
+        directories = {
+            directory
+            for name in _restored_names(info)
+            if (directory := _payload_config_directory(name, roots)) is not None
+        }
+        if not directories:
+            continue
+        data = _config_bytes(handle, archive, info)
+        entries = None if data is None else _payload_entries(data)
+        if entries is None:
+            report.unscanned(
+                f"pt2 payload config cannot be read ({info.orig_filename}); not scanned"
+            )
+            continue
+        for directory in directories:
+            for path_name, use_pickle in entries:
+                record = _payload_record(directory, path_name)
+                # torch picks the loader of a custom or opaque object by its path name alone.
+                if use_pickle or path_name.startswith(_PT2_PICKLED_OBJECTS):
+                    pickled.add(folded(record))
+                else:
+                    raw.add(record)
+    return _Pt2Layout(roots, frozenset(pickled), frozenset(raw))
+
+
+def _torch_unpickled(
+    report: "_FileReport",
+    handle: IO[bytes],
+    archive: zipfile.ZipFile,
+    members: list[zipfile.ZipInfo],
+    chosen: list[zipfile.ZipInfo],
+) -> list[zipfile.ZipInfo]:
+    """Return the `chosen` members torch may unpickle under any of their names.
+
+    Code for another runtime is reported once, in any zip, naming its first member, and is
+    never read. A `.pt2` keeps only the members its layout does not prove raw or text.
+    """
+    foreign = next(
+        (
+            info.orig_filename
+            for info in members
+            if any(_runs_elsewhere(name) for name in _restored_names(info))
+        ),
+        None,
+    )
+    if foreign is not None:
+        report.unscanned(
+            f"pt2 archive holds code compiled for another runtime ({foreign}); not scanned"
+        )
+    if report.path.suffix.lower() != _PT2_SUFFIX:
+        return [
+            info
+            for info in chosen
+            if not all(_runs_elsewhere(name) for name in _restored_names(info))
+        ]
+    layout = _pt2_layout(report, handle, archive, members)
+    return [
+        info
+        for info in chosen
+        if any(layout.judged(name) is _Pt2Member.READ for name in _restored_names(info))
+    ]
+
+
 @dataclass(slots=True)
 class _FileReport:
     """What reading one file established, gathered before anything about it is reported.
@@ -3843,6 +4084,7 @@ class PickleOpcodeRule(ArtifactRule):
             chosen, unpeeked, linked = self._choose_zip_members(
                 archive, apart, budget, every_member=every_member, restored=walked
             )
+            chosen = _torch_unpickled(report, handle, archive, apart, chosen)
             _report_unpeeked(report, unpeeked, "zip")
             for name in linked:
                 report.unscanned(
