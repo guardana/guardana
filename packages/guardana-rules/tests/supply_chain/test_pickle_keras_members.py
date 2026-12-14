@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import IO, Any, Literal
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.plugins import PluginMode, PluginTrust
 from guardana.core.profile.model import Policy, Profile
 from guardana.core.registry import Registry
@@ -73,7 +74,7 @@ def _zip(members: dict[str, bytes], method: int = zipfile.ZIP_STORED) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", method) as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
     return buffer.getvalue()
 
 
@@ -253,7 +254,7 @@ def _npz_with_foreign_methods(after: dict[str, bytes]) -> bytes:
         archive.writestr(zstd, _npy("<f4", bytes(4)))
         zstd.compress_type = ZSTD_METHOD
         for other, content in after.items():
-            archive.writestr(other, content)
+            write_entry(archive, other, content)
     return buffer.getvalue()
 
 
@@ -374,8 +375,8 @@ def test_npz_weights_written_as_keras_writes_them_are_clean(tmp_path: Path) -> N
     """Keras streams `np.savez` into the archive, so the npz members carry data descriptors."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as outer:
-        outer.writestr("metadata.json", _METADATA)
-        outer.writestr("config.json", _CONFIG)
+        write_entry(outer, "metadata.json", _METADATA)
+        write_entry(outer, "config.json", _CONFIG)
         with (
             outer.open("model.weights.npz", "w", force_zip64=True) as stream,
             zipfile.ZipFile(stream, "w", allowZip64=True) as npz,

@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.report import ShortfallKind
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
@@ -36,7 +37,7 @@ def _zip(members: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
     return buffer.getvalue()
 
 
@@ -690,7 +691,7 @@ def _zip_symlink(members: dict[str, bytes], links: dict[str, str]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
         for name, target in links.items():
             info = zipfile.ZipInfo(name)
             info.create_system = 3
@@ -782,7 +783,7 @@ def _encrypted(data: bytes) -> bytes:
 def test_a_member_judged_by_content_that_cannot_be_decrypted_is_unread(tmp_path: Path) -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("weights", _PROTOCOL_0)
+        write_entry(archive, "weights", _PROTOCOL_0)
     (tmp_path / "bundle.zip").write_bytes(_encrypted(buffer.getvalue()))
 
     findings, _ctx = _scan(tmp_path)

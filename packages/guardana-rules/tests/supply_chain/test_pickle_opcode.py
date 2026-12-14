@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.gate import GateOutcome, gate_outcome
 from guardana.core.plugins import PluginMode, PluginTrust
 from guardana.core.profile import FailOn, Policy, Profile
@@ -27,20 +28,9 @@ from guardana.rules.supply_chain.pickle_opcode import PickleOpcodeRule, _scan_op
 def _zip_with(member_name: str, payload: bytes) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as zf:
-        zf.writestr(_fixed_entry("archive/version"), b"3")
-        zf.writestr(_fixed_entry(member_name), payload)
+        write_entry(zf, "archive/version", b"3")
+        write_entry(zf, member_name, payload)
     return buffer.getvalue()
-
-
-def _fixed_entry(name: str) -> zipfile.ZipInfo:
-    """An entry as `writestr` makes one for a name, at a fixed time.
-
-    A zip read back as a pickle stream parses its entry times as opcodes, so a current time
-    would make the verdict depend on the minute the test runs.
-    """
-    info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
-    info.external_attr = 0o600 << 16
-    return info
 
 
 def test_scans_pickle_inside_a_zip_based_pt(tmp_path: Path) -> None:
@@ -573,7 +563,7 @@ def _checkpoint(tmp_path: Path, members: dict[str, bytes]) -> Path:
     path = tmp_path / "optimizer.pt"
     with zipfile.ZipFile(path, "w") as archive:
         for name, payload in members.items():
-            archive.writestr(name, payload)
+            write_entry(archive, name, payload)
     return path
 
 

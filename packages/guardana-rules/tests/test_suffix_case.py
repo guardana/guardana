@@ -18,6 +18,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.gate import GateOutcome, gate_outcome
 from guardana.core.plugins import PluginMode, PluginTrust
 from guardana.core.profile import Policy, Profile
@@ -63,8 +64,8 @@ def _keras_with_lambda() -> bytes:
     }
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w") as zf:
-        zf.writestr("config.json", json.dumps(config))
-        zf.writestr("metadata.json", json.dumps({"keras_version": "3.0.0"}))
+        write_entry(zf, "config.json", json.dumps(config))
+        write_entry(zf, "metadata.json", json.dumps({"keras_version": "3.0.0"}))
     return buffer.getvalue()
 
 

@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.formats import names
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
@@ -35,7 +36,7 @@ def _archive(kind: str, members: dict[str, bytes], links: dict[str, str]) -> tup
     if kind == "zip":
         with zipfile.ZipFile(buffer, "w") as archive:
             for name, data in members.items():
-                archive.writestr(name, data)
+                write_entry(archive, name, data)
             for name, to in links.items():
                 link = zipfile.ZipInfo(name)
                 link.create_system = 3

@@ -241,39 +241,3 @@ or `3` for a recording it cannot read ([`usage-case.md`](usage-case.md)). `rule 
 `3` when a suite holds pairs its evaluator cannot regrade without sending.
 
 An unused code is better than a second table.
-
-### Changed in 0.21.0
-
-**A run where every check declined now exits `2` instead of `0`.** The guard for
-"nothing was verified" counted rules that *ran*, and a rule that ran and could not
-grade cleared it exactly like one that ran and concluded. Measured against a live
-endpoint returning an empty message: twenty-three checks, every one of them
-reporting it could not grade, exit `0`, and `gate: pass` written into the saved run.
-
-A pipeline that was green because its endpoint had stopped answering will now be
-red. That is the change working, and it is the only situation it affects — a run
-with a single concluded check is unaffected.
-
-### Fixed in 0.7.1
-
-Two commands did not honour the table it took 0.7 to write.
-
-- **An unreadable saved run exited `1`.** `run inspect`, `run migrate` and `diff`
-  let the manifest reader's own exception escape, so the user got a traceback and
-  a code that says "a finding failed the policy" — the one thing a broken input
-  file is not. `run inspect` and `run migrate` now report `3`; `diff` reports `2`,
-  because a comparison with an unreadable side is one that could not be made.
-- **`scan --write-baseline` exited `1` where `baseline create` exited `2`** for
-  the identical situation. Codes are read by pipelines that never see the message
-  beside them, so a code meaning two things means nothing.
-
-## Changed in 0.7 — breaking
-
-Before 0.7, `2` meant three unrelated things: a bad baseline file, an unreachable
-endpoint, and an impossible comparison. Those are now `3`, `4` and `2`
-respectively, and `6` and `7` are new. `0` and `1` are unchanged.
-
-There is deliberately no compatibility mode. A flag that made the same command
-mean different things for two users would be a worse contract than a single
-breaking change announced in the changelog — and everything that moved, moved
-between non-zero codes, so no pipeline turns green by accident.

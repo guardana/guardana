@@ -14,6 +14,7 @@ import zipfile
 from typing import Literal
 
 import pytest
+from _zip_entries import write_entry
 from guardana.rules.supply_chain._unpacking import (
     TAR_OUTRANKS_ALL,
     TAR_OUTRANKS_ZIP,
@@ -110,7 +111,7 @@ def _uuencoded(data: bytes) -> bytes:
 def _zip_head() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("readme.txt", b"hello\n")
+        write_entry(archive, "readme.txt", b"hello\n")
     return buffer.getvalue()
 
 

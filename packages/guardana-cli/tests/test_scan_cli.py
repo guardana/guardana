@@ -10,6 +10,7 @@ from typing import Never
 
 import pytest
 from _yaml_input_cases import DEEPLY_NESTED, PROFILE_KEY_ERRORS, UNBUILDABLE_SCALARS
+from _zip_entries import write_entry
 from guardana.cli.exit_codes import ExitCode
 from guardana.cli.main import app
 from guardana.core import __version__
@@ -607,7 +608,7 @@ def _npz_cut_short() -> bytes:
     array = b"\x93NUMPY\x01\x00" + len(header).to_bytes(2, "little") + header + pickle.dumps([1])
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("arr_0.npy", array)
+        write_entry(archive, "arr_0.npy", array)
     whole = buffer.getvalue()
     return whole[: len(whole) // 2]
 
