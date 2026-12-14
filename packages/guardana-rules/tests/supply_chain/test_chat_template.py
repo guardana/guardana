@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import IO, BinaryIO
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.formats import content, find_hdf5_signature
 from guardana.core.formats.content import HEAD_MAX_BYTES
 from guardana.core.report import Finding, ShortfallKind
@@ -520,7 +521,7 @@ def _gguf_then_zip(template: str, trailing: int = 0) -> bytes:
     buffer = io.BytesIO(build_gguf({_KEY: template}))
     buffer.seek(0, io.SEEK_END)
     with zipfile.ZipFile(buffer, "a") as archive:
-        archive.writestr("archive/data.pkl", b"\x80\x02K\x01.")
+        write_entry(archive, "archive/data.pkl", b"\x80\x02K\x01.")
     return buffer.getvalue() + b" " * trailing
 
 
@@ -563,7 +564,7 @@ def test_a_gguf_judged_by_content_that_also_opens_otherwise_is_read_but_not_clea
 def _zip_then(trailing: int) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("a", b"x")
+        write_entry(archive, "a", b"x")
     return buffer.getvalue() + b" " * trailing
 
 

@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.cli.main import app
 from guardana.core.gate import GateOutcome, gate_outcome
 from guardana.core.plugins import PluginMode, PluginTrust
@@ -38,15 +39,15 @@ class _Evil:
 def _torch_zip(payload: bytes) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("archive/data.pkl", payload)
-        archive.writestr("archive/version", "3")
+        write_entry(archive, "archive/data.pkl", payload)
+        write_entry(archive, "archive/version", "3")
     return buffer.getvalue()
 
 
 def _keras(config: dict[str, object]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("config.json", json.dumps(config))
+        write_entry(archive, "config.json", json.dumps(config))
     return buffer.getvalue()
 
 

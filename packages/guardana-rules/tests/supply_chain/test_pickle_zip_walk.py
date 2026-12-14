@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.rule import RuleContext
 from guardana.core.severity import Severity
 from guardana.core.target import ArtifactTarget
@@ -716,18 +717,18 @@ class _Pipe:
 def _python_inner() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("a.txt", _TEXT)
+        write_entry(archive, "a.txt", _TEXT)
     return buffer.getvalue()
 
 
 def _python_zip(method: int, *, piped: bool) -> bytes:
     pipe, file = _Pipe(), io.BytesIO()
     with zipfile.ZipFile(pipe if piped else file, "w", method) as archive:
-        archive.writestr("readme.txt", _TEXT)
-        archive.writestr("model.pkl", _CLEAN)
-        archive.writestr("empty", b"")
-        archive.writestr("dir/", b"")
-        archive.writestr("inner.data", _python_inner())
+        write_entry(archive, "readme.txt", _TEXT)
+        write_entry(archive, "model.pkl", _CLEAN)
+        write_entry(archive, "empty", b"")
+        write_entry(archive, "dir/", b"")
+        write_entry(archive, "inner.data", _python_inner())
     return (pipe.written if piped else file).getvalue()
 
 
@@ -1004,8 +1005,8 @@ def _piped_model(method: int, pickle: bytes) -> bytes:
     """A zip written to a pipe, so every member carries a data descriptor."""
     pipe = _Pipe()
     with zipfile.ZipFile(pipe, "w", method) as archive:
-        archive.writestr("readme.txt", _TEXT)
-        archive.writestr("model.pkl", pickle)
+        write_entry(archive, "readme.txt", _TEXT)
+        write_entry(archive, "model.pkl", pickle)
     return pipe.written.getvalue()
 
 

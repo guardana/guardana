@@ -15,6 +15,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.report import ShortfallKind
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
@@ -50,7 +51,7 @@ def _zip(members: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
     return buffer.getvalue()
 
 
@@ -353,7 +354,7 @@ def test_a_zip_whose_first_block_is_a_tar_header_is_read_as_a_tar_too(
 def test_a_plain_zip_after_a_tar_is_read_as_the_tar_too(tmp_path: Path) -> None:
     buffer = io.BytesIO(_tar(("model.pkl", _SYSTEM)))
     with zipfile.ZipFile(buffer, "a") as archive:
-        archive.writestr("readme.txt", b"hello\n")
+        write_entry(archive, "readme.txt", b"hello\n")
 
     _titles, details, _ctx = _run(tmp_path, "bundle.zip", buffer.getvalue())
 
@@ -380,7 +381,7 @@ def _zip_with_links(members: dict[str, bytes], links: dict[str, str], extra: byt
             link.extra = extra
             archive.writestr(link, to)
         for name, data in members.items():
-            archive.writestr(name, data)
+            write_entry(archive, name, data)
     return buffer.getvalue()
 
 

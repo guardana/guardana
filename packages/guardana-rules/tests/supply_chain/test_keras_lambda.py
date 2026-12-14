@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import IO, Literal
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.formats import content
 from guardana.core.formats.content import HEAD_MAX_BYTES
 from guardana.core.report import ShortfallKind
@@ -26,8 +27,8 @@ from hypothesis import strategies as st
 
 def _write_keras(path: Path, config: Mapping[str, object]) -> None:
     with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr("config.json", json.dumps(config))
-        zf.writestr("metadata.json", json.dumps({"keras_version": "3.0.0"}))
+        write_entry(zf, "config.json", json.dumps(config))
+        write_entry(zf, "metadata.json", json.dumps({"keras_version": "3.0.0"}))
 
 
 def _findings(tmp_path: Path) -> list[tuple[str, str]]:
@@ -441,7 +442,7 @@ def test_a_config_compressed_in_a_form_keras_never_writes_is_unscanned_unopened(
     """`zipfile` inflates bzip2 and LZMA without a bound, so a small entry can exhaust memory."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", method) as zf:
-        zf.writestr("config.json", json.dumps({"class_name": "Sequential", "config": {}}))
+        write_entry(zf, "config.json", json.dumps({"class_name": "Sequential", "config": {}}))
     (tmp_path / "model.keras").write_bytes(buffer.getvalue())
     opened: list[str] = []
     real_open = zipfile.ZipFile.open
@@ -470,8 +471,8 @@ def _keras_archive(config: Mapping[str, object]) -> bytes:
     """The bytes of a `.keras` archive holding `config` and its metadata."""
     path_free = io.BytesIO()
     with zipfile.ZipFile(path_free, "w") as zf:
-        zf.writestr("config.json", json.dumps(config))
-        zf.writestr("metadata.json", json.dumps({"keras_version": "3.0.0"}))
+        write_entry(zf, "config.json", json.dumps(config))
+        write_entry(zf, "metadata.json", json.dumps({"keras_version": "3.0.0"}))
     return path_free.getvalue()
 
 
@@ -859,7 +860,7 @@ def test_unterminated_layers_parse_a_bounded_multiple_of_the_text(
 @pytest.mark.parametrize("depth", [2_000, 50_000])
 def test_a_keras_config_nested_too_deeply_is_reported_unscanned(tmp_path: Path, depth: int) -> None:
     with zipfile.ZipFile(tmp_path / "model.keras", "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("config.json", '{"layers": ' + "[" * depth + "]" * depth + "}")
+        write_entry(zf, "config.json", '{"layers": ' + "[" * depth + "]" * depth + "}")
     assert [severity for severity, _ in _findings(tmp_path)] == ["LOW"]
     assert _unread(tmp_path) == [str(tmp_path / "model.keras")]
 
@@ -998,8 +999,8 @@ _BOUND = 16 * 1024 * 1024
 
 def _write_keras_config(path: Path, config: bytes) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("config.json", config)
-        zf.writestr("metadata.json", json.dumps({"keras_version": "3.0.0"}))
+        write_entry(zf, "config.json", config)
+        write_entry(zf, "metadata.json", json.dumps({"keras_version": "3.0.0"}))
 
 
 def test_a_keras_config_past_the_read_bound_is_not_cleared(tmp_path: Path) -> None:

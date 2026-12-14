@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import IO, Literal
 
 import pytest
+from _zip_entries import write_entry
 from guardana.core.gate import GateOutcome, gate_outcome
 from guardana.core.profile import Policy, Profile
 from guardana.core.registry import Registry
@@ -40,7 +41,7 @@ def _archive(container: str, members: dict[str, bytes], links: dict[str, str]) -
     if container.endswith(".zip"):
         with zipfile.ZipFile(buffer, "w") as archive:
             for name, data in members.items():
-                archive.writestr(name, data)
+                write_entry(archive, name, data)
             for name, target in links.items():
                 info = zipfile.ZipInfo(name)
                 info.create_system = 3
