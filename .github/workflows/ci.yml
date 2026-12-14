@@ -59,7 +59,11 @@ jobs:
       # carries settings the server has never heard of — which is how a backup
       # passes every day and fails on the one day somebody needs it.
       - name: PostgreSQL client tools, matching the server
-        run: sudo apt-get update -qq && sudo apt-get install -y postgresql-client-16
+        # Some runner images carry a Microsoft package source whose signature apt refuses,
+        # which fails the whole update; the client comes from Ubuntu's own archive.
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ | xargs -r sudo rm -f
+          sudo apt-get update -qq && sudo apt-get install -y postgresql-client-16
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
