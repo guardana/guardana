@@ -9,11 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
-from guardana.core.formats import (
-    HDF5_HEAD_BYTES,
-    find_hdf5_signature,
-    find_hdf5_signature_in_head,
-)
+from guardana.core.formats import find_hdf5_signature, find_hdf5_signature_in_head
 from guardana.core.formats.content import HEAD_MAX_BYTES, loader_reads
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
@@ -43,6 +39,7 @@ from guardana.rules.supply_chain._zip import (
     ZIP_DIRECTORY_MAX_BYTES,
     ZIP_ERRORS,
     listing_refusal,
+    opens_by_its_end,
 )
 from guardana.rules.supply_chain.saved_model_ops import SavedModelOpsRule, names_a_file_elsewhere
 
@@ -66,12 +63,10 @@ _DECODE_BUDGET_FACTOR = 2
 _DECODER = json.JSONDecoder()
 _UNSCANNED_TITLE = "Keras model not scanned"
 _HDF5_SUFFIXES = (".h5", ".hdf5")
-# tf_keras loads any HDF5 file as a model whatever it is called, so these names,
-# which other formats share, are read when their bytes are an HDF5 file.
-_HDF5_SNIFFED_SUFFIXES = (".bin", ".model", ".hdf", ".weights", ".tf")
-# tf_keras loads a file with no suffix as a model when it is an HDF5 file, so one whose
-# first bytes hold the signature is read; finding out costs one bounded read.
-_NO_SUFFIX = ("",)
+# tf_keras loads any HDF5 file as a model whatever it is called, so these names, which
+# other formats share, are read when the signature sits where the HDF5 library looks for
+# it: the names loaders open by content, no suffix included, and those HDF5 is saved under.
+_HDF5_SNIFFED_SUFFIXES = (".bin", ".sav", ".p", ".model", ".dat", "", ".hdf", ".weights", ".tf")
 # An unzipped Keras model is a directory holding `config.json`; one beside any of
 # Keras' own files is read, while a lone `config.json` belongs to anything.
 _DIRECTORY_CONFIG = "config.json"
@@ -420,9 +415,10 @@ _LOADER_HEAD = (
     "begins with bytes a loader that opens files by content reads as a pickle stream, an array "
     "or an archive, whatever follows them"
 )
-# `pickle_opcode` reads `.bin`, `.model` and files with no suffix by content, so a pickle
-# at the head of those is examined there; under these names nothing else reads it.
+# `pickle_opcode` reads the other HDF5 names by content, so a pickle at the head of those
+# is examined there; under these names nothing else reads it.
 _PICKLE_UNREAD_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".weights", ".tf"})
+_GGUF_MAGIC = b"GGUF"
 _PICKLE_PROTO_HEADS = tuple(bytes((0x80, protocol)) for protocol in range(6))
 # A local file header, or the end record of an archive with no entries.
 _ZIP_HEADS = (b"PK\x03\x04", b"PK\x05\x06")
@@ -659,16 +655,13 @@ class KerasLambdaRule(ArtifactRule):
             yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
             ctx.examined(path)
         for path in target.iter_files(_HDF5_SNIFFED_SUFFIXES):
-            signature, head = _hdf5_signature_or_loader_head(path)
+            signature, head, opens_otherwise = _hdf5_signature_or_loader_head(path)
             if signature:
                 yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
-                ctx.examined(path)
+                if not opens_otherwise:
+                    ctx.examined(path)
             elif head is not None:
                 yield self._unscanned(path, head, ctx)
-                ctx.examined(path)
-        for path in target.iter_files(_NO_SUFFIX):
-            if _hdf5_in_head(path):
-                yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
                 ctx.examined(path)
         yield from self._scan_tf_keras_metadata(target, ctx)
 
@@ -1006,34 +999,39 @@ def _loader_head(data: bytes, *, cut: bool) -> str | None:
     return None
 
 
-def _hdf5_in_head(path: Path) -> bool:
-    """Whether the first bytes of a file with no suffix hold the HDF5 signature; one read."""
-    head = read_bytes_bounded(path, HDF5_HEAD_BYTES)
-    return head is not None and find_hdf5_signature_in_head(head[0]) is not None
-
-
-def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None]:
-    """Whether the HDF5 library would open `path`, and else why a loader reads its first bytes.
+def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None, bool]:
+    """Whether HDF5 opens `path`, why a loader reads its first bytes, and if it opens otherwise.
 
     A signature past the read bound still counts: the byte scan then reports the file
     as read only in part instead of passing over it. Without one, a name `pickle_opcode`
-    does not read by content is judged by its first bytes here, from the same open.
+    does not read by content is judged by its first bytes here, from the same open. Under
+    a name it does read, HDF5 behind a pickle, an archive or a GGUF header, or beside a zip
+    found by its end record, is not counted as examined here, since a run counts a file
+    whichever rule marks it.
     """
     named = path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES
+    found = False
     try:
         with io.BufferedReader(open_regular(path)) as handle:
             size = os.fstat(handle.fileno()).st_size
-            if find_hdf5_signature(handle, size) is not None:
-                return True, None
-            if not named:
-                return False, None
+            found = find_hdf5_signature(handle, size) is not None
+            if found and named:
+                return True, None, False
+            if not found and not named:
+                return False, None, False
             handle.seek(0)
             head = handle.read(HEAD_MAX_BYTES + 1)
+            loader_head = _loader_head(head, cut=len(head) > HEAD_MAX_BYTES)
+            if found:
+                gguf = head.startswith(_GGUF_MAGIC)
+                return True, None, gguf or loader_head is not None or opens_by_its_end(handle)
     except OSError:
+        if found:
+            return True, None, True
         # Nothing else reads these names by content, so one that is no regular file or
         # cannot be opened is reported here rather than passed over.
-        return False, _UNREAD_FILE if named else None
-    return False, _loader_head(head, cut=len(head) > HEAD_MAX_BYTES)
+        return False, _UNREAD_FILE if named else None, False
+    return False, loader_head, False
 
 
 def _read_json_file(path: Path) -> object:

@@ -8,11 +8,11 @@ import zipfile
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import IO, Literal
+from typing import IO, BinaryIO, Literal
 
 import pytest
 from _zip_entries import write_entry
-from guardana.core.formats import content
+from guardana.core.formats import content, hdf5
 from guardana.core.formats.content import HEAD_MAX_BYTES
 from guardana.core.report import ShortfallKind
 from guardana.core.rule import RuleContext
@@ -1073,6 +1073,66 @@ def test_a_file_with_no_suffix_that_is_not_hdf5_is_not_read(tmp_path: Path) -> N
     ctx = RuleContext()
     assert list(rule.run(ArtifactTarget(tmp_path), ctx)) == []
     assert ctx.examined_paths() == frozenset()
+
+
+_JUDGED_BY_CONTENT = ["model.sav", "weights.p", "x.dat", "blob"]
+
+
+@pytest.mark.parametrize("name", _JUDGED_BY_CONTENT)
+@pytest.mark.parametrize(
+    "offset", [0, 512, 128 * 1024], ids=["at the start", "after 512", "past 64 KiB"]
+)
+def test_an_hdf5_model_under_a_name_judged_by_content_is_read(
+    tmp_path: Path, name: str, offset: int
+) -> None:
+    (tmp_path / name).write_bytes(bytes(offset) + _hdf5_with_config(_DIRECTORY_LAMBDA))
+    ctx = RuleContext()
+
+    findings = [f.severity.name for f in KerasLambdaRule().run(ArtifactTarget(tmp_path), ctx)]
+
+    assert findings == ["HIGH"]
+    assert ctx.examined_paths() == {str(tmp_path / name)}
+
+
+@pytest.mark.parametrize("name", _JUDGED_BY_CONTENT)
+def test_a_clean_hdf5_file_under_a_name_judged_by_content_is_examined_and_clean(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).write_bytes(_behind_a_userblock(b"", 1024))
+    ctx = RuleContext()
+
+    assert list(KerasLambdaRule().run(ArtifactTarget(tmp_path), ctx)) == []
+    assert ctx.examined_paths() == {str(tmp_path / name)}
+
+
+def test_finding_no_hdf5_signature_costs_one_probe_per_doubling_of_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probes: list[list[int]] = []
+    real = hdf5.find_hdf5_signature
+
+    class _Counting:
+        def __init__(self, handle: BinaryIO) -> None:
+            self._handle = handle
+            probes.append([])
+
+        def seek(self, offset: int) -> int:
+            return self._handle.seek(offset)
+
+        def read(self, size: int) -> bytes:
+            probes[-1].append(size)
+            return self._handle.read(size)
+
+    def counting(handle: BinaryIO, size: int) -> int | None:
+        return real(_Counting(handle), size)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(keras_lambda, "find_hdf5_signature", counting)
+    for name in _JUDGED_BY_CONTENT:
+        (tmp_path / name).write_bytes(b"\x01" * (1 << 20))
+
+    assert list(KerasLambdaRule().run(ArtifactTarget(tmp_path), RuleContext())) == []
+    # Offset 0, then each power of two from 512 up to half the file's size.
+    assert [len(reads) for reads in probes] == [12] * len(_JUDGED_BY_CONTENT)
 
 
 def _tf_op_layer(function: object, class_name: str = "TFOpLambda") -> dict[str, object]:

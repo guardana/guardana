@@ -32,7 +32,7 @@ from guardana.rules.supply_chain._reading import (
     read_model,
     read_text_prefix,
 )
-from guardana.rules.supply_chain._zip import holds_end_record
+from guardana.rules.supply_chain._zip import opens_by_its_end
 
 _RULE_ID = "guardana.supply_chain.chat_template"
 _UNSCANNED_TITLE = "Chat template not scanned"
@@ -254,7 +254,7 @@ def _opens_otherwise(path: Path) -> bool:
             if loader_reads(head[:HEAD_MAX_BYTES], cut=len(head) > HEAD_MAX_BYTES) is not False:
                 return True
             size = handle.seek(0, io.SEEK_END)
-            return find_hdf5_signature(handle, size) is not None or holds_end_record(handle)
+            return find_hdf5_signature(handle, size) is not None or opens_by_its_end(handle)
     except OSError:
         return True
 

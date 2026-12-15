@@ -187,14 +187,22 @@ def _model_formats(root: Path) -> dict[str, str]:
 
 
 def test_an_hdf5_file_under_a_shared_name_is_a_model(tmp_path: Path) -> None:
-    for name in ("model.bin", "model.hdf", "model.weights", "model.tf", "x.model"):
+    names = (
+        "model.bin",
+        "model.hdf",
+        "model.weights",
+        "model.tf",
+        "x.model",
+        "model.sav",
+        "weights.p",
+        "data.dat",
+    )
+    for name in names:
         (tmp_path / name).write_bytes(b"\x89HDF\r\n\x1a\n" + bytes(16))
     (tmp_path / "main.tf").write_text('resource "x" "y" {}\n', encoding="utf-8")
     (tmp_path / "data.hdf").write_bytes(b"\x0e\x03\x13\x01" + bytes(16))
 
-    assert _model_formats(tmp_path) == dict.fromkeys(
-        ("model.bin", "model.hdf", "model.weights", "model.tf", "x.model"), "keras-hdf5"
-    )
+    assert _model_formats(tmp_path) == dict.fromkeys(names, "keras-hdf5")
 
 
 def test_a_gguf_under_a_name_judged_by_content_is_a_model(tmp_path: Path) -> None:
@@ -239,9 +247,15 @@ def test_an_hdf5_file_behind_a_userblock_is_a_model(tmp_path: Path) -> None:
     with (tmp_path / "far.weights").open("wb") as handle:
         handle.seek(32 * 1024 * 1024)
         handle.write(b"\x89HDF\r\n\x1a\n" + bytes(16))
+    for name in ("far_model", "far.sav", "far.dat"):
+        with (tmp_path / name).open("wb") as handle:
+            handle.seek(128 * 1024)
+            handle.write(b"\x89HDF\r\n\x1a\n" + bytes(16))
     (tmp_path / "odd.bin").write_bytes(bytes(1000) + b"\x89HDF\r\n\x1a\n" + bytes(16))
 
-    assert _model_formats(tmp_path) == {"near.bin": "keras-hdf5", "far.weights": "keras-hdf5"}
+    assert _model_formats(tmp_path) == dict.fromkeys(
+        ("near.bin", "far.weights", "far_model", "far.sav", "far.dat"), "keras-hdf5"
+    )
 
 
 def test_a_keras_model_directory_is_recognised_whatever_the_case_of_its_names(
@@ -299,7 +313,7 @@ def test_a_data_file_under_a_name_that_says_nothing_is_not_a_model(tmp_path: Pat
     (tmp_path / "LICENSE").write_text("MIT License\n", encoding="utf-8")
     (tmp_path / "table.dat").write_bytes(bytes(range(256)))
     (tmp_path / "values.dat.gz").write_bytes(b"\x1f\x8b" + bytes(16))
-    (tmp_path / "data.dat").write_bytes(b"\x89HDF\r\n\x1a\n" + bytes(16))
+    (tmp_path / "offset.dat").write_bytes(bytes(1000) + b"\x89HDF\r\n\x1a\n" + bytes(16))
 
     assert _model_formats(tmp_path) == {}
 
