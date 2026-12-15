@@ -267,7 +267,7 @@ profile's <code>rules.paths_exclude</code> excludes such a file. A link to a dir
 recorded as a source the scan cannot read even when <code>.guardanaignore</code> matches it
 (exit <code>2</code> under the default <code>fail_on_error</code>); <code>rules.paths_exclude</code> and names of
 directories every scan skips still suppress that record.</p>
-<p><strong>Residual risk:</strong> a parser bug is still a parser bug. Since 0.22.0 every rule that
+<p><strong>Residual risk:</strong> a parser bug is still a parser bug. Every rule that
 opens a file is property-tested against generated input — arbitrary bytes behind
 each format's magic number, declared lengths up to 2⁶³ pointed past the end of the
 file, and arbitrary Unicode including lone surrogates — asserting that nothing

@@ -527,11 +527,6 @@ left the scan from one that was fixed. A target that applies its own excludes ca
 which by implementing `file_scope()` (`guardana.core.target.scope.ReportsFileScope`);
 without it the saved run records its excludes as unknown.
 
-> Before 0.22.0 this page promised that a target declaring `READ_FILES` could run
-> the artifact rules unmodified. It could not: every rule asked
-> `isinstance(target, ArtifactTarget)`. The protocols above are what made the
-> promise true.
-
 **`guardana.targets` is discovered by `Registry.discover(trust)`**, the same way
 as rules and evaluators (see
 [`architecture.md`](architecture.md#current-entry-point-groups)): register a

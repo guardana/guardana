@@ -296,11 +296,9 @@ acceptance running out rather than looking like a new problem in the code:</p>
 <pre><code class="language-text">expired: 705c2429 (guardana.supply_chain.insecure_transport) lapsed on
   2026-07-01 — it no longer waives anything
 </code></pre>
-<p>Since 0.7.1 <code>guardana scan --baseline</code> says the same thing, and names any waiver
-still carrying the generated placeholder. <code>verify</code> is the command nobody runs in a
-pipeline, so the two facts a red build most needs — <em>this lapsed</em> and <em>nobody ever
-wrote a reason for this</em> — were only ever available to somebody who already
-suspected them.</p>
+<p><code>guardana scan --baseline</code> says the same thing, and names any waiver
+still carrying the generated placeholder, so both facts are visible in CI output
+without running <code>verify</code> separately.</p>
 <h2 id="written-only-from-a-complete-scan">Written only from a complete scan</h2>
 <p><code>create</code> and <code>update</code> write nothing when the scan behind them is not entitled to a
 snapshot, and exit <code>2</code> (<code>6</code> or <code>7</code> when the run was stopped, as <code>scan</code> would). The
@@ -318,8 +316,7 @@ weakens itself.</p>
 <p>It also <strong>refuses to touch the file</strong> when the scan behind it was incomplete — a
 rule that errored, a run cut short, a run that verified nothing. The command decides a
 finding is fixed by not seeing it, and a check that did not run produces exactly
-that absence. Until 0.7.1 one broken rule deleted the waiver, the reason and the
-approver, printed &quot;is fixed&quot;, and exited <code>0</code>.</p>
+that absence. A broken rule preserves the waiver, its reason, and its approver.</p>
 <p><code>create</code> and <code>update</code> write the file whole, through a temporary file and a rename, so a
 write that fails part-way leaves the approved baseline as it was and exits <code>3</code>. <code>create</code>
 refuses an <code>--output</code> that is a file the scan reads: <code>.guardanaignore</code>, the profile or
@@ -329,13 +326,12 @@ anything it names, a rule file, or a scanned file that is not an earlier baselin
 long:</p>
 <pre><code class="language-yaml">waivers:
   - fingerprint: 705c242957abe403
-    expries: 2026-01-01      # refused since 0.21.0
+    expries: 2026-01-01      # refused
 </code></pre>
 <p>Read around, that waiver has no expiry and never lapses, <code>verify</code> reports it &quot;still
 active&quot;, and the finding stays waived indefinitely. It is the one mistake this file
-is least able to survive, and until 0.21.0 it was the one mistake this file did not
-catch — while the parser beside it already refused an unreadable <em>date</em> for exactly
-that reason.</p>
+is least able to survive, and the parser refuses it for the same reason it
+refuses an unreadable <em>date</em>.</p>
 <h2 id="versions">Versions</h2>
 <p>Version 1 baselines still load — their waivers have no expiry and are reported as
 such, and a file without <code>version</code> is read as version 1. Version 3 fingerprints a file
