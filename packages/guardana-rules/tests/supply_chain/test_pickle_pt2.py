@@ -27,7 +27,6 @@ _SYSTEM = b"\x80\x02cos\nsystem\nX\x02\x00\x00\x00id\x85R."
 _CLEAN = b"\x80\x02}q\x00."
 _IMPORT_SHAPED = b"cos\nsystem\n" + bytes(64)
 """Raw bytes that open as a protocol-0 GLOBAL of `os.system`."""
-_UNSCANNED = "Unscanned model file"
 _WEIGHTS = "model/data/weights/"
 _CONSTANTS = "model/data/constants/"
 
