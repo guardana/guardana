@@ -4,6 +4,7 @@
 can call a profile valid whose contracts, calibrations or rules a run then refuses.
 """
 
+import io
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from guardana.cli._contracts import (
 from guardana.cli._rules_loading import rule_path_problems
 from guardana.core._yaml import load_yaml
 from guardana.core.dataset import DatasetError, resolve_dataset_path
+from guardana.core.formats._stream import open_regular_raw
 from guardana.core.manifest.build import ProfileCalibrations, read_profile_calibrations
 from guardana.core.profile import Profile, ProfileError
 from guardana.core.registry import Registry, yaml_rule_files
@@ -142,7 +144,10 @@ def _datasets(rule_file: Path) -> tuple[Path, ...]:
     here, because the load refuses it before anything is read or written.
     """
     try:
-        raw = load_yaml(rule_file.read_text(encoding="utf-8"))
+        # A FIFO or device named as a rule file would block or never end a plain read; the
+        # loader refuses it and records the error.
+        with io.BufferedReader(open_regular_raw(rule_file)) as handle:
+            raw = load_yaml(handle.read().decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return ()
     declared = raw if isinstance(raw, list) else [raw]

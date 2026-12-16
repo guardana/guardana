@@ -6,6 +6,7 @@ from itertools import islice
 from pathlib import Path
 
 from guardana.core.budget import BudgetExhausted, Budgets
+from guardana.core.formats._stream import read_regular
 from guardana.core.source import MAX_SOURCE_BYTES, PythonSource, UnreadSource, read_source
 from guardana.core.target.base import Capability, Target, TargetKind
 from guardana.core.target.scope import (
@@ -65,15 +66,42 @@ def _refused_link(link: Path, real_root: str) -> str | None:
     return None
 
 
-def _read_ignore_file(root: Path) -> tuple[str, ...]:
-    """Read glob patterns from a `.guardanaignore` at the scan root (blank/`#` skipped)."""
+IGNORE_FILE_MAX_BYTES = 1024 * 1024
+"""The most bytes of a `.guardanaignore` a scan reads; a longer one is refused, not cut short."""
+
+
+def _read_ignore_file(root: Path) -> tuple[tuple[str, ...], str | None]:
+    """Read glob patterns from a `.guardanaignore` at the scan root (blank/`#` skipped).
+
+    Returns the patterns and, for a file that is there but not read, why. Its lines are
+    reported as the excludes the scan applied, so it is read only where the walk reads a
+    file: a link leading outside the root, anything but a regular file, a file over
+    `IGNORE_FILE_MAX_BYTES` or one that is not UTF-8 adds no pattern and is recorded unread.
+    """
+    path = root / IGNORE_FILE
+    if _is_link(path):
+        refused = _refused_link(path, os.path.realpath(root))
+        if refused is not None:
+            return (), refused
     try:
-        text = (root / IGNORE_FILE).read_text(encoding="utf-8")
-    except OSError:
-        return ()
-    return tuple(
+        data = read_regular(path, IGNORE_FILE_MAX_BYTES)
+    except FileNotFoundError:
+        return (), None
+    except OSError as error:
+        return (), f"the ignore file cannot be read ({error}); none of its patterns is applied"
+    if len(data) > IGNORE_FILE_MAX_BYTES:
+        return (), (
+            f"the ignore file is larger than {IGNORE_FILE_MAX_BYTES} bytes; none of its "
+            "patterns is applied"
+        )
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return (), "the ignore file is not UTF-8 text; none of its patterns is applied"
+    patterns = tuple(
         line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")
     )
+    return patterns, None
 
 
 class ArtifactTarget(Target):
@@ -94,24 +122,24 @@ class ArtifactTarget(Target):
         # Profile `rules.paths_exclude` plus any `.guardanaignore` at the root, both
         # matched (via fnmatch) against each entry's path relative to the root. A
         # single-file root is scanned whatever they say, so none is recorded for it.
-        ignore_file = str(root / IGNORE_FILE)
-        self._excludes: tuple[ExcludePattern, ...] = (
-            ()
-            if root.is_file()
-            else (
+        ignore_path = root / IGNORE_FILE
+        ignore_file = str(ignore_path)
+        self._unread: dict[Path, UnreadSource] = {}
+        if root.is_file():
+            self._excludes: tuple[ExcludePattern, ...] = ()
+        else:
+            ignored, refused = _read_ignore_file(root)
+            if refused is not None:
+                self._unread[ignore_path] = UnreadSource(ignore_path, f"{ignore_path}: {refused}")
+            self._excludes = (
                 *(ExcludePattern(p, ExcludeSource.PROFILE) for p in excludes),
-                *(
-                    ExcludePattern(p, ExcludeSource.IGNORE_FILE, ignore_file)
-                    for p in _read_ignore_file(root)
-                ),
+                *(ExcludePattern(p, ExcludeSource.IGNORE_FILE, ignore_file) for p in ignored),
             )
-        )
         self._patterns = {
             source: tuple(e.pattern for e in self._excludes if e.source is source)
             for source in ExcludeSource
         }
         self._sources: dict[Path, PythonSource | None] = {}
-        self._unread: dict[Path, UnreadSource] = {}
         self._source_budget = source_cache_bytes
         self._source_read_limit = source_read_limit
         self._skipped_search_entries = skipped_search_entries

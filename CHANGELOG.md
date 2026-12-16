@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Rule directories now record `.yaml` and `.yml` entries that fail to load in `errors`.** Broken symbolic links, links to directories and FIFOs were previously skipped, so a run could pass with a rule missing. The loader skips real subdirectories and opens rule files without waiting. Gate impact: an entry that was silently skipped now makes the run indeterminate (exit `2` instead of `0`) unless `fail_on.fail_on_error` is `false`.
+
+- **The MCP client now closes each redirect response it follows without reading its body.** `urllib` previously read the entire redirect body into memory, and the 4 MiB limit applied only to the final reply. Gate impact: none.
+
+- **Scans now read `.guardanaignore` only as a regular UTF-8 file of at most 1 MiB inside the scanned directory.** A symbolic link could previously put lines from a file outside the directory into the report. An invalid or unreadable ignore file now supplies no patterns and is reported as an unreadable source. The read uses one non-blocking open and reads at most 1 MiB plus one byte. See `GHSA-fqhp-8cxj-h9p9`. Gate impact: a link leading outside the directory still gives exit `2`, now without reading its target. Under the default `fail_on_error`, special files, oversized files, invalid UTF-8 and files that cannot be opened now give exit `2` instead of blocking, crashing with exit `5` or being silently ignored.
+
+### Security
+
+- **A `.guardanaignore` symbolic link could expose lines from a file outside the scanned directory in scan reports.** This moderate-severity advisory covers `guardana-core` `<= 1.7.1` and is patched in `1.7.2`. The scan now reads `.guardanaignore` only as a regular UTF-8 file of at most 1 MiB inside the scanned directory, directly or through a symbolic link that resolves inside it. Invalid or unreadable ignore files supply no patterns and are reported as unreadable sources. ([GHSA-fqhp-8cxj-h9p9](https://github.com/guardana/guardana/security/advisories/GHSA-fqhp-8cxj-h9p9))
+
 ## [1.7.1] - 2026-12-16 — the eleventh patch release
 
 ### Changed

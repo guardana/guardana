@@ -1,3 +1,4 @@
+import io
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -6,6 +7,7 @@ import yaml
 from guardana.core._yaml import load_yaml
 from guardana.core.assessment import case_id_for, from_verdict
 from guardana.core.evaluator.base import Expectation, Verdict, grade_decline
+from guardana.core.formats._stream import open_regular_raw
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule._digest import declaration_digest
 from guardana.core.rule._fixture_schema import parse_fixtures
@@ -212,7 +214,9 @@ def _build_rule(raw: object, path: Path) -> Rule:
 def load_yaml_rules(path: Path) -> list[Rule]:
     """Parse a YAML file into one or more `Rule`s. Accepts a single rule mapping or a list."""
     try:
-        raw = load_yaml(path.read_text(encoding="utf-8"))
+        # A FIFO named as a rule file would block a plain read until a writer appeared.
+        with io.BufferedReader(open_regular_raw(path)) as handle:
+            raw = load_yaml(handle.read().decode("utf-8"))
     except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
         # Surface as RuleLoadError so Registry.load_yaml_rule_dirs keeps its
         # never-raises contract for malformed or unreadable user rule files.
