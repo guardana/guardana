@@ -568,6 +568,10 @@ and in CI. A format name (<code>tflite</code>) is not a path and stays as it is.
 <td><code>guardana.supply_chain.pickle_opcode</code></td>
 </tr>
 <tr>
+<td><code>.pt2</code> archives from <code>torch.export</code> are scanned for pickles under the archive root, including sample inputs, <code>.pt</code> members under <code>extra/</code> and unrecognised members. With a top-level <code>version</code> record, the rule reads <code>serialized_state_dict.pt</code>, <code>serialized_state_dict.json</code>, <code>serialized_constants.pt</code>, <code>serialized_constants.json</code> and <code>serialized_example_inputs.pt</code>. It skips a member under <code>data/weights/</code> or <code>data/constants/</code> as raw only if a <code>*_config.json</code> at any depth under those directories marks it <code>use_pickle: false</code> and its name neither starts with <code>custom_obj_</code> or <code>opaque_obj_</code> nor ends in <code>.pt</code>. It resolves <code>path_name</code> using <code>os.path.join</code> with the payload directory, as torch does. It reads payloads marked <code>use_pickle: true</code>, unlisted payloads, legacy <code>.pt</code> weights and constants, and <code>custom_obj_*</code> and <code>opaque_obj_*</code> members. Payload configs, text records, other JSON members and text files under <code>extra/</code> are excluded from pickle scanning. Nested sample-input zips and unreadable payload configs leave coverage shortfalls. The rule reads any payloads that an unreadable config would have proven raw as pickles. In any zip the rule reads, it skips members whose path after the first directory starts with <code>data/aotinductor/</code>, <code>data/executorch/</code> or <code>data/mtia</code> and reports a coverage shortfall</td>
+<td><code>guardana.supply_chain.pickle_opcode</code></td>
+</tr>
+<tr>
 <td><code>.npy</code>, and each <code>.npy</code> inside a <code>.npz</code>, or a <code>.bin</code>, <code>.sav</code>, <code>.p</code> or <code>.model</code> that starts with the NPY magic: an object array holds a pickle stream, a numeric one cannot</td>
 <td><code>guardana.supply_chain.pickle_opcode</code></td>
 </tr>
