@@ -53,6 +53,7 @@ class _Bouncer(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 type(self).written += len(_CHUNK)
         except OSError:
+            # The client closing the connection is what ends this body early.
             pass
         finally:
             type(self).finished.set()
