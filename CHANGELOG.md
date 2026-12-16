@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-16 — the eleventh patch release
+
 ### Changed
 
 - **Update collector, development and workflow dependencies.** In `uv.lock` and the collector image's `deploy/docker/collector-requirements.txt`, regenerated from `uv.lock`, `fastapi` moves from `0.165.1` to `0.166.0`, `uvicorn` from `0.55.0` to `0.56.0` and `psycopg` from `3.3.9` to `3.3.10` (`psycopg-binary` from `3.3.9` to `3.3.10`). `guardana-server` now requires `fastapi>=0.166.0` and `psycopg[binary]>=3.3.10`, and its `serve` extra requires `uvicorn>=0.56.0`. Development-only updates are `hypothesis` to `6.170.40` (the workspace's dev group now requires `hypothesis>=6.170.40`), the test dependency `a2a-sdk[http-server]` to `1.4.1` (pinned to `==1.4.1`) and `types-pyyaml` to `6.0.12.20261206` in the `guardana-core` dev group. The CodeQL and Scorecard workflows and the composite action in `action.yml` use `github/codeql-action` `v4.39.6`; the composite action's inputs are unchanged. The CLI image's `deploy/docker/cli-requirements.txt` is unchanged. No package is added to or removed from `uv.lock`. These updates came from Dependabot pull requests #496, #497, #498, #499, #500, #501 and #502. `typer` stays at `0.27.3`: `0.29` requires `pydantic`, which would add five packages to every `guardana-cli` install and to the CLI image, so #427 stays open. Gate impact: none.
