@@ -38,7 +38,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Typing :: Typed",
 ]
-dependencies = ["pyyaml>=6.0.4"]
+dependencies = ["pyyaml>=6.0.5"]
 
 [project.urls]
 Homepage = "https://guardana.dev"
@@ -58,5 +58,5 @@ packages = ["src/guardana"]
 
 [dependency-groups]
 dev = [
-    "types-pyyaml>=6.0.12.20261206",
+    "types-pyyaml>=6.0.12.20261217",
 ]
