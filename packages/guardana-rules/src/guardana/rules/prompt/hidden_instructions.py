@@ -20,7 +20,7 @@ from guardana.core.taxonomy import (
 from guardana.core.testing import files_target
 from guardana.rules._base import ArtifactRule
 from guardana.rules.prompt._injection_markers import OVERRIDE_PHRASE, has_smuggled_char
-from guardana.rules.supply_chain._leads import unscanned_verdict
+from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
 from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES, read_model, read_text_prefix
 
 # Files an AI coding assistant or a model loader reads as *instructions* or as
@@ -158,11 +158,11 @@ class HiddenInstructionsRule(ArtifactRule):
             return
         for path in target.iter_files():
             if _is_instruction_file(path):
-                yield from self._scan_text(path)
+                yield from self._scan_text(path, ctx)
         for path in target.iter_files((_SAFETENSORS_SUFFIX,)):
-            yield from self._scan_safetensors(path)
+            yield from self._scan_safetensors(path, ctx)
 
-    def _scan_text(self, path: Path) -> Iterator[Finding]:
+    def _scan_text(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         read = read_text_prefix(path, errors="ignore")
         if read is None:
             yield self._unscanned(path, "the file could not be read", what="text")
@@ -171,9 +171,10 @@ class HiddenInstructionsRule(ArtifactRule):
         if has_smuggled_char(text):
             yield self._graded_text(path, text)
         if truncated:
-            yield self._unscanned(
-                path, f"only the first {MAX_SCAN_BYTES} bytes were read", what="text"
-            )
+            reason = f"only the first {MAX_SCAN_BYTES} bytes were read"
+            # An agent reads the whole file, so the unread tail can carry the payload.
+            ctx.shortfall(unread_component(self.meta.id, path, reason))
+            yield self._unscanned(path, reason, what="text")
 
     def _graded_text(self, path: Path, text: str) -> Finding:
         shape = _payload_shape(text)
@@ -189,10 +190,13 @@ class HiddenInstructionsRule(ArtifactRule):
             f"file={path.name}",
         )
 
-    def _scan_safetensors(self, path: Path) -> Iterator[Finding]:
+    def _scan_safetensors(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         try:
             header = read_model(read_safetensors_header, path)
         except FormatError as exc:
+            # A model this rule could not read is a coverage gap, not only a lead: without
+            # it, another rule's conclusion would count the model as examined.
+            ctx.shortfall(unread_component(self.meta.id, path, str(exc)))
             yield self._unscanned(path, str(exc))
             return
         smuggled = {

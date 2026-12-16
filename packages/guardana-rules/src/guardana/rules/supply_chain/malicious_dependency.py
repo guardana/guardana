@@ -97,6 +97,12 @@ _PAST_THE_BOUND = f"only the first {MAX_SCAN_BYTES} bytes were read (the read bo
 _SETUP_UNSCANNED = "setup.py not scanned"
 
 
+def _unparsed(error: SyntaxError) -> str:
+    """Say why a whole setup.py was not scanned: the Python running the scan cannot parse it."""
+    where = f" at line {error.lineno}" if error.lineno is not None else ""
+    return f"it does not parse under the Python running the scan ({error.msg}{where})"
+
+
 def _is_manifest(path: Path) -> bool:
     return path.suffix.lower() in _MANIFEST_SUFFIXES or path.name.lower() in _MANIFEST_NAMES
 
@@ -250,12 +256,8 @@ def _mentions(text: str, package: str) -> bool:
     return re.search(pattern, text, re.IGNORECASE | re.MULTILINE) is not None
 
 
-def _setup_network_calls(source: str) -> Iterator[int]:
+def _setup_network_calls(tree: ast.AST) -> Iterator[int]:
     """Yield the line of each network-fetch call in a setup.py AST."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
@@ -394,7 +396,16 @@ class MaliciousDependencyRule(ArtifactRule):
             yield self._unscanned(path, _SETUP_UNSCANNED, "it could not be read as UTF-8", ctx)
             return
         source, truncated = prefix
-        for lineno in _setup_network_calls(source):
+        try:
+            tree = ast.parse(source)
+        except SyntaxError as exc:
+            # A prefix cut at the read bound may end mid-statement; that file is reported
+            # as cut below, while a whole file that does not parse is unscanned in its own right.
+            if not truncated:
+                yield self._unscanned(path, _SETUP_UNSCANNED, _unparsed(exc), ctx)
+                return
+            tree = ast.Module(body=[], type_ignores=[])
+        for lineno in _setup_network_calls(tree):
             yield Finding(
                 rule_id=self.meta.id,
                 severity=Severity.MEDIUM,

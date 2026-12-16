@@ -342,10 +342,11 @@ def test_a_scan_under_the_ci_preset_of_an_unreadable_model_is_indeterminate(
             "kind": "unexamined_component",
             "name": "models/model.safetensors",
             "detail": (
-                "guardana.supply_chain.model_format could not read it: "
+                f"{rule_id} could not read it: "
                 "file is shorter than the safetensors header length prefix"
             ),
         }
+        for rule_id in ("guardana.supply_chain.model_format", "guardana.prompt.hidden_instructions")
     ]
 
 

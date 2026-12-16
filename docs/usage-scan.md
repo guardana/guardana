@@ -214,6 +214,7 @@ With no switch over it, a scan holding one such file is `indeterminate` (exit `2
 every preset, `ci` included, unless a finding fails it. The dependency, model-config and
 model-card rules likewise report a file they could not read whole, including at the
 16 MiB read bound, as an `unexamined_component` shortfall (`indeterminate`, exit `2`).
+The hidden-instruction rule reports an agent rule file or Markdown file cut at the 16 MiB read bound the same way.
 The secret scan and MCP tool-manifest scan read every text/JSON file, data files included,
 and report one they could not read whole at that bound as unverified; that result leaves
 the run `indeterminate` (exit `2`) only under `fail_on_inconclusive: true`. Every cell a notebook reader runs is
