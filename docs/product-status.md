@@ -222,19 +222,11 @@ instead. [`guardana scan`](usage-scan.md) lists every bound.
 
 ### Link targets outside an archive and nested archives have coverage limits
 
-Link targets outside an archive stay unread. Under a name `pickle_opcode` reads, a link with an
-absolute target or a target that climbs above the archive's root is a coverage shortfall (exit
-`2`, unless another finding fails the run's policy); under a name such as `notes.txt`, it gives no
-result. A nested archive
-under an archive name, such as `inner.zip` or `inner.tar.gz`, stays unopened, and
-`guardana scan` can exit `0` without reporting that its contents went unscanned. A
-nested archive under a model name, or under a name judged by content that is not an
-archive name, such as a suffixless name, is a coverage shortfall (exit `2`). OCI image
-layouts and `docker save` tars hold suffixless tar blobs, which the rule reports as
-nested archives not scanned (exit `2`). Exclude affected archives with
-`rules.paths_exclude` (the target's `.guardanaignore` cannot exclude an archive), or
-scan the directory they unpack to instead. [`guardana scan`](usage-scan.md) lists every
-bound.
+Link targets outside an archive stay unread. Under a name `pickle_opcode` reads, a link with an absolute target or a target that climbs above the archive's root is a coverage shortfall (exit `2`, unless another finding fails the run's policy). Under a name such as `notes.txt`, it gives no result.
+
+`pickle_opcode` reads zip and tar archives one level down. Deeper nesting, unreadable nested archives and suffixless archive blobs, including the tar layers in OCI image layouts and `docker save` tars, are coverage shortfalls (exit `2`). All archives nested in one file share a decompression allowance of 32 bytes per byte of the file on disk or 64 MiB, whichever is greater. Exceeding that allowance is a coverage shortfall (exit `2`).
+
+Exclude affected archives with `rules.paths_exclude` (the target's `.guardanaignore` cannot exclude an archive), or scan the directory they unpack to instead. [`guardana scan`](usage-scan.md) lists every bound.
 
 ### Zstandard-compressed files are not decompressed
 
@@ -256,8 +248,7 @@ the result.
 `PackageImporter` opens a package zip under any name. `pickle_opcode` opens one saved as
 `.package`, under a name it reads as a model or an archive (`model.pt`, `model.zip`), or
 with no suffix; saved under another name, such as `model.txt`, it is not opened, and the
-run can end clean. A `.package` inside another zip or tar is reported unread as a nested
-archive (exit `2`, unless another finding fails the run's policy). Save packages as
+run can end clean. `pickle_opcode` reads a `.package` one level down inside a zip or tar and reports a `.package` nested deeper as unread (exit `2`, unless another finding fails the run's policy). Save packages as
 `.package`, or scan the directory a package unpacks to.
 
 ### A GGUF model saved under another name is not read

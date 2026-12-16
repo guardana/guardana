@@ -1393,7 +1393,7 @@ def _read_indices(
     coalesced: bool,
 ) -> _Verdict | None:
     """Read a view's indices from its record, charging the record and the walk to the budget."""
-    _offset, (sparse_dim, nnz), _strides = view
+    sparse_dim, nnz = view[1]
     order = source.byteorder()
     if order is None:
         return _Verdict(SPARSE_UNREAD)

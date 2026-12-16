@@ -425,19 +425,9 @@ command finds further into the file is not checked. Exclude affected archives wi
 <code>.guardanaignore</code> cannot exclude an archive), or scan the directory they unpack to
 instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every bound.</p>
 <h3 id="link-targets-outside-an-archive-and-nested-archives-have-coverage-limits">Link targets outside an archive and nested archives have coverage limits</h3>
-<p>Link targets outside an archive stay unread. Under a name <code>pickle_opcode</code> reads, a link with an
-absolute target or a target that climbs above the archive's root is a coverage shortfall (exit
-<code>2</code>, unless another finding fails the run's policy); under a name such as <code>notes.txt</code>, it gives no
-result. A nested archive
-under an archive name, such as <code>inner.zip</code> or <code>inner.tar.gz</code>, stays unopened, and
-<code>guardana scan</code> can exit <code>0</code> without reporting that its contents went unscanned. A
-nested archive under a model name, or under a name judged by content that is not an
-archive name, such as a suffixless name, is a coverage shortfall (exit <code>2</code>). OCI image
-layouts and <code>docker save</code> tars hold suffixless tar blobs, which the rule reports as
-nested archives not scanned (exit <code>2</code>). Exclude affected archives with
-<code>rules.paths_exclude</code> (the target's <code>.guardanaignore</code> cannot exclude an archive), or
-scan the directory they unpack to instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every
-bound.</p>
+<p>Link targets outside an archive stay unread. Under a name <code>pickle_opcode</code> reads, a link with an absolute target or a target that climbs above the archive's root is a coverage shortfall (exit <code>2</code>, unless another finding fails the run's policy). Under a name such as <code>notes.txt</code>, it gives no result.</p>
+<p><code>pickle_opcode</code> reads zip and tar archives one level down. Deeper nesting, unreadable nested archives and suffixless archive blobs, including the tar layers in OCI image layouts and <code>docker save</code> tars, are coverage shortfalls (exit <code>2</code>). All archives nested in one file share a decompression allowance of 32 bytes per byte of the file on disk or 64 MiB, whichever is greater. Exceeding that allowance is a coverage shortfall (exit <code>2</code>).</p>
+<p>Exclude affected archives with <code>rules.paths_exclude</code> (the target's <code>.guardanaignore</code> cannot exclude an archive), or scan the directory they unpack to instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every bound.</p>
 <h3 id="zstandard-compressed-files-are-not-decompressed">Zstandard-compressed files are not decompressed</h3>
 <p><code>pickle_opcode</code> does not decompress zstd, on any Python version, so the verdict does not
 depend on the one that runs the scan. A file holding zstd data is reported unread (exit <code>2</code>,
@@ -455,8 +445,7 @@ the result.</p>
 <p><code>PackageImporter</code> opens a package zip under any name. <code>pickle_opcode</code> opens one saved as
 <code>.package</code>, under a name it reads as a model or an archive (<code>model.pt</code>, <code>model.zip</code>), or
 with no suffix; saved under another name, such as <code>model.txt</code>, it is not opened, and the
-run can end clean. A <code>.package</code> inside another zip or tar is reported unread as a nested
-archive (exit <code>2</code>, unless another finding fails the run's policy). Save packages as
+run can end clean. <code>pickle_opcode</code> reads a <code>.package</code> one level down inside a zip or tar and reports a <code>.package</code> nested deeper as unread (exit <code>2</code>, unless another finding fails the run's policy). Save packages as
 <code>.package</code>, or scan the directory a package unpacks to.</p>
 <h3 id="a-gguf-model-saved-under-another-name-is-not-read">A GGUF model saved under another name is not read</h3>
 <p>llama.cpp opens a GGUF model by its header regardless of filename. Guardana reads <code>.gguf</code> files and files that start with <code>GGUF</code> and have a <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code> suffix or no suffix. A GGUF saved under any other name, such as <code>model.Q4_K_M</code> or <code>Meta-Llama-3.1-8B-Instruct</code>, is neither listed nor read, so the run can end clean. Save GGUF models as <code>.gguf</code>.</p>

@@ -327,14 +327,14 @@ def test_a_compressed_tar_link_to_a_pickle_it_cannot_read_back_is_not_cleared(
 def test_a_compressed_tar_link_to_an_archive_it_cannot_read_back_is_not_cleared(
     tmp_path: Path,
 ) -> None:
+    """The archive the link opens is read one level down, as the loose file it names would be."""
     (tmp_path / "bundle.tar.gz").write_bytes(
         _linked_tar("w:gz", _symlink("ckpt", "x.txt"), "x.txt", _TORCH_ZIP)
     )
 
-    findings, ctx = _scan(tmp_path)
+    findings, _ctx = _scan(tmp_path)
 
-    assert findings == [(_UNSCANNED, "bundle.tar.gz")]
-    assert "(ckpt)" in next(gap.detail for gap in ctx.shortfalls())
+    assert findings == [(_CRITICAL, "bundle.tar.gz")]
 
 
 @pytest.mark.parametrize("mode", ["w", "w:gz"])
@@ -575,11 +575,13 @@ def test_a_pickle_under_an_archive_name_is_found(
     member: str,
     content: bytes,
 ) -> None:
+    """Read as a loose file so named is: gzip that holds no tar is one a tar command may unpack."""
     (tmp_path / archive).write_bytes(pack({member: content}))
+    unread = content != _PROTOCOL_0
 
     findings, _ctx = _scan(tmp_path)
 
-    assert findings == [(_CRITICAL, archive)]
+    assert findings == [(_CRITICAL, archive), *([(_UNSCANNED, archive)] if unread else [])]
 
 
 def _chain(mode: str, hops: int) -> bytes:
@@ -1260,7 +1262,6 @@ def test_a_member_that_is_an_archive_and_a_pickle_is_not_cleared(
     else:
         (tmp_path / outer).write_bytes(_tree("w", [("file", name, polyglot)]))
 
-    findings, ctx = _scan(tmp_path)
+    findings, _ctx = _scan(tmp_path)
 
-    assert findings
-    assert ctx.shortfalls()
+    assert (_CRITICAL, outer) in findings

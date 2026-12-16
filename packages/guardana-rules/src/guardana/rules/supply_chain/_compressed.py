@@ -375,6 +375,11 @@ class InflatingReader(io.RawIOBase):
         """Return how many decompressed bytes were read or passed."""
         return self._position
 
+    @property
+    def decoded(self) -> int:
+        """Return how many bytes were decompressed, whether read yet or not."""
+        return self._position + len(self._pending)
+
 
 def tar_codec(head: bytes) -> str | None:
     """Name the codec `tar` would decompress a file starting with `head` with, or None."""
