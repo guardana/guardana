@@ -59,7 +59,7 @@ Three things keep a file out of a directory scan:
   walked. This is the policy you chose, and it may exclude any file, a model file included.
 - **`.guardanaignore`** at the root of the scanned directory: one glob pattern per line,
   blank lines and `#` comments skipped, matched the same way. The file ships with the
-  target, so whoever controls the target writes it. It excludes ordinary files, but never a
+  target, so whoever controls the target writes it. The scan reads `.guardanaignore` as UTF-8 text only if it is a regular file of at most 1 MiB (1,048,576 bytes) inside the scanned directory. A missing `.guardanaignore` means an empty policy. A symbolic link that resolves outside the directory or has no target, a FIFO, a device, a directory, or a file that exceeds the limit, contains invalid UTF-8 or cannot be opened supplies no exclude patterns and is reported as a source the scan cannot read (exit `2` under the default `fail_on_error`). It excludes ordinary files, but never a
   file a model loader reads: a file the scan observes as a model (every row of the table
   under [model files no rule reads](#model-files-no-rule-reads), an unzipped Keras model's
   `config.json` and `metadata.json` included), an archive or compressed file (`.zip`,

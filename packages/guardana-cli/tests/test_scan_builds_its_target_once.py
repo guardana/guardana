@@ -16,7 +16,7 @@ def test_a_path_scan_reads_its_ignore_file_once(
     reads: list[Path] = []
     read = artifact_module._read_ignore_file
 
-    def counted(root: Path) -> tuple[str, ...]:
+    def counted(root: Path) -> tuple[tuple[str, ...], str | None]:
         reads.append(root)
         return read(root)
 

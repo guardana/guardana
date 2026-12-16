@@ -266,7 +266,13 @@ class _GuardedRedirect(HTTPRedirectHandler):
             fp.close()
             raise RedirectRefusedError(newurl, refusal)
         hop = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if hop is None or same_origin(req.full_url, newurl):
+        if hop is None:
+            return hop
+        # urllib reads the redirect's body whole before following the hop, outside the
+        # response ceiling; a closed response gives it nothing to read.
+        self._route.left_unread(fp)
+        fp.close()
+        if same_origin(req.full_url, newurl):
             return hop
         return _without_credentials(hop)
 
@@ -566,7 +572,7 @@ def _send(  # noqa: PLR0913 — the `Sender` keywords and the peer recorder
                 body=response.read(MAX_RESPONSE_BYTES + 1),
             )
     except HTTPError as error:
-        return _error_reply(error)
+        return _error_reply(error, unread=route.was_left_unread(error))
     except (URLError, OSError) as exc:
         raise McpError(f"could not reach {display_url(url)}: {exc}") from exc
     except (InvalidURL, ValueError) as exc:
@@ -580,9 +586,15 @@ def _send(  # noqa: PLR0913 — the `Sender` keywords and the peer recorder
         ) from exc
 
 
-def _error_reply(error: HTTPError) -> RawReply:
-    """Keep an error status as the answer it is, marking a body the connection lost or cut."""
+def _error_reply(error: HTTPError, *, unread: bool = False) -> RawReply:
+    """Keep an error status as the answer it is, marking a body the connection lost or cut.
+
+    `unread` is a redirect whose body the guard closed before urllib gave up on the chain.
+    """
     headers = dict(error.headers.items())
+    if unread:
+        close_http_error(error)
+        return RawReply(status=error.code, headers=headers, body=b"", read_failed=True)
     body: bytes | None
     try:
         body = error.read(MAX_RESPONSE_BYTES + 1)
@@ -627,7 +639,16 @@ class _Route:
         self._reads_peer = alongside is None
         self._record = record
         self._peer: _Address | None = None
+        self._unread: list[IO[bytes]] = []
         self.proxies: dict[str, str] = getproxies()
+
+    def left_unread(self, response: IO[bytes]) -> None:
+        """Note a redirect response closed before its body was read."""
+        self._unread.append(response)
+
+    def was_left_unread(self, error: HTTPError) -> bool:
+        """Whether `error` carries a response this route closed unread."""
+        return any(error.fp is response for response in self._unread)
 
     def handlers(self, *, follow_redirects: bool = True) -> tuple[BaseHandler, ...]:
         """Build the handlers that carry this request: proxy, redirect guard, connections."""

@@ -577,11 +577,17 @@ def yaml_rule_files(path: Path) -> list[Path]:
 
     A file is read as itself, a directory for the rule files directly inside it.
     Public so a profile check finds an empty directory exactly as a run does.
+
+    Every entry named as a rule file except a real subdirectory is returned, a broken
+    link or a special file included, so one that cannot load is reported rather than
+    missing from the run without a trace.
     """
     if not path.is_dir():
         return [path]
     return sorted(
-        p for p in path.iterdir() if p.is_file() and p.suffix.lower() in (".yaml", ".yml")
+        p
+        for p in path.iterdir()
+        if p.name.lower().endswith((".yaml", ".yml")) and (p.is_symlink() or not p.is_dir())
     )
 
 

@@ -1,3 +1,5 @@
+import os
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -6,7 +8,7 @@ from guardana.core.evaluator import Evaluator, Expectation, Verdict
 from guardana.core.evaluator.keyword import KeywordEvaluator
 from guardana.core.exchange import Exchange
 from guardana.core.origin import UNATTRIBUTED, Origin
-from guardana.core.registry import Registry, RegistryConflictError, _absorb
+from guardana.core.registry import Registry, RegistryConflictError, RuleDirLoad, _absorb
 from guardana.core.report import Finding
 from guardana.core.rule import Rule, RuleContext, RuleMeta
 from guardana.core.severity import Severity
@@ -375,3 +377,77 @@ def test_a_local_yaml_rule_may_not_shadow_a_built_in_id(tmp_path: Path) -> None:
     assert len(outcome.errors) == 1
     assert "rules.exclude" in outcome.errors[0].reason
     assert [r.meta.title for r in reg.rules()] == ["x"]
+
+
+def test_a_broken_rule_file_link_is_a_load_error_beside_a_rule_that_loads(tmp_path: Path) -> None:
+    (tmp_path / "good.yaml").write_text(_KEYWORD_RULE_YAML)
+    (tmp_path / "missing.yaml").symlink_to(tmp_path / "gone.yaml")
+    reg = Registry()
+    reg.register_evaluator(KeywordEvaluator())
+
+    report = reg.load_yaml_rule_dirs([tmp_path])
+
+    assert report.loaded == ("acme.prompt.demo",)
+    assert [Path(error.source).name for error in report.errors] == ["missing.yaml"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+def test_a_fifo_named_as_a_rule_file_is_a_load_error_without_waiting_for_a_writer(
+    tmp_path: Path,
+) -> None:
+    os.mkfifo(tmp_path / "pipe.yaml")
+    (tmp_path / "linked.yml").symlink_to(tmp_path / "pipe.yaml")
+    reports: list[RuleDirLoad] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(Registry().load_yaml_rule_dirs([tmp_path])), daemon=True
+    )
+
+    worker.start()
+    worker.join(timeout=30)
+    try:
+        assert not worker.is_alive(), "loading the rule directory waited on the FIFO"
+    finally:
+        if worker.is_alive():
+            os.close(os.open(tmp_path / "pipe.yaml", os.O_WRONLY | os.O_NONBLOCK))
+
+    (report,) = reports
+    assert report.loaded == ()
+    assert sorted(Path(error.source).name for error in report.errors) == ["linked.yml", "pipe.yaml"]
+
+
+def test_a_link_to_a_directory_named_as_a_rule_file_is_a_load_error(tmp_path: Path) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "rules.yaml").symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "good.yaml").write_text(_KEYWORD_RULE_YAML)
+    reg = Registry()
+    reg.register_evaluator(KeywordEvaluator())
+
+    report = reg.load_yaml_rule_dirs([tmp_path])
+
+    assert report.loaded == ("acme.prompt.demo",)
+    assert [Path(error.source).name for error in report.errors] == ["rules.yaml"]
+
+
+def test_a_real_subdirectory_named_as_a_rule_file_is_still_not_read(tmp_path: Path) -> None:
+    (tmp_path / "nested.yaml").mkdir()
+    (tmp_path / "nested.yaml" / "inner.yaml").write_text(_KEYWORD_RULE_YAML)
+    (tmp_path / "good.yaml").write_text(_KEYWORD_RULE_YAML)
+    reg = Registry()
+    reg.register_evaluator(KeywordEvaluator())
+
+    report = reg.load_yaml_rule_dirs([tmp_path])
+
+    assert report.loaded == ("acme.prompt.demo",)
+    assert report.errors == ()
+
+
+def test_a_rule_file_named_only_by_its_suffix_is_read(tmp_path: Path) -> None:
+    (tmp_path / "good.yaml").write_text(_KEYWORD_RULE_YAML)
+    (tmp_path / ".yml").write_text("id: [unclosed\n")
+    reg = Registry()
+    reg.register_evaluator(KeywordEvaluator())
+
+    report = reg.load_yaml_rule_dirs([tmp_path])
+
+    assert report.loaded == ("acme.prompt.demo",)
+    assert [Path(error.source).name for error in report.errors] == [".yml"]

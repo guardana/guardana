@@ -269,7 +269,7 @@ and counts model files inside directories every scan skips (<code>build</code>, 
 <code>node_modules</code>, …). Only the profile's <code>rules.paths_exclude</code> excludes such a file. A link
 to a directory is recorded as a source the scan cannot read even when <code>.guardanaignore</code>
 matches it (exit <code>2</code> under the default <code>fail_on_error</code>). <code>rules.paths_exclude</code> and names
-of directories every scan skips still suppress that record.</p>
+of directories every scan skips still suppress that record. The scan reads the repository's <code>.guardanaignore</code> only as a regular UTF-8 file of at most 1 MiB inside the scanned directory, including through a symbolic link that resolves inside it. Its lines therefore cannot bring the contents of a file outside the directory into the report.</p>
 <p><strong>Residual risk:</strong> a parser bug is still a parser bug. Every rule that
 opens a file is property-tested against generated input — arbitrary bytes behind
 each format's magic number, declared lengths up to 2⁶³ pointed past the end of the
@@ -316,7 +316,7 @@ credential. <code>urllib</code> copies every request header onto a redirected re
 permitted hop used to hand the bearer token from <code>--mcp-token-env</code> to whatever
 origin the server named — the same confused deputy as the address, aimed at the
 credential. A hop to a different scheme, host or port now carries no
-<code>Authorization</code> and no <code>Mcp-Session-Id</code>. The model endpoint, an <code>--adapter</code>
+<code>Authorization</code> and no <code>Mcp-Session-Id</code>. The client closes the redirect response without reading its body before following the hop. The model endpoint, an <code>--adapter</code>
 endpoint and the collector follow no redirect at all: a <code>3xx</code> there is an
 unavailable target or a rejected submission, never a request sent elsewhere.</li>
 <li><strong>Typed by the operator — unrestricted, deliberately.</strong> <code>--url</code> and <code>--mcp</code> go
