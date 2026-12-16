@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-16 — the twelfth patch release
+
 ### Fixed
 
 - **Rule directories now record `.yaml` and `.yml` entries that fail to load in `errors`.** Broken symbolic links, links to directories and FIFOs were previously skipped, so a run could pass with a rule missing. The loader skips real subdirectories and opens rule files without waiting. Gate impact: an entry that was silently skipped now makes the run indeterminate (exit `2` instead of `0`) unless `fail_on.fail_on_error` is `false`.
