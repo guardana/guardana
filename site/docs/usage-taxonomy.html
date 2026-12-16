@@ -312,7 +312,7 @@ covering instructions that configure a model or an agent, including LLM system p
 identifies the publisher's data format while the release identifies the published content.
 The upstream SHA-256 identifies the publisher's file bytes and can be checked against the
 downloaded file, while the <code>digest</code> pinned in <code>run.coverage.taxonomies</code> identifies the parsed
-catalogue content used for mapping, excluding comments and formatting. In
+catalogue content used for mapping, excluding comments and formatting. This digest covers the <code>upstream</code> record, so a saved run records which upstream file its catalogue names. Maintainers check the pin with <code>scripts/check_atlas_pin.py</code>, and scans run without contacting the publisher. In
 <code>guardana taxonomy --format json</code>, each catalogue has an <code>upstream</code> field and each entry has a
 <code>withdrawn</code> field, which also appears when explaining a single reference. Both fields are
 <code>Added in Guardana 1.6.0</code>.</p>

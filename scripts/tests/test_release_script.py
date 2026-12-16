@@ -266,6 +266,7 @@ def _cut(  # noqa: PLR0913 — each keyword is one answer the fake world gives
     monkeypatch.setattr(release, "_preflight", lambda branch: calls.append(["<preflight>", branch]))
     monkeypatch.setattr(release, "_gate", lambda: None)
     monkeypatch.setattr(release, "_check_reference_pack", lambda: None)
+    monkeypatch.setattr(release, "_check_atlas_pin", lambda: None)
     monkeypatch.setattr(release, "_roll_changelog", lambda version, title, dry_run: None)
     monkeypatch.setattr(release, "_await_required_checks", _checks)
     monkeypatch.setattr(release, "_await_green_ci", _ci)
@@ -1296,6 +1297,7 @@ def test_the_surface_check_runs_before_the_gate(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(release, "_preflight", lambda branch: order.append("preflight"))
     monkeypatch.setattr(release, "_check_surface", order.append)
     monkeypatch.setattr(release, "_check_reference_pack", lambda: None)
+    monkeypatch.setattr(release, "_check_atlas_pin", lambda: None)
 
     def _gate() -> None:
         order.append("gate")
@@ -1417,6 +1419,7 @@ def test_the_pre_1_0_statement_refuses_a_dry_run_before_the_gate(
     monkeypatch.setattr(release, "_preflight", lambda branch: None)
     monkeypatch.setattr(release, "_check_surface", lambda version: None)
     monkeypatch.setattr(release, "_check_reference_pack", lambda: None)
+    monkeypatch.setattr(release, "_check_atlas_pin", lambda: None)
     monkeypatch.setattr(release, "_gate", lambda: ran.append("gate"))
 
     with pytest.raises(SystemExit) as refused:
@@ -1530,6 +1533,7 @@ def test_the_reference_pack_check_runs_before_the_gate(monkeypatch: pytest.Monke
     monkeypatch.setattr(release, "_preflight", lambda branch: None)
     monkeypatch.setattr(release, "_check_surface", lambda version: None)
     monkeypatch.setattr(release, "_check_reference_pack", lambda: order.append("pack"))
+    monkeypatch.setattr(release, "_check_atlas_pin", lambda: order.append("atlas"))
 
     def _gate() -> None:
         order.append("gate")
@@ -1540,7 +1544,7 @@ def test_the_reference_pack_check_runs_before_the_gate(monkeypatch: pytest.Monke
     with pytest.raises(SystemExit):
         release.main(["patch", "--title", "fixes"])
 
-    assert order == ["pack", "gate"]
+    assert order == ["pack", "atlas", "gate"]
 
 
 # Records and prose that name the command without running it.
@@ -1638,3 +1642,41 @@ def test_a_release_without_a_one_line_title_stops_before_anything_runs(
         release.main(argv)
 
     assert calls == []
+
+
+def _checked(code: int, output: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(["uv"], code, stdout=output, stderr="")
+
+
+@pytest.mark.parametrize("code", [1, 2])
+def test_a_stale_or_unchecked_atlas_pin_warns_and_the_release_goes_on(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int
+) -> None:
+    lines = "STALE: newer release 2027.01\nCURRENT: the file matches\n"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _checked(code, lines))
+
+    release._check_atlas_pin()
+
+    out = capsys.readouterr().out
+    assert "warning: ATLAS pin: STALE: newer release 2027.01" in out
+    assert "warning: ATLAS pin: CURRENT: the file matches" in out
+
+
+def test_a_silent_failure_of_the_atlas_check_still_warns(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _checked(2, ""))
+
+    release._check_atlas_pin()
+
+    assert "warning: ATLAS pin: no output" in capsys.readouterr().out
+
+
+def test_a_current_atlas_pin_prints_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _checked(0, "CURRENT: ok\n"))
+
+    release._check_atlas_pin()
+
+    assert capsys.readouterr().out == "  ATLAS pin current\n"
