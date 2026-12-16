@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Check the pinned MITRE ATLAS file before a release (#227).** `scripts/check_atlas_pin.py` compares the pinned file's SHA-256 and looks for a newer publisher release tag; `scripts/release.py` runs it before the gate and warns about file mismatches, newer release tags and incomplete checks, then continues so maintainers can schedule catalogue updates. No package changes.
+- **`pickle_opcode` now checks sparse COO tensor indices against storage records in plain `torch.save` zip checkpoints.** (#342) With `weights_only=False`, torch can pass out-of-range indices to kernels that use them to access memory. Verified tensors produce no finding. Out-of-range indices produce a CRITICAL finding. Other layouts and tensors the rule cannot verify stay unverified. Gate impact: `2` → `0` for valid supported tensors and `2` → `1` for out-of-range indices. No passing run can fail because of this change.
 
 ## [1.7.2] - 2026-12-16 — the twelfth patch release
 
