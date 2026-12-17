@@ -45,6 +45,21 @@ _REQUIRED_CHANNELS = {SCHEMA_VERSION: ("findings", "unverified", "errors", "summ
 Only versions with a published schema are listed: an older agent's envelope keeps the
 defaults it has always been read with.
 """
+_REQUIRED_SUMMARY_FIELDS = {
+    SCHEMA_VERSION: (
+        "rules_run",
+        "rules_executed",
+        "rules_skipped",
+        "max_severity",
+        "unverified",
+        "errors",
+    )
+}
+"""The summary fields a version's published schema requires; an absent one is refused.
+
+Each has a default that reads as a clean run, so a summary that leaves one out would
+be stored as a run that skipped nothing and left nothing unverified.
+"""
 
 
 class TaxonomyRefIn(BaseModel):
@@ -267,8 +282,9 @@ class OffSchemaValue(NamedTuple):
 def off_schema_values(submission: Submission) -> list[OffSchemaValue]:
     """Every value in `submission` outside the published schema's enums, bounds and patterns.
 
-    A result channel the declared version requires and the agent left out is among them:
-    the model's default would otherwise store it as an empty channel, a clean run.
+    A result channel or summary field the declared version requires and the agent left
+    out (or a summary sent as null) is among them: the model's default would otherwise
+    store it as an empty channel, a clean run.
 
     Checked at ingest only. The models stay as loose as every earlier collector, so a
     row one of them stored still reads back; a new value outside the schema is refused
@@ -279,6 +295,7 @@ def off_schema_values(submission: Submission) -> list[OffSchemaValue]:
         for channel in _REQUIRED_CHANNELS.get(submission.schema_version, ())
         if channel not in submission.model_fields_set
     ]
+    _summary_fields(found, submission)
     for channel in ("findings", "unverified"):
         for index, finding in enumerate(getattr(submission, channel)):
             _finding_values(found, (channel, index), finding)
@@ -304,6 +321,21 @@ def _finding_values(
         verdict_loc = (*loc, "verdict")
         _one_of(found, (*verdict_loc, "outcome"), finding.verdict.outcome, OutcomeName)
         _bounded(found, (*verdict_loc, "confidence"), finding.verdict.confidence, 1.0)
+
+
+def _summary_fields(found: list[OffSchemaValue], submission: Submission) -> None:
+    required = _REQUIRED_SUMMARY_FIELDS.get(submission.schema_version, ())
+    if not required or "summary" not in submission.model_fields_set:
+        return
+    summary = submission.summary
+    if summary is None:
+        found.append(OffSchemaValue(("summary",), "Input should be a valid dictionary", None))
+        return
+    found.extend(
+        OffSchemaValue(("summary", name), "Field required", None)
+        for name in required
+        if name not in summary.model_fields_set
+    )
 
 
 def _summary_values(found: list[OffSchemaValue], summary: SummaryIn) -> None:
