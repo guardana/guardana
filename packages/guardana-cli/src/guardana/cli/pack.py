@@ -194,7 +194,7 @@ def lock(
     pin, a pack declares something nothing or another distribution registers, or
     plugin trust refused an extension or an output (or one failed to load, or
     several distributions install one output name) so what this build registers is
-    unproven · `3` the lock could not be read.
+    unproven · `3` the lock or an installed pack's manifest could not be read.
     """
     resolved = resolve_trust(plugins, allow_plugin, resolve_profile(profile, None))
     # `_installed(registry)` reads this registry. Writing a lock from one that trust
@@ -206,7 +206,7 @@ def lock(
         consequence="a lock written or checked against it could call something 'gone' "
         "that was only refused",
     )
-    packs = discover_packs(resolved.trust).packs
+    packs = _installed_packs(resolved)
     if not packs:
         typer.echo(
             "no installed pack declares a manifest, so there is nothing to pin — which "
@@ -258,6 +258,15 @@ def lock(
         raise typer.Exit(code=ExitCode.POLICY_FAILED)
     typer.echo(f"{len(present.packs)} pack(s) match {path}.")
     _warn_about_unpinnable(present)
+
+
+def _installed_packs(resolved: ResolvedTrust) -> tuple[tuple[str, str, PackManifest], ...]:
+    """Every installed pack `resolved` admits; a manifest that cannot be read exits `3`."""
+    try:
+        return discover_packs(resolved.trust).packs
+    except PackError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 
 def _discover_completely(
