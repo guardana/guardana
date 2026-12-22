@@ -59,6 +59,7 @@ from guardana.rules.supply_chain._npy import (
 from guardana.rules.supply_chain._opcodes import SpelledInt, read_opcodes
 from guardana.rules.supply_chain._pickle_state import (
     OUT_OF_BAND,
+    TORCH_OBJECTS,
     TORCH_STORAGES,
     Array,
     BlindWrites,
@@ -70,12 +71,19 @@ from guardana.rules.supply_chain._pickle_state import (
     Literal,
     Made,
     Notes,
+    StorageRef,
+    StorageSource,
+    TensorReading,
     Tracked,
     build,
     call_result,
     items_of,
+    kept,
+    placed,
     readonly_view,
     returned,
+    storage_loaded,
+    storage_named,
 )
 from guardana.rules.supply_chain._reading import (
     LFS_POINTER_REASON,
@@ -113,6 +121,7 @@ from guardana.rules.supply_chain._zip import (
     ZIP_DIRECTORY_MAX_BYTES,
     ZIP_ERRORS,
     ZSTD_METHOD,
+    data_start,
     declared_directory_start,
     decoded_disagreement,
     member_disagreement,
@@ -685,14 +694,15 @@ def _persisted(saved_id: _Value) -> _Value:
 
     torch's legacy loaders hand back an object the id itself carries: the item after a
     `"module"` kind, or in the tar format the first item of any tuple. `torch.package` hands
-    back what a call the id names returns. A storage id stands for a storage, which no state
-    check follows. The loaders compare the kind with text, and only text, or what an import
-    made, compares as itself: torch decodes a byte string, an array compares item by item and
-    an object this reading lost may be anything, so an id of any other kind, like an id this
-    reading lost, may stand for any object. Text after a `"module"` kind is not kept, since
-    the tar loader hands back the kind itself instead.
+    back what a call the id names returns. A storage id stands for a storage, followed by its
+    record key when it has the zip format's five literal parts. The loaders compare the kind
+    with text, and only text, or what an import made, compares as itself: torch decodes a
+    byte string, an array compares item by item and an object this reading lost may be
+    anything, so an id of any other kind, like an id this reading lost, may stand for any
+    object. Text after a `"module"` kind is not kept, since the tar loader hands back the kind
+    itself instead.
     """
-    if saved_id is None or saved_id is Made.DERIVED:
+    if saved_id is None or saved_id is Made.DERIVED or isinstance(saved_id, TORCH_OBJECTS):
         return Made.DERIVED
     if not isinstance(saved_id, Items) or not saved_id.items:
         return None
@@ -704,7 +714,7 @@ def _persisted(saved_id: _Value) -> _Value:
     if kind == _MODULE_ID and len(saved_id.items) > 1:
         carried = saved_id.items[1]
         return carried if isinstance(carried, _Tracked | Tracked) else None
-    return None if kind == _STORAGE_ID else kind
+    return storage_named(saved_id.items) if kind == _STORAGE_ID else kind
 
 
 @dataclass(slots=True)
@@ -780,6 +790,9 @@ class _PickleMachine:
 
     blind: BlindWrites = field(default_factory=BlindWrites)
     """The changes to dicts it could not follow; see `Notes`."""
+
+    tensors: TensorReading = field(default_factory=TensorReading)
+    """The torch storages and tensors it follows; see `Notes`."""
 
     passed: bool = False
     """Whether it read on past an extension code."""
@@ -979,7 +992,9 @@ class _PickleMachine:
         return self.stack[self.marks[-1] :] if self.marks else None
 
     def _notes(self) -> Notes:
-        return Notes(self.refs, self.unproven, self.setstates, self.allocations, self.blind)
+        return Notes(
+            self.refs, self.unproven, self.setstates, self.allocations, self.blind, self.tensors
+        )
 
     def _made(self, name: str, arg: object) -> _Value:  # noqa: PLR0911 — one return per opcode kind
         """Return what opcode `name` pushes, from its operands, when a state check needs it."""
@@ -996,7 +1011,12 @@ class _PickleMachine:
         if name in _MAKING_CALLS:
             return self._call(name, arg)
         if name == "BINPERSID":
-            return _persisted(self.stack[-1] if self.stack else None)
+            persisted = _persisted(self.stack[-1] if self.stack else None)
+            storage_loaded(persisted if isinstance(persisted, StorageRef) else None, self._notes())
+            return persisted
+        if name == "FROZENSET":
+            placed(None, self._marked() or (), self._notes())
+            return None
         if name == "NEXT_BUFFER":
             # The loader's caller supplies the bytes, so nothing in the file vouches for them.
             self._notes().cannot_prove(OUT_OF_BAND)
@@ -1026,7 +1046,14 @@ class _PickleMachine:
     def _tuple(self, name: str) -> Tracked | None:
         size = _TUPLE_SIZES.get(name)
         items = self._marked() if size is None else self._above_fence(size)
-        return None if items is None else items_of(items)
+        return None if items is None else self._items_of(items)
+
+    def _items_of(self, items: list[_Value]) -> Items | None:
+        """Track a tuple of `items`; hand on what one too wide or too deep to track holds."""
+        made = items_of(items)
+        if made is None:
+            placed(None, items, self._notes())
+        return made
 
     def _list(self, name: str) -> Tracked | None:
         """Return a new list, or the list APPEND or APPENDS adds to, counting what they add.
@@ -1037,12 +1064,17 @@ class _PickleMachine:
             return ListOf()
         mark = self.marks[-1] if self.marks else None
         if name == "LIST":
-            return None if mark is None else ListOf(len(self.stack) - mark)
+            if mark is None:
+                return None
+            made = ListOf(len(self.stack) - mark)
+            kept(made, self.stack[mark:], self._notes())
+            return made
         if name == "APPEND":
             # The list under the item, reached past any MARK as for `_UNFENCED_OPS`.
             target, added = (self.stack[-2], 1) if len(self.stack) >= _BUILD_OPERANDS else (None, 0)
         else:
             target, added = (self.stack[mark - 1], len(self.stack) - mark) if mark else (None, 0)
+        placed(target, self.stack[len(self.stack) - added :] if added else (), self._notes())
         if not isinstance(target, ListOf):
             return target if isinstance(target, Tracked) else None
         target.count += added
@@ -1080,14 +1112,19 @@ class _PickleMachine:
             target = self.stack[mark - 1] if mark else None
             if name == "SETITEMS":
                 self._set_items(target, mark)
+            elif mark:
+                placed(target, self.stack[mark:], self._notes())
         return target if isinstance(target, Tracked) else None
 
     def _set_items(self, target: _Value, start: int) -> None:
         """Put the pairs from `start` into `target`, or keep a change to an object it lost."""
         if isinstance(target, DictOf):
             target.put(self.stack, start, self._notes())
-        elif target is None or target is Made.DERIVED:
+            return
+        if target is None or target is Made.DERIVED or isinstance(target, TORCH_OBJECTS):
+            # Another loader may hand back a dict for a persistent id torch reads as a storage.
             self._notes().write_blind()
+        placed(target, self.stack[start:], self._notes())
 
     def _call(self, name: str, arg: object) -> Tracked | None:
         """Return what a call opcode makes, judging any state the call itself sets."""
@@ -1099,15 +1136,19 @@ class _PickleMachine:
         depth = _CALLABLE_DEPTH.get(name)
         if depth is not None:
             operands = self._above_fence(depth)
-            return (operands[0], operands[1]) if operands else (None, None)
+            if not operands:
+                return None, None
+            # NEWOBJ_EX also passes a dict of keyword arguments, which this reading loses.
+            placed(None, operands[_BUILD_OPERANDS:], self._notes())
+            return operands[0], operands[1]
         marked = self._marked()
         # INST and OBJ take their operands from the newest MARK, and OBJ its class too: an
         # unpickler refuses either without them before it calls anything.
         if marked is None or (name == "OBJ" and not marked):
             return None, None
         if name == "INST":
-            return self._global(arg), items_of(marked)
-        return marked[0], items_of(marked[1:])
+            return self._global(arg), self._items_of(marked)
+        return marked[0], self._items_of(marked[1:])
 
     def _build(self) -> Tracked | None:
         """Judge the state BUILD applies, and keep the object it applies it to."""
@@ -1375,6 +1416,7 @@ def _scan_opcodes(
     *,
     as_pickle: _AsPickle = _AsPickle.DATA,
     cut: bool = False,
+    storages: StorageSource | None = None,
 ) -> _OpcodeScan:
     """Read `data` as one or more pickle opcode streams, keeping whatever they prove.
 
@@ -1403,6 +1445,9 @@ def _scan_opcodes(
 
     `cut` says the bytes go on past `data`, so a pickle that ends exactly where `data` does
     ends `RAN_OUT`: what follows it was not read.
+
+    `storages` holds the records the first pickle's persistent ids name, which a sparse
+    tensor's indices are read from; that pickle is the only one `torch.load` reads.
     """
     refs: list[str] = []
     unproven: list[str] = []
@@ -1426,6 +1471,7 @@ def _scan_opcodes(
             refs,
             _Shape() if ordinal == 0 else None,
             tentative=ordinal == 0 and as_pickle is _AsPickle.SNIFFED and not headed,
+            tensors=TensorReading(storages if ordinal == 0 else None),
         )
         one = _scan_one(stream, machine, fork_budget if forked else budget)
         if named or headed or machine.imported:
@@ -2886,6 +2932,145 @@ def _config_bytes(
     return data if len(data) <= _MEMBER_MAX_BYTES else None
 
 
+_DATA_PICKLE = "data.pkl"
+_DEFAULT_BYTEORDER = "little"
+"""The order `torch.load` reads a checkpoint without a `byteorder` record in, by default."""
+_BYTEORDERS = frozenset({b"little", b"big"})
+_BYTEORDER_MAX_BYTES = 16
+
+
+def _loads_as_checkpoint(
+    report: "_FileReport", names: frozenset[str], *, torch_refuses: bool
+) -> bool:
+    """Whether `torch.load` opens the zip as a checkpoint, reading the records its pickle names.
+
+    It does so for a file whose first bytes are a zip's, when its zip reader finds the
+    directory; a `.pt2` and a `torch.package` have loaders of their own.
+    """
+    return (
+        report.magic.startswith(_ZIP_MAGIC)
+        and not report.plain_zip
+        and not torch_refuses
+        and report.path.suffix.lower() != _PT2_SUFFIX
+        and not holds_package(names)
+    )
+
+
+@dataclass(slots=True)
+class _ArchiveRecords:
+    """The records of one torch zip checkpoint, found as torch's zip reader finds them.
+
+    That reader matches a name without regard to case, so a record counts only when exactly
+    one member answers to its name, under every name each member may be read under.
+    """
+
+    handle: IO[bytes]
+    archive: zipfile.ZipFile
+    members: list[zipfile.ZipInfo]
+    opened: frozenset[int]
+    """The ids of the members this rule opens: none whose local header another shares."""
+
+    budget: _OpcodeBudget
+    named: dict[str, list[zipfile.ZipInfo]] | None = None
+    """Each folded name, with the members answering to it; listed on the first lookup."""
+
+    def checkpoint(self, info: zipfile.ZipInfo) -> "_CheckpointRecords | None":
+        """Return the records a `<root>/data.pkl` member reads, or None for any other member."""
+        names = set(_restored_names(info))
+        if len(names) != 1:
+            return None
+        root, _, rest = names.pop().partition("/")
+        return _CheckpointRecords(self, root) if root and rest == _DATA_PICKLE else None
+
+    def answering(self, name: str) -> list[zipfile.ZipInfo]:
+        """Return every member answering to `name` under any reading of its own name."""
+        if self.named is None:
+            self.named = {}
+            for info in self.members:
+                for each in {folded(member) for member in _restored_names(info)}:
+                    self.named.setdefault(each, []).append(info)
+        return self.named.get(folded(name), [])
+
+    def read(self, info: zipfile.ZipInfo) -> bytes | None:
+        """Return a member's bytes when this rule opens it and every reader reads them alike."""
+        if id(info) not in self.opened:
+            return None
+        return _config_bytes(self.handle, self.archive, info)
+
+
+@dataclass(slots=True)
+class _CheckpointRecords:
+    """The records the `data.pkl` under one root names, read as `torch.load` reads them."""
+
+    records: _ArchiveRecords
+    root: str
+    order: str | None = None
+    ordered: bool = False
+    found: dict[str, zipfile.ZipInfo | None] = field(default_factory=dict)
+    """The one member answering to each storage key looked up, or None when not exactly one."""
+
+    records_read: dict[tuple[str, int], bytes | None] = field(default_factory=dict)
+    """Each storage record read, or refused, by its key and the length it was read at."""
+
+    def byteorder(self) -> str | None:
+        """Return the order the `byteorder` record names, little without one; None when unread."""
+        if not self.ordered:
+            self.ordered = True
+            self.order = self._read_order()
+        return self.order
+
+    def _read_order(self) -> str | None:
+        """Read the `byteorder` record, which `torch.load` requires to be `little` or `big`."""
+        found = self.records.answering(f"{self.root}/byteorder")
+        if not found:
+            return _DEFAULT_BYTEORDER
+        if len(found) > 1 or found[0].file_size > _BYTEORDER_MAX_BYTES:
+            return None
+        data = self.records.read(found[0])
+        return data.decode() if data in _BYTEORDERS else None
+
+    def record(self, key: str, nbytes: int) -> bytes | None:
+        """Return the storage record `data/<key>`, when it is stored uncompressed and `nbytes` long.
+
+        torch maps a stored record's bytes as they lie in the file, so a compressed one may be
+        read as its compressed bytes.
+        """
+        if (key, nbytes) not in self.records_read:
+            self.records_read[key, nbytes] = self._read_record(key, nbytes)
+        return self.records_read[key, nbytes]
+
+    def _read_record(self, key: str, nbytes: int) -> bytes | None:
+        info = self._member(key)
+        if info is None or info.compress_type != zipfile.ZIP_STORED or info.file_size != nbytes:
+            return None
+        data = self.records.read(info)
+        return data if data is not None and len(data) == nbytes else None
+
+    def start(self, key: str) -> int | None:
+        """Return where the bytes of the record torch finds for `key` begin in the file.
+
+        With `mmap=True` torch lays the storage over the file from there, whatever the record
+        holds; None when not exactly one member answers or its local header is unread.
+        """
+        info = self._member(key)
+        return None if info is None else data_start(self.records.handle, info)
+
+    def _member(self, key: str) -> zipfile.ZipInfo | None:
+        """Return the one member answering to `data/<key>`, or None when not exactly one does."""
+        if key not in self.found:
+            found = self.records.answering(f"{self.root}/data/{key}")
+            self.found[key] = found[0] if len(found) == 1 else None
+        return self.found[key]
+
+    def spend(self, elements: int) -> bool:
+        """Charge `elements` read numbers to the archive's opcode budget, when it covers them."""
+        budget = self.records.budget
+        if budget.spent + elements > budget.limit:
+            return False
+        budget.spent += elements
+        return True
+
+
 def _payload_entries(data: bytes) -> list[tuple[str, bool]] | None:
     """Return each path name a payload config lists, with its `use_pickle`; None if malformed."""
     try:
@@ -3154,9 +3339,11 @@ class PickleOpcodeRule(ArtifactRule):
     `_rebuild_from_type_v2`, object-array item counts, and the dtype of an array
     `numpy.ndarray` lays over a buffer.
     Reports a state numpy applies unchecked but never writes, or one set on an allowlisted
-    class, naming the call that applies it. State it cannot
-    judge, including dtype layouts with fields or subarrays and sparse tensors, becomes an
-    unverified result and a coverage shortfall; reading continues to find later callables.
+    class, naming the call that applies it. A COO sparse tensor in a torch zip checkpoint has
+    its indices read from the storage record they name, and an index outside the tensor's size
+    is reported the same way. State it cannot
+    judge, including dtype layouts with fields or subarrays and any other sparse tensor, becomes
+    an unverified result and a coverage shortfall; reading continues to find later callables.
     A file gets one finding naming every callable it imports.
     Anything it cannot fully parse, or stops reading at a bound, becomes a visible
     unverified result and a coverage shortfall, never a silent clean.
@@ -4081,6 +4268,11 @@ class PickleOpcodeRule(ArtifactRule):
             walked = (report.plain_zip and not report.keras) or report.tar_named
             hidden = walked and self._unpacked_otherwise(report, handle, listed, archive, size)
             apart = _apart_from_shared_headers(report, members)
+            records = (
+                _ArchiveRecords(handle, archive, members, frozenset(map(id, apart)), budget)
+                if _loads_as_checkpoint(report, names, torch_refuses=torch_refuses)
+                else None
+            )
             chosen, unpeeked, linked = self._choose_zip_members(
                 archive, apart, budget, every_member=every_member, restored=walked
             )
@@ -4107,7 +4299,8 @@ class PickleOpcodeRule(ArtifactRule):
                     )
                     continue
                 kind = _zip_member_kind(info, names, every_member=every_member)
-                if self._scan_member(report, archive, info, budget, kind):
+                storages = None if records is None else records.checkpoint(info)
+                if self._scan_member(report, archive, info, budget, kind, storages=storages):
                     return True
             # The listing bound refuses a zip of more entries first; this holds a member
             # bound set below it.
@@ -4342,17 +4535,20 @@ class PickleOpcodeRule(ArtifactRule):
             return False
         return self._scan_member_data(report, (name,), raw, reading.budget, kind=kind)
 
-    def _scan_member(
+    def _scan_member(  # noqa: PLR0913 — a checkpoint's pickle also takes the records it names
         self,
         report: _FileReport,
         archive: zipfile.ZipFile,
         info: zipfile.ZipInfo,
         budget: _OpcodeBudget,
         kind: _Member,
+        *,
+        storages: StorageSource | None = None,
     ) -> bool:
         """Scan one member and return whether the archive's opcode budget ran out in it.
 
         Only a stored or deflated member is opened; see `_unbounded_members` for bzip2 and LZMA.
+        `storages` holds the records a checkpoint's `data.pkl` names; see `_scan_opcodes`.
         """
         name = info.orig_filename
         if info.compress_type == ZSTD_METHOD:
@@ -4373,9 +4569,11 @@ class PickleOpcodeRule(ArtifactRule):
             # pass as clean — the bytes we couldn't read become a visible finding.
             report.unscanned(f"zip member could not be read ({name}); not scanned")
             return False
-        return self._scan_member_data(report, _restored_names(info), raw, budget, kind=kind)
+        return self._scan_member_data(
+            report, _restored_names(info), raw, budget, kind=kind, storages=storages
+        )
 
-    def _scan_member_data(  # noqa: C901, PLR0911 — one outcome per way a member is read
+    def _scan_member_data(  # noqa: C901, PLR0911, PLR0913 — one outcome per way a member is read
         self,
         report: _FileReport,
         names: tuple[str, ...],
@@ -4383,6 +4581,7 @@ class PickleOpcodeRule(ArtifactRule):
         budget: _OpcodeBudget,
         *,
         kind: _Member,
+        storages: StorageSource | None = None,
     ) -> bool:
         """Scan the bytes read from one member, known by `names`, the first named in a reason.
 
@@ -4419,7 +4618,7 @@ class PickleOpcodeRule(ArtifactRule):
             if kind is not _Member.PICKLE:
                 return False
         _report_gguf(report, name, member_data)
-        scan = _scan_opcodes(member_data, budget, as_pickle=as_pickle, cut=cut)
+        scan = _scan_opcodes(member_data, budget, as_pickle=as_pickle, cut=cut, storages=storages)
         if scan.end is not ParseEnd.OVER_BUDGET and (
             (kind is _Member.STORAGE and not _holds_a_pickle(member_data, scan, cut=cut))
             or (kind is _Member.SNIFFED and _bin_verdict(member_data, scan, cut=cut) is False)

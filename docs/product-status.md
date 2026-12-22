@@ -167,15 +167,17 @@ archive), or scan the model's directory instead. [`guardana scan`](usage-scan.md
 
 ### Some pickled `numpy` dtypes, out-of-band buffers and sparse tensors are unverified
 
-Pickled `numpy` dtypes are unverified even when `numpy` writes them if they have fields or
-subarrays that hold objects, more than 64 fields, a non-text field title, or field names or
-dict keys stored as byte strings. Reads of out-of-band buffers (pickle protocol 5), arrays
-over them included, and sparse tensors are unverified even when `numpy` or `torch` writes
-them. These cases return `indeterminate` (exit `2`), unless another finding fails the run.
+Pickled `numpy` dtypes are unverified even when `numpy` writes them if they have fields or subarrays that hold objects, more than 64 fields, a non-text field title, or field names or dict keys stored as byte strings. Reads of out-of-band buffers (pickle protocol 5), including arrays over them, are unverified even when `numpy` writes them.
 
-Use a non-pickle format such as `safetensors`, or exclude the file with `rules.paths_exclude`.
-Load untrusted pickles only with a loader that enforces its own allowlist, such as
-`torch.load(..., weights_only=True)`.
+`pickle_opcode` checks sparse COO tensors in `data.pkl` against the storage records of a plain `torch.save` zip checkpoint. CSR, CSC, BSR and BSC tensors stay unverified, as do sparse tensors in plain pickles, legacy tar checkpoints, `.pt2` archives, `torch.package` archives and nested archives.
+
+A COO tensor stays unverified unless its indices form a view over a single uncompressed `LongStorage` record. The record must have a unique name under every reading, match the storage length, fit within 64 MiB and share no bytes with another storage under `mmap=True`. An unreadable `byteorder` record leaves the tensor unverified. If the record is absent, the scanner assumes little-endian order.
+
+The tensor also stays unverified if the sizes or view are not literals, a stride is negative, the view extends past its storage, or torch cannot load the indices, values and size together. The same applies if the pickle changes the indices, values or their storage before or after the rebuild, the indices exceed the archive's read budget, or a tensor marked coalesced lacks sorted, unique indices.
+
+Unverified cases return `indeterminate` (exit `2`), unless another finding fails the run. An index below zero or at or above the corresponding dimension's size produces a CRITICAL finding (exit `1`).
+
+Use a non-pickle format such as `safetensors`, or exclude the file with `rules.paths_exclude`. Load untrusted pickles only with a loader that enforces its own allowlist, such as `torch.load(..., weights_only=True)`.
 
 ### Some archives of unpacked `torch.package` packages are not scanned
 

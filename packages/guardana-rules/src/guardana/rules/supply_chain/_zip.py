@@ -387,6 +387,12 @@ def _local_header(handle: IO[bytes], info: zipfile.ZipInfo) -> _LocalHeader | No
     )
 
 
+def data_start(handle: IO[bytes], info: zipfile.ZipInfo) -> int | None:
+    """Return where a member's data begins, past its local header; None when there is none."""
+    local = _local_header(handle, info)
+    return None if local is None else local.data_start
+
+
 def member_disagreement(handle: IO[bytes], info: zipfile.ZipInfo) -> str | None:
     """Return how zip readers could read a member's bytes differently; None when they agree.
 

@@ -5,14 +5,18 @@ pickle gives a dtype or an array with few checks and lays a new array over a buf
 its dtype, torch applies one inside `_rebuild_from_type_v2`, and a BUILD on a class sets its
 attributes. Each such state is held against what numpy itself writes: one it applies
 unchecked and never writes is memory a load corrupts, and one this reading cannot see whole is
-left unproven, never passed.
+left unproven, never passed. A sparse tensor torch rebuilds without checking its indices is held
+against the index records of the checkpoint it comes from, as torch's own checks would hold it.
 """
 
+import array
 import math
 import re
-from collections.abc import Sequence
+import sys
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Protocol
 
 TUPLE_ITEMS_KEPT = 64
 """Items a tuple may hold and still be tracked: as many as a numpy array has dimensions."""
@@ -49,6 +53,10 @@ class Items:
     depth: int = 1
     """How many tuples deep it nests, itself included."""
 
+    tensors: bool = field(default=False, compare=False)
+    """Whether it holds, at any depth, a storage or a tensor this reading follows, or a list or
+    a dict that may come to hold one."""
+
 
 _NO_ITEMS = Items(())
 
@@ -60,7 +68,9 @@ def items_of(values: Sequence[object]) -> Items | None:
     if len(values) > TUPLE_ITEMS_KEPT:
         return None
     depth = 1 + max((value.depth for value in values if isinstance(value, Items)), default=0)
-    return Items(tuple(values), depth) if depth <= NESTING_KEPT else None
+    if depth > NESTING_KEPT:
+        return None
+    return Items(tuple(values), depth, any(map(_follows, values)))
 
 
 @dataclass(slots=True, eq=False)
@@ -68,6 +78,11 @@ class ListOf:
     """A list an opcode made, with how many items opcodes have put in it so far."""
 
     count: int = 0
+    held: list[object] = field(default_factory=list)
+    """The torch objects, and the lists, dicts and tuples that may hold one, put in it."""
+
+    handed: bool = False
+    """Whether it was handed on, so what is put in it from then on is handed on at once."""
 
 
 @dataclass(slots=True, eq=False)
@@ -160,10 +175,18 @@ class DictOf:
     read: FieldsRead | None = None
     """Its entries read as dtype fields, until they change."""
 
+    held: list[object] = field(default_factory=list)
+    """The torch objects, and the lists, dicts and tuples that may hold one, put in it as keys
+    or values, whether or not its entries are tracked."""
+
+    handed: bool = False
+    """Whether it was handed on, so what is put in it from then on is handed on at once."""
+
     def put(self, stack: Sequence[object], start: int, notes: "Notes") -> None:
         """Add the keys and values that alternate in `stack` from `start`, as SETITEM(S) does."""
         self.change(notes)
         self.read = None
+        kept(self, stack[start:], notes)
         for at in range(start, len(stack) - 1, 2):
             if self.entries is None:
                 return
@@ -213,7 +236,111 @@ class Made(Enum):
     back for an id this reading lost: one of its arguments, a class, or any object."""
 
 
-Tracked = Global | Literal | Items | ListOf | DictOf | Dtype | Array | Made
+@dataclass(frozen=True, slots=True)
+class StorageRef:
+    """A storage a zip checkpoint's persistent id names: its record key, its class, its length."""
+
+    key: str
+    kind: str
+    """The torch storage class, which gives its element type."""
+
+    numel: int
+
+
+@dataclass(slots=True, eq=False)
+class TensorView:
+    """A tensor `_rebuild_tensor_v2` lays over a storage, followed as one object.
+
+    Each part is None when the pickle does not give it as a literal.
+    """
+
+    storage: StorageRef | None
+    offset: int | None
+    size: tuple[int, ...] | None
+    stride: tuple[int, ...] | None
+    changed: bool = False
+    """Whether a state or an item was set on it, or a call may have kept it."""
+
+    used: bool = False
+    """Whether a sparse tensor was judged from it."""
+
+
+@dataclass(slots=True, eq=False)
+class SparseTensor:
+    """A COO sparse tensor `_rebuild_sparse_tensor` made."""
+
+    judged: bool
+    """Whether its indices were proven or reported, so a later change to it leaves that unproven."""
+
+
+TORCH_OBJECTS = (StorageRef, TensorView, SparseTensor)
+"""The torch objects this reading follows. To every other check each may be any object, as a
+loader other than `torch.load` may hand back anything for a persistent id."""
+
+Tracked = (
+    Global
+    | Literal
+    | Items
+    | ListOf
+    | DictOf
+    | Dtype
+    | Array
+    | Made
+    | StorageRef
+    | TensorView
+    | SparseTensor
+)
+
+
+class StorageSource(Protocol):
+    """The raw storage records a torch zip checkpoint's pickle names by key."""
+
+    def byteorder(self) -> str | None:
+        """Return `little` or `big`, the order the records hold numbers in; None when unread."""
+
+    def record(self, key: str, nbytes: int) -> bytes | None:
+        """Return the record of storage `key` as torch reads it, when it is exactly `nbytes`."""
+
+    def start(self, key: str) -> int | None:
+        """Return where the bytes of the record torch finds for `key` begin in the file."""
+
+    def spend(self, elements: int) -> bool:
+        """Charge reading `elements` numbers to the archive's budget; False when it cannot."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Verdict:
+    """What reading a sparse tensor's indices established, when it is not that they are proven."""
+
+    text: str
+    flagged: bool = False
+    """Whether torch applies the indices unchecked, rather than this reading left them unproven."""
+
+
+@dataclass(slots=True)
+class TensorReading:
+    """The storages, views and sparse tensors one pickle builds, and what spoils their reading."""
+
+    source: StorageSource | None = None
+    """Where the storages' records are read; None outside a torch zip checkpoint's `data.pkl`."""
+
+    named: dict[str, StorageRef] = field(default_factory=dict)
+    """The first persistent id of each key: torch loads that storage for every later one."""
+
+    spoiled: dict[str, str] = field(default_factory=dict)
+    """Keys whose storage a load may change or load otherwise than read here, and why."""
+
+    used: set[str] = field(default_factory=set)
+    """Keys a sparse tensor was judged from."""
+
+    handed: dict[int, Items] = field(default_factory=dict)
+    """The tuples a call was given that hold torch objects, each handed on once."""
+
+    verdicts: dict[tuple[object, ...], _Verdict | None] = field(default_factory=dict)
+    """Each walk of indices, by what it read, so a view rebuilt again is not read again."""
+
+    lost_id: bool = False
+    """Whether a persistent id named a storage this reading cannot read."""
 
 
 @dataclass(slots=True)
@@ -234,6 +361,9 @@ class Notes:
 
     blind: BlindWrites = field(default_factory=BlindWrites)
     """The changes to dicts this reading could not follow."""
+
+    tensors: TensorReading = field(default_factory=TensorReading)
+    """The torch storages and tensors this reading follows."""
 
     def write_blind(self) -> None:
         """Keep a SETITEM or SETITEMS applied to an object this reading lost."""
@@ -274,30 +404,44 @@ VIEW_UNREAD = "views memory this scanner cannot prove stays allocated"
 OUT_OF_BAND = "reads a buffer passed outside the pickle, whose contents this scanner cannot see"
 UNSET_MEMORY = "allocates an array or a storage whose contents nothing in the pickle sets"
 STORAGE_UNREAD = "calls a torch storage class with arguments this scanner cannot read"
-
-TORCH_STORAGES = frozenset(
-    f"{kind}Storage"
-    for kind in (
-        "Bool",
-        "Byte",
-        "Char",
-        "Short",
-        "Int",
-        "Long",
-        "Half",
-        "Float",
-        "Double",
-        "BFloat16",
-        "ComplexFloat",
-        "ComplexDouble",
-        "QUInt8",
-        "QInt8",
-        "QInt32",
-        "QUInt4x2",
-        "QUInt2x4",
-        "Untyped",
-    )
+SPARSE_UNREAD = (
+    "rebuilds a sparse tensor whose indices the scanner cannot reliably read from the "
+    "checkpoint's storage records"
 )
+SPARSE_SHAPE = "rebuilds a sparse tensor whose indices, values and size do not fit together"
+SPARSE_STATE = "changes the indices, values or storage used to rebuild a sparse tensor"
+SPARSE_BUDGET = "rebuilds a sparse tensor with more indices than the archive's read budget covers"
+SPARSE_UNSORTED = (
+    "rebuilds a sparse tensor marked coalesced whose indices are out of order or duplicated"
+)
+SPARSE_OUT_OF_RANGE = (
+    "torch._utils._rebuild_sparse_tensor "
+    "(sparse tensor indices outside the bounds of their dimensions)"
+)
+"""Reported as a state torch applies unchecked: kernels index memory by these indices."""
+
+_ELEMENT_BYTES = {
+    "BoolStorage": 1,
+    "ByteStorage": 1,
+    "CharStorage": 1,
+    "ShortStorage": 2,
+    "IntStorage": 4,
+    "LongStorage": 8,
+    "HalfStorage": 2,
+    "FloatStorage": 4,
+    "DoubleStorage": 8,
+    "BFloat16Storage": 2,
+    "ComplexFloatStorage": 8,
+    "ComplexDoubleStorage": 16,
+    "QUInt8Storage": 1,
+    "QInt8Storage": 1,
+    "QInt32Storage": 4,
+    "QUInt4x2Storage": 1,
+    "QUInt2x4Storage": 1,
+    "UntypedStorage": 1,
+}
+"""The bytes `torch.load` reads per element of each storage class's records."""
+TORCH_STORAGES = frozenset(_ELEMENT_BYTES)
 """The storage classes `torch` exports, which a pickle names and may call."""
 
 _NUMPY_DTYPE = ("numpy", "dtype")
@@ -341,6 +485,25 @@ _TORCH = "torch"
 _REBUILD_FROM_TYPE = ("torch._tensor", "_rebuild_from_type_v2")
 _REBUILD_FROM_TYPE_ARGS = 4
 _SPARSE_REBUILD = ("torch._utils", "_rebuild_sparse_tensor")
+_TENSOR_REBUILD = ("torch._utils", "_rebuild_tensor_v2")
+_TENSOR_REBUILD_ARGS = frozenset({6, 7})
+"""`(storage, offset, size, stride, requires_grad, backward_hooks[, metadata])`."""
+_TENSOR_METADATA_AT = 6
+_TORCH_SIZE = (_TORCH, "Size")
+_GET_LAYOUT = ("torch.serialization", "_get_layout")
+_COO_LAYOUT = (_TORCH, "sparse_coo")
+_COO_LAYOUT_NAME = "torch.sparse_coo"
+"""What `_get_layout` is given for the COO layout: `str(torch.sparse_coo)`."""
+_SPARSE_REBUILD_ARGS = 2
+_COO_DATA_LENGTHS = frozenset({3, 4})
+"""`(indices, values, size[, is_coalesced])`."""
+_STORAGE_ID = "storage"
+_STORAGE_ID_LENGTH = 5
+"""`('storage', storage class, key, location, numel)`, as `torch.save` writes it in a zip."""
+_INDEX_STORAGE = "LongStorage"
+_INDEX_BYTES = 8
+_INDICES_DIMS = 2
+_INT64_LIMIT = 1 << 63
 _KEEPS_NO_VIEW = frozenset(
     {
         *(
@@ -426,8 +589,10 @@ def call_result(
     if func is Made.DERIVED:
         # What `type` or `scalar` returns may be any class, `numpy.ndarray` or a subclass included.
         notes.cannot_prove(DERIVED_CALL)
+        _hand_on(args, notes)
         return Made.DERIVED
     if not isinstance(func, Global):
+        _hand_on(args, notes)
         return None
     name = (func.module, func.qualname)
     none_type = _none_type_result(func, name, args)
@@ -437,13 +602,12 @@ def call_result(
         # Iterating a 2-D array yields rows that view its memory, which a later state frees.
         notes.cannot_prove(VIEW_UNREAD)
     _lose_dicts(args, notes)
+    torch_made = _torch_made(name, args, keywords, notes)
+    if torch_made is not None:
+        return torch_made
     made = _dict_or_dtype_made(func, args, notes)
     if made is not None:
         return made
-    if name == _REBUILD_FROM_TYPE:
-        return _rebuild_from_type(args, notes)
-    if name == _SPARSE_REBUILD:
-        notes.cannot_prove(SPARSE_TENSOR)
     if func.module == _TORCH and func.qualname in TORCH_STORAGES:
         _storage_call(args, keywords, notes)
     return _array_made(name, args, keywords, notes) or _MADE_BY.get(name)
@@ -523,15 +687,23 @@ def _storage_call(args: object, keywords: bool, notes: Notes) -> None:
 
 
 def returned(notes: Notes) -> None:
-    """Judge, when a pickle returns, the arrays it allocated whose items no state has set."""
+    """Judge, when a pickle returns, what it left behind that no single opcode shows.
+
+    That is the arrays it allocated whose items no state has set, and the storages it loaded
+    over the records sparse tensors were read from.
+    """
     if any(array.unset for array in notes.allocations):
         notes.cannot_prove(UNSET_MEMORY)
     notes.allocations.clear()
+    _shared_records(notes)
 
 
 def build(target: object, state: object, notes: Notes) -> None:
     """Judge the state a BUILD, or torch's `_rebuild_from_type_v2`, applies to `target`."""
-    if isinstance(target, Global):
+    _hand_on(state, notes)
+    if isinstance(target, TORCH_OBJECTS):
+        _hand_on(target, notes)
+    elif isinstance(target, Global):
         if target.allowed:
             notes.flag_setstate(target)
     elif isinstance(target, Dtype):
@@ -611,13 +783,16 @@ def _rebuild_from_type(args: object, notes: Notes) -> Tracked | None:
     """
     if not (isinstance(args, Items) and len(args.items) == _REBUILD_FROM_TYPE_ARGS):
         notes.cannot_prove(REBUILD_UNREAD)
+        _hand_on(args, notes)
         return None
-    func, _new_type, inner_args, state = args.items
+    func, new_type, inner_args, state = args.items
     if func is None or (
         isinstance(func, Global) and (func.module, func.qualname) == _REBUILD_FROM_TYPE
     ):
         notes.cannot_prove(REBUILD_UNREAD)
+        _hand_on(args, notes)
         return None
+    _hand_on(new_type, notes)
     made = call_result(func, inner_args, notes)
     build(made, state, notes)
     return made
@@ -652,8 +827,11 @@ def _empty(shape: object) -> bool:
 
 
 def _unseen(value: object) -> bool:
-    """Whether a value may be any object: one this reading lost, or one a call returned."""
-    return value is None or value is Made.DERIVED
+    """Whether a value may be any object: one this reading lost, a call returned or torch made.
+
+    Only the sparse tensor checks follow what torch makes.
+    """
+    return value is None or value is Made.DERIVED or isinstance(value, TORCH_OBJECTS)
 
 
 def _known_int(value: object) -> int | None:
@@ -909,3 +1087,401 @@ def _array_state(state: object, notes: Notes) -> None:
     elif all(size >= 0 for size in known) and data.count < math.prod(known):
         # numpy refuses a negative dimension before it reads the list.
         notes.flag("numpy.ndarray.__setstate__")
+
+
+_OUT_OF_RANGE = _Verdict(SPARSE_OUT_OF_RANGE, flagged=True)
+_UNSORTED = _Verdict(SPARSE_UNSORTED)
+
+
+def storage_named(saved_id: Sequence[object]) -> StorageRef | None:
+    """Return the storage a zip checkpoint's persistent id names, when every part is literal.
+
+    `torch.load` reads a zip's ids as `('storage', storage class, key, location, numel)`.
+    """
+    if len(saved_id) != _STORAGE_ID_LENGTH or saved_id[0] != _STORAGE_ID:
+        return None
+    _kind, cls, key, _location, numel = saved_id
+    count = _known_int(numel)
+    if (
+        not isinstance(cls, Global)
+        or cls.module != _TORCH
+        or cls.qualname not in TORCH_STORAGES
+        or type(key) is not str
+        or count is None
+        or count < 0
+    ):
+        return None
+    return StorageRef(key, cls.qualname, count)
+
+
+def storage_loaded(storage: StorageRef | None, notes: Notes) -> None:
+    """Keep the storage a persistent id names, or that one named a storage this reading lost.
+
+    torch loads a key's record once, for its first id, and hands that storage to every later
+    one, so a later id that differs is not what torch loads. Its zip loader accepts only storage
+    ids, so an id this reading cannot read may load any record as any type.
+    """
+    tensors = notes.tensors
+    if storage is None:
+        tensors.lost_id = True
+        if tensors.used:
+            notes.cannot_prove(SPARSE_UNREAD)
+        return
+    first = tensors.named.setdefault(storage.key, storage)
+    if first != storage:
+        _spoil(storage.key, SPARSE_UNREAD, notes)
+
+
+def kept(holder: ListOf | DictOf, values: Iterable[object], notes: Notes) -> None:
+    """Keep the torch objects put in a list or a dict, to hand on with it; once it was, at once."""
+    for value in values:
+        if not _follows(value):
+            continue
+        if holder.handed:
+            _hand_on(value, notes)
+        else:
+            holder.held.append(value)
+
+
+def placed(target: object, values: Iterable[object], notes: Notes) -> None:
+    """Judge objects an opcode puts in `target`, which is None when this reading lost it.
+
+    A list or a dict holds them until it is handed on. Any other object may keep or change
+    them, and items set on a storage or a tensor change it.
+    """
+    if isinstance(target, ListOf | DictOf):
+        kept(target, values, notes)
+        return
+    _hand_on(target, notes)
+    for value in values:
+        _hand_on(value, notes)
+
+
+def _follows(value: object) -> bool:
+    """Whether `value` is a torch object this reading follows, or may hold one."""
+    return isinstance(value, (*TORCH_OBJECTS, ListOf, DictOf)) or (
+        isinstance(value, Items) and value.tensors
+    )
+
+
+def _hand_on(value: object, notes: Notes) -> None:
+    """Stop following a torch object a call or a state may keep or change, or what holds one.
+
+    What a sparse tensor read from it is unproven from then on. Each tuple, list and dict is
+    walked once, without recursion, since lists may nest as deep as the pickle is long.
+    """
+    pending = [value]
+    while pending:
+        pending.extend(_handed(pending.pop(), notes))
+
+
+def _handed(value: object, notes: Notes) -> Sequence[object]:
+    """Stop following one object; return what it holds that was not handed on yet."""
+    if isinstance(value, StorageRef):
+        _spoil(value.key, SPARSE_STATE, notes)
+    elif isinstance(value, TensorView):
+        value.changed = True
+        if value.used:
+            notes.cannot_prove(SPARSE_STATE)
+        if value.storage is not None:
+            _spoil(value.storage.key, SPARSE_STATE, notes)
+    elif isinstance(value, SparseTensor):
+        if value.judged:
+            notes.cannot_prove(SPARSE_STATE)
+    elif isinstance(value, ListOf | DictOf):
+        if not value.handed:
+            value.handed = True
+            held, value.held = value.held, []
+            return held
+    elif isinstance(value, Items) and value.tensors and id(value) not in notes.tensors.handed:
+        notes.tensors.handed[id(value)] = value
+        return value.items
+    return ()
+
+
+def _spoil(key: str, reason: str, notes: Notes) -> None:
+    """Keep why the storage `key` cannot be read as a load reads it; unprove what it proved."""
+    notes.tensors.spoiled.setdefault(key, reason)
+    if key in notes.tensors.used:
+        notes.cannot_prove(reason)
+
+
+def _torch_made(
+    name: tuple[str, str], args: object, keywords: bool, notes: Notes
+) -> Tracked | None:
+    """Return the torch object a call of `name` makes, handing on every torch object it is given.
+
+    A tensor view, a sparse tensor, a `torch.Size` and a layout are followed, and what
+    `_rebuild_from_type_v2` makes is modelled; any other call may keep what it is given.
+    """
+    if name == _REBUILD_FROM_TYPE:
+        return _rebuild_from_type(args, notes)
+    if name == _TENSOR_REBUILD:
+        return _tensor_view(args, keywords, notes)
+    if name == _SPARSE_REBUILD:
+        return _sparse_rebuilt(args, keywords, notes)
+    _hand_on(args, notes)
+    given = args.items if isinstance(args, Items) and not keywords else None
+    if given is not None and name == _TORCH_SIZE:
+        return _size(given)
+    if given is not None and name == _GET_LAYOUT and given == (_COO_LAYOUT_NAME,):
+        # A byte string decodes to this name only by the loader's encoding.
+        return Global(*_COO_LAYOUT, allowed=True) if type(given[0]) is str else None
+    return None
+
+
+def _size(given: tuple[object, ...]) -> Items | None:
+    """Return the tuple `torch.Size(dims)` holds, when its dimensions are literal integers."""
+    if not given:
+        return _NO_ITEMS
+    if len(given) == 1 and isinstance(given[0], Items) and _ints(given[0]) is not None:
+        return given[0]
+    return None
+
+
+def _ints(value: object) -> tuple[int, ...] | None:
+    """Return a tuple of literal integers as they are, else None."""
+    if not isinstance(value, Items):
+        return None
+    ints: list[int] = []
+    for item in value.items:
+        known = _known_int(item)
+        if known is None:
+            return None
+        ints.append(known)
+    return tuple(ints)
+
+
+def _tensor_view(args: object, keywords: bool, notes: Notes) -> TensorView:
+    """Model `_rebuild_tensor_v2(storage, offset, size, stride, ...)`: a view of the storage.
+
+    A part the pickle does not give as a literal is unknown; torch sets metadata only when given.
+    """
+    given = args.items if isinstance(args, Items) and not keywords else ()
+    if len(given) not in _TENSOR_REBUILD_ARGS or (
+        len(given) > _TENSOR_METADATA_AT and given[_TENSOR_METADATA_AT] != _NONE
+    ):
+        _hand_on(args, notes)
+        return TensorView(None, None, None, None)
+    storage, offset, size, stride = given[:4]
+    for item in given[1:]:
+        _hand_on(item, notes)
+    if not isinstance(storage, StorageRef):
+        _hand_on(storage, notes)
+        storage = None
+    dims, steps = _ints(size), _ints(stride)
+    if dims is None or steps is None or len(dims) != len(steps):
+        dims = steps = None
+    return TensorView(storage, _known_int(offset), dims, steps)
+
+
+def _sparse_rebuilt(args: object, keywords: bool, notes: Notes) -> SparseTensor | None:
+    """Judge `_rebuild_sparse_tensor(layout, data)`, which torch builds without checking it.
+
+    A COO tensor is held against its index record as torch's own checks would hold it: an index
+    outside its dimension is reported, and anything this reading cannot read whole is unproven.
+    """
+    given = args.items if isinstance(args, Items) and not keywords else ()
+    layout, data = given if len(given) == _SPARSE_REBUILD_ARGS else (None, None)
+    parts = data.items if isinstance(data, Items) else ()
+    coo = isinstance(layout, Global) and (layout.module, layout.qualname) == _COO_LAYOUT
+    if not coo or len(parts) not in _COO_DATA_LENGTHS:
+        _hand_on(args, notes)
+        notes.cannot_prove(SPARSE_TENSOR)
+        return None
+    for item in parts:
+        if not isinstance(item, TensorView):
+            _hand_on(item, notes)
+    indices, values, size, *claim = parts
+    verdict = _coo_verdict(indices, values, size, claim, notes.tensors)
+    if verdict is None:
+        judged = True
+    else:
+        judged = verdict.flagged
+        if verdict.flagged:
+            notes.flag(verdict.text)
+        else:
+            notes.cannot_prove(verdict.text)
+    if judged and isinstance(indices, TensorView) and isinstance(values, TensorView):
+        indices.used = values.used = True
+        if indices.storage is not None:
+            notes.tensors.used.add(indices.storage.key)
+    return SparseTensor(judged)
+
+
+def _coo_verdict(  # noqa: PLR0911 — one return per way the parts fail to be read
+    indices: object, values: object, size: object, claim: Sequence[object], tensors: TensorReading
+) -> _Verdict | None:
+    """Judge the parts of a COO tensor; None when every index is proven within the size."""
+    if tensors.source is None:
+        return _Verdict(SPARSE_TENSOR)
+    coalesced = _coalesced(claim)
+    bounds = _ints(size)
+    if (
+        tensors.lost_id
+        or not isinstance(indices, TensorView)
+        or not isinstance(values, TensorView)
+        or coalesced is None
+        or bounds is None
+    ):
+        return _Verdict(SPARSE_UNREAD)
+    if indices.changed or values.changed:
+        return _Verdict(SPARSE_STATE)
+    storage, offset, dims, strides = indices.storage, indices.offset, indices.size, indices.stride
+    if storage is None or offset is None or dims is None or strides is None or values.size is None:
+        return _Verdict(SPARSE_UNREAD)
+    spoiled = tensors.spoiled.get(storage.key)
+    if spoiled is not None:
+        return _Verdict(spoiled)
+    if storage.kind != _INDEX_STORAGE or offset < 0 or any(step < 0 for step in strides):
+        return _Verdict(SPARSE_UNREAD)
+    if not _fits(dims, values.size, bounds):
+        return _Verdict(SPARSE_SHAPE)
+    sparse_dim, nnz = dims
+    if (
+        sparse_dim
+        and nnz
+        and offset + (sparse_dim - 1) * strides[0] + (nnz - 1) * strides[1] >= storage.numel
+    ):
+        return _Verdict(SPARSE_UNREAD)
+    order = tensors.source.byteorder()
+    key = (storage.key, offset, dims, strides, bounds[:sparse_dim], order, coalesced)
+    if key not in tensors.verdicts:
+        tensors.verdicts[key] = _read_indices(
+            tensors.source, storage, (offset, dims, strides), bounds[:sparse_dim], coalesced
+        )
+    return tensors.verdicts[key]
+
+
+def _coalesced(claim: Sequence[object]) -> bool | None:
+    """Whether the data marks the tensor coalesced; None when the mark is not a literal."""
+    if not claim:
+        return False
+    mark = claim[0]
+    if mark == _NONE:
+        return False
+    known = _known_int(mark)
+    return bool(known) if known in {0, 1} else None
+
+
+def _fits(dims: tuple[int, ...], values: tuple[int, ...], bounds: tuple[int, ...]) -> bool:
+    """Whether indices, values and size fit as torch requires before it builds the tensor.
+
+    Indices are `sparse_dim x nnz`, values `nnz` items of the dense dimensions the size ends
+    with, and the size has an element count an int64 holds.
+    """
+    if len(dims) != _INDICES_DIMS or not values:
+        return False
+    sparse_dim, nnz = dims
+    dense = values[1:]
+    return (
+        min(dims) >= 0
+        and min(values) >= 0
+        and values[0] == nnz
+        and len(bounds) == sparse_dim + len(dense)
+        and bounds[sparse_dim:] == dense
+        and min(bounds, default=0) >= 0
+        and math.prod(bounds) < _INT64_LIMIT
+    )
+
+
+def _read_indices(
+    source: StorageSource,
+    storage: StorageRef,
+    view: tuple[int, tuple[int, ...], tuple[int, ...]],
+    bounds: tuple[int, ...],
+    coalesced: bool,
+) -> _Verdict | None:
+    """Read a view's indices from its record, charging the record and the walk to the budget."""
+    _offset, (sparse_dim, nnz), _strides = view
+    order = source.byteorder()
+    if order is None:
+        return _Verdict(SPARSE_UNREAD)
+    if not source.spend(storage.numel + sparse_dim * nnz):
+        return _Verdict(SPARSE_BUDGET)
+    record = source.record(storage.key, storage.numel * _INDEX_BYTES)
+    if record is None:
+        return _Verdict(SPARSE_UNREAD)
+    return _walk_indices(record, order, view, bounds, coalesced)
+
+
+def _walk_indices(
+    record: bytes,
+    order: str,
+    view: tuple[int, tuple[int, ...], tuple[int, ...]],
+    bounds: tuple[int, ...],
+    coalesced: bool,
+) -> _Verdict | None:
+    """Read each index of a `sparse_dim x nnz` view once, as torch's own checks read it.
+
+    Every index must lie within its dimension of the size, and the columns of a tensor marked
+    coalesced must rise strictly, which is sorted and unique.
+    """
+    offset, (sparse_dim, nnz), (row_step, column_step) = view
+    if not nnz:
+        return None
+    numbers = array.array("q")
+    numbers.frombytes(record)
+    if order != sys.byteorder:
+        numbers.byteswap()
+    span = (nnz - 1) * column_step + 1
+    starts = [offset + dim * row_step for dim in range(sparse_dim)]
+    rows = [numbers[start : start + span : column_step or 1] for start in starts]
+    for row, bound in zip(rows, bounds, strict=True):
+        if min(row) < 0 or max(row) >= bound:
+            return _OUT_OF_RANGE
+    if coalesced and nnz > 1 and not _rising(rows, column_step):
+        return _UNSORTED
+    return None
+
+
+def _rising(rows: Sequence[Sequence[int]], column_step: int) -> bool:
+    """Whether the columns of `rows` rise strictly; columns that all read one element never do."""
+    if not rows or column_step == 0:
+        return False
+    columns = zip(*rows, strict=True)
+    previous = next(columns)
+    for column in columns:
+        if column <= previous:
+            return False
+        previous = column
+    return True
+
+
+def _shared_records(notes: Notes) -> None:
+    """Unprove indices read from a record whose bytes another storage of the pickle also loads.
+
+    With `mmap=True` torch lays each storage over the file from where its record's bytes begin,
+    for as many bytes as its persistent id names, so a storage whose bytes meet the index
+    record's may change them, or swap their byte order once more.
+    """
+    tensors = notes.tensors
+    source = tensors.source
+    if source is None or not tensors.used:
+        return
+    if not source.spend(len(tensors.named)):
+        _spoil_used(SPARSE_BUDGET, notes)
+        return
+    spans: list[tuple[int, int, str]] = []
+    for storage in tensors.named.values():
+        size = storage.numel * _ELEMENT_BYTES[storage.kind]
+        if not size:
+            continue
+        start = source.start(storage.key)
+        if start is None:
+            _spoil_used(SPARSE_UNREAD, notes)
+            return
+        spans.append((start, start + size, storage.key))
+    spans.sort()
+    reach = -1
+    for at, (start, end, key) in enumerate(spans):
+        later = spans[at + 1][0] if at + 1 < len(spans) else end
+        if start < reach or later < end:
+            _spoil(key, SPARSE_UNREAD, notes)
+        reach = max(reach, end)
+
+
+def _spoil_used(reason: str, notes: Notes) -> None:
+    """Unprove every sparse tensor read so far, for `reason`."""
+    for key in notes.tensors.used:
+        _spoil(key, reason, notes)

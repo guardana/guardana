@@ -118,6 +118,7 @@ safetensors, ONNX, Keras, `torch.export` archives, pickle-based checkpoints and 
 chat templates, dependency manifests, and agent rule files. Coverage includes:
 
 - unsafe deserialization and dynamic code execution;
+- out-of-range sparse COO tensor indices in PyTorch zip checkpoints;
 - model and dependency provenance risks;
 - malicious or vulnerable AI/ML dependencies;
 - chat-template and hidden-instruction payloads;

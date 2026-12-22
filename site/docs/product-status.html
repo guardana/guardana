@@ -382,14 +382,12 @@ is reported not scanned (exit <code>2</code>) even when it holds no model, such 
 Exclude it with <code>rules.paths_exclude</code> (the target's <code>.guardanaignore</code> cannot exclude an
 archive), or scan the model's directory instead. <a href="usage-scan.html"><code>guardana scan</code></a> lists every bound.</p>
 <h3 id="some-pickled-numpy-dtypes-out-of-band-buffers-and-sparse-tensors-are-unverified">Some pickled <code>numpy</code> dtypes, out-of-band buffers and sparse tensors are unverified</h3>
-<p>Pickled <code>numpy</code> dtypes are unverified even when <code>numpy</code> writes them if they have fields or
-subarrays that hold objects, more than 64 fields, a non-text field title, or field names or
-dict keys stored as byte strings. Reads of out-of-band buffers (pickle protocol 5), arrays
-over them included, and sparse tensors are unverified even when <code>numpy</code> or <code>torch</code> writes
-them. These cases return <code>indeterminate</code> (exit <code>2</code>), unless another finding fails the run.</p>
-<p>Use a non-pickle format such as <code>safetensors</code>, or exclude the file with <code>rules.paths_exclude</code>.
-Load untrusted pickles only with a loader that enforces its own allowlist, such as
-<code>torch.load(..., weights_only=True)</code>.</p>
+<p>Pickled <code>numpy</code> dtypes are unverified even when <code>numpy</code> writes them if they have fields or subarrays that hold objects, more than 64 fields, a non-text field title, or field names or dict keys stored as byte strings. Reads of out-of-band buffers (pickle protocol 5), including arrays over them, are unverified even when <code>numpy</code> writes them.</p>
+<p><code>pickle_opcode</code> checks sparse COO tensors in <code>data.pkl</code> against the storage records of a plain <code>torch.save</code> zip checkpoint. CSR, CSC, BSR and BSC tensors stay unverified, as do sparse tensors in plain pickles, legacy tar checkpoints, <code>.pt2</code> archives, <code>torch.package</code> archives and nested archives.</p>
+<p>A COO tensor stays unverified unless its indices form a view over a single uncompressed <code>LongStorage</code> record. The record must have a unique name under every reading, match the storage length, fit within 64 MiB and share no bytes with another storage under <code>mmap=True</code>. An unreadable <code>byteorder</code> record leaves the tensor unverified. If the record is absent, the scanner assumes little-endian order.</p>
+<p>The tensor also stays unverified if the sizes or view are not literals, a stride is negative, the view extends past its storage, or torch cannot load the indices, values and size together. The same applies if the pickle changes the indices, values or their storage before or after the rebuild, the indices exceed the archive's read budget, or a tensor marked coalesced lacks sorted, unique indices.</p>
+<p>Unverified cases return <code>indeterminate</code> (exit <code>2</code>), unless another finding fails the run. An index below zero or at or above the corresponding dimension's size produces a CRITICAL finding (exit <code>1</code>).</p>
+<p>Use a non-pickle format such as <code>safetensors</code>, or exclude the file with <code>rules.paths_exclude</code>. Load untrusted pickles only with a loader that enforces its own allowlist, such as <code>torch.load(..., weights_only=True)</code>.</p>
 <h3 id="some-archives-of-unpacked-torchpackage-packages-are-not-scanned">Some archives of unpacked <code>torch.package</code> packages are not scanned</h3>
 <p>A zip or tar, compressed or not, holding a package root and a non-ASCII name not marked as
 UTF-8 is reported unread (exit <code>2</code>) unless another finding fails the run's policy. GNU
