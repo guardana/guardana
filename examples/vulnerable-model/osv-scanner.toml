@@ -34,6 +34,10 @@ id = "GHSA-fgcw-684q-jj6r"
 reason = "Deliberately vulnerable transformers 4.57.0 pin in a test fixture that Guardana's dependency rules must flag; never installed."
 
 [[IgnoredVulns]]
+id = "GHSA-p9cj-vqc4-6qf6"
+reason = "Deliberately vulnerable transformers 4.57.0 pin in a test fixture that Guardana's dependency rules must flag; never installed."
+
+[[IgnoredVulns]]
 id = "GHSA-qfhq-4f3w-5fph"
 reason = "Deliberately vulnerable torch 2.2.0 pin in a test fixture that Guardana's dependency rules must flag; never installed."
 
