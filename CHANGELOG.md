@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Check the pinned MITRE ATLAS file before a release (#227).** `scripts/check_atlas_pin.py` compares the pinned file's SHA-256 and looks for a newer publisher release tag; `scripts/release.py` runs it before the gate and warns about file mismatches, newer release tags and incomplete checks, then continues so maintainers can schedule catalogue updates. No package changes.
+
 ## [1.7.2] - 2026-12-16 — the twelfth patch release
 
 ### Fixed
