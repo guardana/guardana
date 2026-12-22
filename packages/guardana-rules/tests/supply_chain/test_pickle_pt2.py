@@ -21,6 +21,7 @@ from guardana.core.registry import Registry
 from guardana.core.rule import RuleContext
 from guardana.core.runner import Runner
 from guardana.core.target import ArtifactTarget
+from guardana.rules.supply_chain import pickle_opcode
 from guardana.rules.supply_chain.pickle_opcode import PickleOpcodeRule
 
 _SYSTEM = b"\x80\x02cos\nsystem\nX\x02\x00\x00\x00id\x85R."
@@ -307,6 +308,188 @@ def test_a_payload_beside_an_unreadable_config_is_read_as_a_pickle(tmp_path: Pat
         "LOW",
         f"pt2 payload config cannot be read ({_WEIGHTS}model_param_config.json); not scanned",
     ) in findings
+
+
+_FIXED = b'{"sizes": [{"as_int": 4}, {"as_int": 16}]}'
+_SYMBOLIC = b'{"sizes": [{"as_expr": {"expr_str": "batch"}}, {"as_int": 16}]}'
+"""A size `torch.export` writes for a dimension declared dynamic."""
+
+
+@pytest.mark.parametrize(
+    ("content", "member"),
+    [
+        (_archive({"model/models/model.json": _SYMBOLIC}), "model/models/model.json"),
+        (_archive({"model/models/MODEL.JSON": _SYMBOLIC}), "model/models/MODEL.JSON"),
+        (
+            _archive(
+                {f"{_CONSTANTS}model_constants_config.json": _SYMBOLIC[:-1] + b', "config": {}}'}
+            ),
+            f"{_CONSTANTS}model_constants_config.json",
+        ),
+        (
+            _archive(
+                {"model/models/model.json": _SYMBOLIC.replace(b"expr_str", b"\\u0065xpr_str")}
+            ),
+            "model/models/model.json",
+        ),
+        (
+            _archive({"model/models/model.json": _SYMBOLIC.decode().encode("utf-16")}),
+            "model/models/model.json",
+        ),
+        (
+            _zip({"version": b"8.0.0", "serialized_exported_program.json": _SYMBOLIC}),
+            "serialized_exported_program.json",
+        ),
+        (
+            _zip({"model/ARCHIVE_FORMAT": b"pt2", "model/models/model.json": _SYMBOLIC}),
+            "model/models/model.json",
+        ),
+        (
+            _zip({"model/archive_format": b"pt2\n", "model/models/model.json": _SYMBOLIC}),
+            "model/models/model.json",
+        ),
+    ],
+    ids=[
+        "the graph",
+        "a graph named in capitals",
+        "a payload config",
+        "an escaped key",
+        "a graph in UTF-16",
+        "the older layout",
+        "a record named in capitals",
+        "a record with a line ending",
+    ],
+)
+@pytest.mark.parametrize("name", ["model.pt2", "model.zip", "model.bin", "model"])
+def test_a_graph_holding_symbolic_expressions_is_a_coverage_shortfall(
+    tmp_path: Path, content: bytes, member: str, name: str
+) -> None:
+    """Nothing checks what such an expression says, whatever name the archive has."""
+    (tmp_path / name).write_bytes(content)
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == [
+        (
+            "LOW",
+            f"pt2 graph holds symbolic expressions, which are not checked ({member}); not scanned",
+        )
+    ]
+    assert _gate(tmp_path) is GateOutcome.INDETERMINATE
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _archive({"model/models/model.json": _FIXED}),
+        _zip(
+            {
+                "version": b"8.0.0",
+                "serialized_exported_program.json": _FIXED,
+                "serialized_state_dict.pt": _CLEAN,
+            }
+        ),
+    ],
+    ids=["the current layout", "the older layout"],
+)
+def test_a_graph_whose_sizes_are_all_fixed_passes(tmp_path: Path, content: bytes) -> None:
+    (tmp_path / "model.pt2").write_bytes(content)
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == []
+    assert _gate(tmp_path) is GateOutcome.PASS
+
+
+@pytest.mark.parametrize("name", ["model.pt2", "model.zip", "model.bin", "model"])
+def test_a_control_character_escaped_in_another_json_member_passes(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).write_bytes(
+        _archive({"model/models/model.json": _FIXED, "model/extra/vocab.json": b'{"\\u007f": 1}'})
+    )
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == []
+
+
+def test_a_zip_that_is_no_torch_export_archive_may_hold_such_a_key(tmp_path: Path) -> None:
+    (tmp_path / "model.zip").write_bytes(_zip({"notes/sizes.json": _SYMBOLIC}))
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == []
+
+
+def test_a_graph_that_cannot_be_read_is_unscanned(tmp_path: Path) -> None:
+    buffer = io.BytesIO(_archive())
+    with zipfile.ZipFile(buffer, "a") as archive:
+        archive.writestr("model/models/other.json", _FIXED, compress_type=zipfile.ZIP_LZMA)
+    (tmp_path / "model.pt2").write_bytes(buffer.getvalue())
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == [("LOW", "pt2 graph cannot be read (model/models/other.json); not scanned")]
+    assert _gate(tmp_path) is GateOutcome.INDETERMINATE
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("model.pt2", "pt2 payload config"),
+        ("model.zip", "pt2 graph"),
+        ("model.bin", "pt2 graph"),
+        ("model", "pt2 graph"),
+    ],
+)
+def test_a_payload_config_past_the_member_bound_is_unscanned_once_under_any_name(
+    tmp_path: Path, name: str, reason: str
+) -> None:
+    config = f"{_CONSTANTS}model_constants_config.json"
+    padding = b" " * (pickle_opcode._MEMBER_MAX_BYTES + 1)
+    buffer = io.BytesIO(_archive({"model/models/model.json": _FIXED}))
+    with zipfile.ZipFile(buffer, "a") as archive:
+        archive.writestr(config, _SYMBOLIC + padding, compress_type=zipfile.ZIP_DEFLATED)
+    (tmp_path / name).write_bytes(buffer.getvalue())
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == [("LOW", f"{reason} cannot be read ({config}); not scanned")]
+    assert _gate(tmp_path) is GateOutcome.INDETERMINATE
+
+
+def test_the_json_of_one_archive_is_searched_up_to_a_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pickle_opcode, "_MAX_PICKLE_BYTES", len(_FIXED) + 1)
+    graphs = {"model/models/a.json": _FIXED, "model/models/b.json": _FIXED}
+    (tmp_path / "model.bin").write_bytes(_zip({"model/archive_format": b"pt2", **graphs}))
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == [
+        (
+            "LOW",
+            f"pt2 archive holds more than {len(_FIXED) + 1} bytes of JSON; model/models/b.json "
+            "and the JSON after it not scanned",
+        )
+    ]
+
+
+def test_a_nested_archive_pays_once_for_the_json_searched_and_then_read(tmp_path: Path) -> None:
+    padding = b" " * (pickle_opcode._NESTED_MIN_BYTES * 5 // 8)
+    inner = io.BytesIO(_zip({"model/archive_format": b"pt2"}))
+    with zipfile.ZipFile(inner, "a") as archive:
+        archive.writestr(
+            "model/models/model.json", _FIXED + padding, compress_type=zipfile.ZIP_DEFLATED
+        )
+    (tmp_path / "outer.zip").write_bytes(_zip({"model.bin": inner.getvalue()}))
+
+    findings, _ = _scan(tmp_path)
+
+    assert findings == []
+    assert _gate(tmp_path) is GateOutcome.PASS
 
 
 @pytest.mark.parametrize(("state_dict", "expected"), [(_SYSTEM, 1), (_CLEAN, 0)])

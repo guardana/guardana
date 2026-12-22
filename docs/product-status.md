@@ -181,6 +181,12 @@ Unverified cases return `indeterminate` (exit `2`), unless another finding fails
 
 Use a non-pickle format such as `safetensors`, or exclude the file with `rules.paths_exclude`. Load untrusted pickles only with a loader that enforces its own allowlist, such as `torch.load(..., weights_only=True)`.
 
+### Symbolic expressions in a `torch.export` graph are not checked
+
+A model exported with dynamic shapes stores symbolic expressions in the graph of its `.pt2`. `pickle_opcode` does not check what they say. It reports an archive that holds one as not scanned and records a coverage shortfall, so the scan exits `2` unless another finding fails the run. A model exported with fixed shapes holds none and is not affected.
+
+Export with fixed shapes where you can, or exclude a file whose source you trust with `rules.paths_exclude`. Do not load a `.pt2` from a source you do not trust.
+
 ### Some archives of unpacked `torch.package` packages are not scanned
 
 A zip or tar, compressed or not, holding a package root and a non-ASCII name not marked as
