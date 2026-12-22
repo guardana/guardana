@@ -4,7 +4,7 @@ import string
 import unicodedata
 
 import pytest
-from guardana.core.formats.names import extracted_name, folded
+from guardana.core.formats.names import extracted_name, file_suffix, folded
 
 _DEFAULT_IGNORABLE = (
     0x00AD,
@@ -28,6 +28,28 @@ _DEFAULT_IGNORABLE = (
     *range(0xE0000, 0xE1000),
 )
 _HFS_IGNORED = (*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF)
+
+
+@pytest.mark.parametrize(
+    ("name", "suffix"),
+    [
+        ("model.pkl", ".pkl"),
+        ("model.PKL", ".PKL"),
+        ("model.tar.gz", ".gz"),
+        ("weights", ""),
+        ("weights.", ""),
+        ("model.pkl.", ""),
+        ("model.pkl..", ""),
+        (".env", ""),
+        ("..pkl", ".pkl"),
+        ("...pkl", ".pkl"),
+        (".env.local", ".local"),
+        ("..", ""),
+        ("", ""),
+    ],
+)
+def test_a_suffix_is_read_the_same_whatever_python_runs(name: str, suffix: str) -> None:
+    assert file_suffix(name) == suffix
 
 
 def test_every_default_ignorable_code_point_folds_away() -> None:

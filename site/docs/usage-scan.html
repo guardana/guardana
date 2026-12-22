@@ -638,7 +638,7 @@ imports. <code>pickle_opcode</code> counts the component as examined once it rea
 every unpickler rejects the byte immediately after the header as an invalid opcode.
 A <code>.dat</code>, a file with no suffix or a file named only by a codec costs <code>pickle_opcode</code> one
 read of its first 64 KiB. The rule reads on for a pickle, a compressed pickle, an NPY
-array or an archive holding a model. If <code>pickle_opcode</code> cannot open the file, it reports it as &quot;not scanned&quot; and records an <code>unexamined_component</code> shortfall. Files with no suffix include <code>Dockerfile</code>, <code>LICENSE</code> and dotfiles without an extension. Other readable files, including Git LFS pointers and 7z archives, get no result from this check. Neither do FIFOs, devices, directories or links that lead to no file. Each file <code>pickle_opcode</code> reads
+array or an archive holding a model. If <code>pickle_opcode</code> cannot open the file, it reports it as &quot;not scanned&quot; and records an <code>unexamined_component</code> shortfall. Files with no suffix include <code>Dockerfile</code>, <code>LICENSE</code>, a name that ends in a dot (<code>weights.</code>) and dotfiles without an extension (<code>.pkl</code>). Other readable files, including Git LFS pointers and 7z archives, get no result from this check. Neither do FIFOs, devices, directories or links that lead to no file. Each file <code>pickle_opcode</code> reads
 that does not start as a zip costs one more read of up to its last 69,654 bytes. For a
 <code>.dat</code>, a file with no suffix or a file named only by a codec, both reads use the same
 open file. <code>zipfile</code> probes only files that hold a zip end record. The <code>keras_lambda</code>

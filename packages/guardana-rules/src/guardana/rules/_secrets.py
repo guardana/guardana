@@ -10,6 +10,8 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+from guardana.core.formats.names import file_suffix
+
 # A provider prefix carries no signal in the middle of a word: a corpus token
 # such as `risk-clinicalpredictionmodel` holds `sk-` followed by enough letters
 # to satisfy the key body, and a vocabulary built from a large corpus always
@@ -158,11 +160,10 @@ TEXT_SUFFIXES: frozenset[str] = frozenset(
     }
 )
 
-# `Path.suffix` never matches a file literally named ".env" or ".env.local"
-# (it treats the whole name as the stem for dotfiles), so those are matched by name.
+# A dotfile has no suffix and ".env.local" has another one, so those are matched by name.
 _ENV_DOTFILE = re.compile(r"^\.env(\..+)?$")
 
 
 def is_scannable_text(path: Path) -> bool:
     """Whether a path is a text-like source/config file worth a secret scan."""
-    return path.suffix.lower() in TEXT_SUFFIXES or bool(_ENV_DOTFILE.match(path.name))
+    return file_suffix(path.name).lower() in TEXT_SUFFIXES or bool(_ENV_DOTFILE.match(path.name))

@@ -13,7 +13,7 @@ a scan should not pay for twice, and belongs to whoever needs the depth.
 import os
 import stat
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import BinaryIO
 
 from guardana.core.formats.archive_members import ArchiveKind, holding_kind
@@ -24,7 +24,7 @@ from guardana.core.formats.content import (
     raw_pickle_imports,
 )
 from guardana.core.formats.hdf5 import find_hdf5_signature
-from guardana.core.formats.names import extracted_name
+from guardana.core.formats.names import extracted_name, file_suffix
 from guardana.core.formats.zip_end import holds_end_record
 from guardana.core.observation import Observation, ObservationKind
 from guardana.core.target import Target
@@ -314,7 +314,7 @@ def named_as_model(name: str) -> bool:
     stays a listing.
     """
     lowered = name.lower()
-    return _named_format(PurePath(lowered).suffix, lowered) is not None
+    return _named_format(file_suffix(lowered), lowered) is not None
 
 
 def named_as_archived_model(member: str) -> bool:
@@ -339,7 +339,7 @@ def archive_holding_model(path: Path) -> ArchiveKind | None:
     name = path.name.lower()
     if not name.endswith(_LISTED_ARCHIVE_ENDINGS):
         return None
-    if _named_format(PurePath(name).suffix, name) is not None or not _regular_file(path):
+    if _named_format(file_suffix(name), name) is not None or not _regular_file(path):
         return None
     return holding_kind(path, named_as_archived_model)
 
@@ -350,7 +350,7 @@ def named_like_model(name: str) -> bool:
     Wider than `named_as_model`: a `.bin` counts here, although the inventory lists one
     only when its first bytes name a model container.
     """
-    return named_as_model(name) or PurePath(name.lower()).suffix in _NAMED_LIKE_MODEL_SUFFIXES
+    return named_as_model(name) or file_suffix(name.lower()) in _NAMED_LIKE_MODEL_SUFFIXES
 
 
 def loaded_with_model_in(path: Path) -> Path | None:
@@ -361,7 +361,7 @@ def loaded_with_model_in(path: Path) -> Path | None:
     model one directory up.
     """
     name = path.name.lower()
-    suffix = path.suffix.lower()
+    suffix = file_suffix(name)
     if path.parent.name.lower() == _TEMPLATE_DIRECTORY and suffix == ".jinja":
         return path.parent.parent
     if (
@@ -407,7 +407,7 @@ def read_by_model_loaders(
     below a package root is judged once the walk is done, by `package_roots`.
     """
     name = path.name.lower()
-    suffix = path.suffix.lower()
+    suffix = file_suffix(name)
     if suffix in _ARCHIVE_SUFFIXES or package_marker(path):
         return True
     model = named_like_model(name) if by_name else counts_as_model(path, siblings)
@@ -492,7 +492,7 @@ def counts_as_model(path: Path, siblings: Collection[str]) -> bool:
     `config.json` is as much the model as the configuration it describes.
     """
     name = path.name.lower()
-    if _model_format(path, path.suffix.lower(), name) is not None:
+    if _model_format(path, file_suffix(name), name) is not None:
         return True
     for directory_file, (markers, _format) in _MODEL_DIRECTORY_FILES.items():
         members = {directory_file, *markers}
@@ -504,8 +504,8 @@ def counts_as_model(path: Path, siblings: Collection[str]) -> bool:
 def _classify(
     path: Path, listed: frozenset[tuple[Path, str]]
 ) -> tuple[ObservationKind, dict[str, str]] | None:
-    suffix = path.suffix.lower()
     name = path.name.lower()
+    suffix = file_suffix(name)
     model_format = _model_format(path, suffix, name) or _directory_format(path, listed)
     if model_format is not None:
         return ObservationKind.MODEL, {"format": model_format}

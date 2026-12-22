@@ -57,6 +57,15 @@ def test_an_acme_rule_fires_on_the_acme_target_not_only_on_artifact_target(tmp_p
     assert findings[0].rule_id == "acme.supply_chain.hardcoded_key"
 
 
+def test_a_stray_dot_in_a_name_hides_no_file_from_a_suffix_filter(tmp_path: Path) -> None:
+    for name in ("weights.", "..txt"):
+        (tmp_path / name).write_text("Welcome to Acme support.\n", encoding="utf-8")
+    target = AcmePromptLibraryTarget(tmp_path)
+
+    assert [path.name for path in target.iter_files(("",))] == ["weights."]
+    assert [path.name for path in target.iter_files((".txt",))] == ["..txt"]
+
+
 def test_a_missing_library_reads_no_files_and_declines_nothing_silently(tmp_path: Path) -> None:
     target = AcmePromptLibraryTarget(tmp_path / "absent")
 

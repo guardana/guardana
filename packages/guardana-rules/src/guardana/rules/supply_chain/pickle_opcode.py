@@ -21,7 +21,7 @@ from typing import IO, BinaryIO
 from guardana.core.formats import find_hdf5_signature
 from guardana.core.formats.content import HEAD_MAX_BYTES, raw_pickle_imports
 from guardana.core.formats.names import extracted_name as _extracted_name
-from guardana.core.formats.names import folded
+from guardana.core.formats.names import file_suffix, folded
 from guardana.core.formats.zip_end import holds_end_record
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
@@ -2972,7 +2972,7 @@ def _loads_as_checkpoint(
         report.magic.startswith(_ZIP_MAGIC)
         and not report.plain_zip
         and not torch_refuses
-        and report.path.suffix.lower() != _PT2_SUFFIX
+        and file_suffix(report.path.name).lower() != _PT2_SUFFIX
         and not holds_package(names)
     )
 
@@ -3314,7 +3314,9 @@ class _FileReport:
     @property
     def suffix(self) -> str:
         """The suffix of the file's name, or of the member's it was read from, lower-cased."""
-        return self.path.suffix.lower() if self.member is None else _member_suffix(self.member)
+        if self.member is None:
+            return file_suffix(self.path.name).lower()
+        return _member_suffix(self.member)
 
     @property
     def file_name(self) -> str:

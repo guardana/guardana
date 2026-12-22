@@ -3,6 +3,7 @@ import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from guardana.core.formats.names import file_suffix
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -29,7 +30,7 @@ _MODULE_SUFFIXES = frozenset({".py", ".pyi", ".pyd", ".so"})
 
 def _module_name(path: Path) -> str | None:
     """Return the module a file provides, or None if Python would not import it as one."""
-    if path.suffix not in _MODULE_SUFFIXES:
+    if file_suffix(path.name) not in _MODULE_SUFFIXES:
         return None
     return path.name.split(".", 1)[0]
 

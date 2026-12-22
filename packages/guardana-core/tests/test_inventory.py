@@ -309,6 +309,17 @@ def test_a_pickle_under_a_name_a_loader_opens_is_a_model(tmp_path: Path) -> None
     }
 
 
+def test_a_model_is_listed_whatever_dots_surround_its_name(tmp_path: Path) -> None:
+    for name in ("..pkl", "..onnx", "weights.", "model.pkl."):
+        (tmp_path / name).write_bytes(b"\x80\x04cposix\nsystem\nX\x02\x00\x00\x00id\x85R.")
+
+    observed = observe(ArtifactTarget(tmp_path))
+
+    assert [(o.kind, o.name) for o in observed] == [
+        (ObservationKind.MODEL, name) for name in ("..onnx", "..pkl", "model.pkl.", "weights.")
+    ]
+
+
 def test_a_data_file_under_a_name_that_says_nothing_is_not_a_model(tmp_path: Path) -> None:
     (tmp_path / "LICENSE").write_text("MIT License\n", encoding="utf-8")
     (tmp_path / "table.dat").write_bytes(bytes(range(256)))

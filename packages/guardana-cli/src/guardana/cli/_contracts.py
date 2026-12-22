@@ -17,6 +17,7 @@ from pathlib import Path
 import typer
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.contract import ContractError, SecurityContract, load_contract
+from guardana.core.formats.names import file_suffix
 from guardana.core.profile import Profile
 from guardana.core.registry import Registry, name_rule_ids
 from guardana.core.rule import Rule
@@ -111,7 +112,9 @@ def _files(path: Path) -> tuple[list[Path], str | None]:
     if not path.exists():
         return [], f"{path} does not exist, so the contract it names cannot be checked"
     if path.is_dir():
-        found = sorted(f for f in path.rglob("*") if f.suffix.lower() in _SUFFIXES and f.is_file())
+        found = sorted(
+            f for f in path.rglob("*") if file_suffix(f.name).lower() in _SUFFIXES and f.is_file()
+        )
         if not found:
             return [], f"{path} contains no .yaml or .yml contract, so nothing was loaded from it"
         return found, None

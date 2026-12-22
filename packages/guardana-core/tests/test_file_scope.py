@@ -364,6 +364,14 @@ def test_an_ignored_link_whose_target_cannot_be_inspected_is_recorded_unread(
     assert "a symlink whose target cannot be inspected is not read" in unread[0].reason
 
 
+def test_a_model_is_kept_whatever_dots_surround_its_name(tmp_path: Path) -> None:
+    for name in ("..bin", "..zip", "weights.", "model.pkl."):
+        (tmp_path / name).write_bytes(b"\x89HDF\r\n\x1a\n" + bytes(16))
+    (tmp_path / ".guardanaignore").write_text("*\n")
+
+    assert _kept(tmp_path) == ["..bin", "..zip", "model.pkl.", "weights."]
+
+
 def test_a_link_to_a_file_a_loader_finds_past_its_first_bytes_is_kept(tmp_path: Path) -> None:
     (tmp_path / "blobs").mkdir()
     (tmp_path / "blobs" / "a.txt").write_bytes(bytes(512) + b"\x89HDF\r\n\x1a\n" + bytes(16))

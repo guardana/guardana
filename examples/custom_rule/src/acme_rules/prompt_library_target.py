@@ -21,6 +21,15 @@ from guardana.core.source import PythonSource, UnreadSource, read_source
 from guardana.core.target import Capability, LocatorError, Target, TargetKind
 
 
+def _suffix(path: Path) -> str:
+    """Return the lower-case suffix of a file, or "" for a dotfile and a name ending in a dot.
+
+    `path.suffix` answers by the Python that runs it for `weights.` and `..txt`.
+    """
+    dot = path.name.rfind(".")
+    return path.name[dot:].lower() if 0 < dot < len(path.name) - 1 else ""
+
+
 class AcmePromptLibraryTarget(Target):
     """A directory of Acme's approved prompt templates, read as artifacts.
 
@@ -68,12 +77,12 @@ class AcmePromptLibraryTarget(Target):
         # Suffixes compare in any case: a loader opens `model.PKL` like `model.pkl`.
         wanted = None if suffixes is None else {suffix.lower() for suffix in suffixes}
         for path in sorted(p for p in self._root.rglob("*") if p.is_file()):
-            if wanted is None or path.suffix.lower() in wanted:
+            if wanted is None or _suffix(path) in wanted:
                 yield path
 
     def python_source(self, path: Path) -> PythonSource | None:
         """Read and index a Python file once; every rule asks through here."""
-        if path.suffix.lower() != ".py":
+        if _suffix(path) != ".py":
             return None
         if path not in self._sources:
             result = read_source(path)

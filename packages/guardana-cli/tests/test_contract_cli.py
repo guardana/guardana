@@ -221,6 +221,22 @@ def test_a_contract_suffix_in_capitals_is_loaded_like_a_lowercase_one(tmp_path: 
     assert "2 assertion(s) apply" in result.output
 
 
+def test_a_contract_named_with_leading_dots_is_loaded_on_every_python(tmp_path: Path) -> None:
+    directory = tmp_path / "contracts"
+    directory.mkdir()
+    _contract_file(directory, _NEEDS_APPROVAL.replace("approvals", "one"), "one.yaml")
+    _contract_file(directory, _NEEDS_APPROVAL.replace("approvals", "two"), "..yaml")
+
+    result = _run(
+        str(_trace_file(tmp_path, Dimension.EFFECTS, Dimension.APPROVAL)),
+        "--contract",
+        str(directory),
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "2 assertion(s) apply" in result.output
+
+
 def test_a_directory_with_no_contracts_is_refused(tmp_path: Path) -> None:
     """Loading nothing from a path somebody named is the silent half of a fail-open."""
     directory = tmp_path / "empty"
