@@ -245,10 +245,13 @@ function renderTiles(t, w) {
   const tile = (n, l, warn) => `<div class="card tile${warn ? " warn" : ""}">`
     + `<div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`;
   const undecided = (GATES.indeterminate || 0);
+  const unsaid = t.coverage_not_recorded || 0;
   el("tiles").innerHTML = tile(t.findings, "findings")
     + tile(t.errors || 0, "could not run")
     + tile(t.unverified, "unverified", t.unverified > 0)
-    + tile(t.skipped || 0, "skipped checks", t.skipped > 0)
+    + tile(t.skipped || 0, unsaid
+      ? "skipped checks (" + unsaid + (unsaid === 1 ? " run" : " runs") + " named no rule)"
+      : "skipped checks", t.skipped > 0 || unsaid > 0)
     + tile(undecided, "indeterminate gates", undecided > 0)
     + tile(t.sources, "sources")
     + tile(t.submissions, w && !w.complete
@@ -268,10 +271,11 @@ function renderSources(rows, w) {
   const unchecked = Boolean(w && w.sources_outside_complete === false);
   if (!rows.length && !outside.length) {
     el("sources").innerHTML = `<div class="empty">No sources yet.</div>`; return; }
+  const skips = r => (r.skipped || 0) + (r.coverage_not_recorded ? "\\u00a0+\\u00a0?" : "");
   el("sources").innerHTML = `<table><thead><tr><th>source</th><th>find.</th>`
     + `<th>unver.</th><th>skip.</th><th>gate</th><th>worst</th></tr></thead><tbody>`
     + rows.map(r => `<tr><td class="mono" title="${esc(r.source)}">${esc(r.source)}</td>`
-      + `<td>${esc(r.findings)}</td><td>${esc(r.unverified)}</td><td>${esc(r.skipped || 0)}</td>`
+      + `<td>${esc(r.findings)}</td><td>${esc(r.unverified)}</td><td>${esc(skips(r))}</td>`
       + `<td>${esc(r.gate || "gate not recorded")}</td>`
       + `<td>${sevPill(r.worst_severity)}</td></tr>`)
       .join("")
@@ -366,6 +370,12 @@ function itemsOf(sub) {
       title: "check skipped (" + s.reason + ")",
       evidence: {summary: (s.missing || []).length ? "missing: " + s.missing.join(", ") : ""}
     }));
+  const said = sub.summary || {};
+  const unsaid = said.rules_run || (said.rules_executed || []).length
+    || (said.rules_skipped || []).length ? [] : [{
+      rule_id: "run.summary", severity: "SKIPPED", target_ref: sub.source,
+      title: "no rule named", evidence: {summary: "the run named no rule it ran or skipped"}
+    }];
   const gate = (sub.run || {}).gate;
   const undecided = gate === "indeterminate" ? [{
     rule_id: "run.gate", severity: "INDETERMINATE", target_ref: sub.source,
@@ -378,6 +388,7 @@ function itemsOf(sub) {
       title: "check did not run (" + e.stage + ")", evidence: {summary: e.reason}
     })),
     skipped,
+    unsaid,
     undecided
   );
 }

@@ -227,6 +227,26 @@ def test_stats_carries_skipped_checks_and_recorded_gates() -> None:
     assert stats["by_source"][0]["gate"] == "indeterminate"
 
 
+def test_stats_tells_a_run_without_a_summary_from_one_that_skipped_nothing() -> None:
+    client = TestClient(create_app(InMemoryStore(), dashboard=True, allow_unauthenticated=True))
+    assert client.post("/findings", json={"schema_version": 7, "source": "old"}).status_code == _OK
+
+    stats = client.get("/stats").json()
+
+    assert stats["totals"]["skipped"] == 0
+    assert stats["totals"]["coverage_not_recorded"] == 1
+    assert stats["by_source"][0]["coverage_not_recorded"] == 1
+
+
+def test_the_page_has_words_for_a_run_that_named_no_rule() -> None:
+    from guardana.server.dashboard import render_dashboard  # noqa: PLC0415
+
+    page = render_dashboard(15)
+
+    assert "named no rule)" in page
+    assert "the run named no rule it ran or skipped" in page
+
+
 def test_the_page_lists_skipped_checks_and_undecided_gates_beside_findings() -> None:
     from guardana.server.dashboard import render_dashboard  # noqa: PLC0415
 
