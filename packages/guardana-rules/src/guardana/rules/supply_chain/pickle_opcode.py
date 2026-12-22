@@ -88,6 +88,7 @@ from guardana.rules.supply_chain._pickle_state import (
 from guardana.rules.supply_chain._reading import (
     LFS_POINTER_REASON,
     is_lfs_pointer,
+    may_be_a_file,
     open_regular,
     read_bytes_bounded,
 )
@@ -1378,12 +1379,17 @@ def _blank(path: Path) -> bool:
     return data is not None and not data[1] and data[0].count(0) == len(data[0])
 
 
-def _maybe_a_file(path: Path) -> bool:
-    """Whether `path` is a regular file, or an entry whose type could not be told."""
-    try:
-        return path.is_file()
-    except OSError:
-        return True
+def _left_unread(report: "_FileReport", *, by_content: bool) -> bool:
+    """Report a file that could not be read, and return whether it may have been a model.
+
+    It is no regular file (a FIFO named `model.pkl` blocks a plain read forever) or cannot be
+    opened: unexamined either way, not clean. A name that says nothing of the format is
+    reported only when it may be a file, since nothing else at that name holds a model.
+    """
+    maybe_a_model = not by_content or may_be_a_file(report.path)
+    if maybe_a_model:
+        report.unscanned(_UNREADABLE)
+    return maybe_a_model
 
 
 def _left_a_pickle_unproven(end: ParseEnd, *, cut: bool) -> bool:
@@ -3761,16 +3767,9 @@ class PickleOpcodeRule(ArtifactRule):
         yield from report.unread
 
     def _read(self, report: _FileReport, *, by_content: bool) -> bool:
-        path = report.path
         sniffed = report.head(_MAGIC_SNIFF_BYTES)
         if sniffed is None:
-            # Not a regular file (a FIFO named `model.pkl` blocks a plain read forever)
-            # or unreadable. Either way it is unexamined, not clean; a `.bin` only when
-            # it is a file, since one that cannot be opened may well be a model.
-            maybe_a_model = not by_content or _maybe_a_file(path)
-            if maybe_a_model:
-                report.unscanned(_UNREADABLE)
-            return maybe_a_model
+            return _left_unread(report, by_content=by_content)
         magic = report.magic = sniffed[0]
         # A `.bin` or `.model` is named as a model although it is read by content; a plain
         # `.zip` or `.tar` names no model, so a pointer under that name is left alone.
@@ -4203,13 +4202,14 @@ class PickleOpcodeRule(ArtifactRule):
         """Read a file whose name says nothing of its format, by its first bytes.
 
         One bounded read decides: a file that is no pickle, compressed pickle, NPY array,
-        zip or tar is left alone, unreadable or not, as is a Git LFS pointer or a 7z archive,
-        which no loader opens. Its end is still searched for a zip end record, from the
-        same open; see `_read_zip_by_its_end`. An archive is read as a plain one.
+        zip or tar is left alone, as is a Git LFS pointer or a 7z archive, which no loader
+        opens. One that cannot be read is reported, since only that read tells it from a
+        model. Its end is still searched for a zip end record, from the same open; see
+        `_read_zip_by_its_end`. An archive is read as a plain one.
         """
         head = report.head_and_end()
         if head is None:
-            return False
+            return _left_unread(report, by_content=True)
         data, cut, ended = head
         magic = report.magic = data[:_MAGIC_SNIFF_BYTES]
         report.listed = _listed_as_pickle(data, cut=cut)

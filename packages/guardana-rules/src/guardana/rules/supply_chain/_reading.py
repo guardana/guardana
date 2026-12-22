@@ -4,6 +4,7 @@ A scanned repository is untrusted input: an unreadable, crafted-huge, or
 non-regular file must degrade to "skipped", never abort or stall the whole scan.
 """
 
+import errno
 import io
 import os
 import re
@@ -82,6 +83,20 @@ def read_bytes_bounded(path: Path, limit: int = MAX_SCAN_BYTES) -> tuple[bytes, 
     except OSError:
         return None
     return raw[:limit], len(raw) > limit
+
+
+def may_be_a_file(path: Path) -> bool:
+    """Whether `path` is a regular file, or an entry whose type could not be told.
+
+    `stat` is asked and not `Path.is_file`, which some Pythons answer False when they cannot
+    tell. A link that dangles or loops leads to no file.
+    """
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        return error.errno != errno.ELOOP
 
 
 def open_regular(path: Path) -> io.FileIO:

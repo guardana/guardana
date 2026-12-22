@@ -347,7 +347,7 @@ that holds a model or a tokenizer (<code>tokenizer_config.json</code> or <code>t
 exclude a file ending in <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code> or <code>.dat</code>, or with no suffix, whose
 first bytes show an archive, a compressed file, an NPY array or a pickle stream that
 imports a callable. The same applies if the file holds the HDF5 signature at its start or
-after a userblock, or a zip end record within 69,654 bytes of its end. Loaders open these files
+after a userblock, or a zip end record within 69,654 bytes of its end. The same applies when the scan cannot open such a file or a <code>.hdf</code>, <code>.weights</code> or <code>.tf</code> file, so use <code>rules.paths_exclude</code> in the profile to exclude it. Loaders open these files
 by content. A symbolic link to a file is judged by its
 name, and also by the bytes of the file it leads to when that file is inside the scanned
 directory. An ordinary directory it matches is still walked for such files. A symbolic link to a directory is not followed and is recorded as a
@@ -476,7 +476,7 @@ With no switch over it, a scan holding one such file is <code>indeterminate</cod
 every preset, <code>ci</code> included, unless a finding fails it. The dependency, model-config and
 model-card rules likewise report a file they could not read whole, including at the
 16 MiB read bound, as an <code>unexamined_component</code> shortfall (<code>indeterminate</code>, exit <code>2</code>).
-The hidden-instruction rule reports an agent rule file or Markdown file cut at the 16 MiB read bound the same way.
+The hidden-instruction rule reports the same shortfall when it cannot open an agent rule file or Markdown file or when the 16 MiB read bound cuts the file short.
 The secret scan and MCP tool-manifest scan read every text/JSON file, data files included,
 and report one they could not read whole at that bound as unverified; that result leaves
 the run <code>indeterminate</code> (exit <code>2</code>) only under <code>fail_on_inconclusive: true</code>. Every cell a notebook reader runs is
@@ -638,8 +638,7 @@ imports. <code>pickle_opcode</code> counts the component as examined once it rea
 every unpickler rejects the byte immediately after the header as an invalid opcode.
 A <code>.dat</code>, a file with no suffix or a file named only by a codec costs <code>pickle_opcode</code> one
 read of its first 64 KiB. The rule reads on for a pickle, a compressed pickle, an NPY
-array or an archive holding a model. Other files, including unreadable files, Git LFS
-pointers and 7z archives, get no result from this check. Each file <code>pickle_opcode</code> reads
+array or an archive holding a model. If <code>pickle_opcode</code> cannot open the file, it reports it as &quot;not scanned&quot; and records an <code>unexamined_component</code> shortfall. Files with no suffix include <code>Dockerfile</code>, <code>LICENSE</code> and dotfiles without an extension. Other readable files, including Git LFS pointers and 7z archives, get no result from this check. Neither do FIFOs, devices, directories or links that lead to no file. Each file <code>pickle_opcode</code> reads
 that does not start as a zip costs one more read of up to its last 69,654 bytes. For a
 <code>.dat</code>, a file with no suffix or a file named only by a codec, both reads use the same
 open file. <code>zipfile</code> probes only files that hold a zip end record. The <code>keras_lambda</code>

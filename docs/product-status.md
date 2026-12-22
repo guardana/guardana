@@ -137,7 +137,7 @@ again. `grade` sends nothing to the collector.
 
 ### Some unreadable files stay unverified
 
-The secret scan and the MCP manifest scan report a text or JSON file over the 16 MiB read bound as unverified, not as a coverage gap.
+A text, configuration or JSON file read only by the secret scan or the MCP manifest scan stays unverified if it cannot be opened or exceeds the 16 MiB read bound. The result is visible but does not count as a coverage gap or change the exit code.
 
 ### A Keras scan can pass with unread members
 
@@ -145,6 +145,8 @@ A profile that runs `keras_lambda` without `pickle_opcode` can count a `.keras` 
 after reading `config.json` and still end clean. The other members, including the root
 `model.weights.npz`, stay unread with no coverage shortfall. Keep both rules in profiles that
 scan Keras models.
+
+If a profile runs `chat_template` or `keras_lambda` without `pickle_opcode`, it gets no result for a `.bin`, `.sav`, `.p`, `.model`, `.dat` or suffixless file the scan cannot open. Include `pickle_opcode` to report these files, as the default profile and every preset do.
 
 ### Protocol coverage is narrow on purpose
 

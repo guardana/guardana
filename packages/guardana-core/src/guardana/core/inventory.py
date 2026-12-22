@@ -11,6 +11,7 @@ a scan should not pay for twice, and belongs to whoever needs the depth.
 """
 
 import os
+import stat
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path, PurePath
 from typing import BinaryIO
@@ -399,21 +400,38 @@ def read_by_model_loaders(
     """Whether a model loader reads `path`, which the scanned target may then not exclude.
 
     A model file, an archive or compressed file, a `torch.package` marker, a file a loader
-    opens by content whose first bytes it reads, and a file read with the model beside it,
-    when `holds_a_model` says that directory holds one. `siblings` are the lower-cased names
-    beside `path`; `by_name` judges a model by the name alone, and `opens` says the scan reads
-    what `path` leads to, so its first bytes may be read. Python source below a package root
-    is judged once the walk is done, by `package_roots`.
+    opens by content whose first bytes it reads or the scan cannot open, and a file read with
+    the model beside it, when `holds_a_model` says that directory holds one. `siblings` are the
+    lower-cased names beside `path`; `by_name` judges a model by the name alone, and `opens`
+    says the scan reads what `path` leads to, so its first bytes may be read. Python source
+    below a package root is judged once the walk is done, by `package_roots`.
     """
     name = path.name.lower()
     suffix = path.suffix.lower()
     if suffix in _ARCHIVE_SUFFIXES or package_marker(path):
         return True
     model = named_like_model(name) if by_name else counts_as_model(path, siblings)
-    if model or (opens and suffix in _CONTENT_READ_SUFFIXES and _loaded_by_content(path)):
+    if model or (opens and _may_load_by_content(path, suffix)):
         return True
     directory = loaded_with_model_in(path)
     return directory is not None and holds_a_model(directory)
+
+
+def _may_load_by_content(path: Path, suffix: str) -> bool:
+    """Whether a loader that ignores the suffix may read `path`, one it cannot open included."""
+    if suffix in _CONTENT_READ_SUFFIXES:
+        return _loaded_by_content(path)
+    return suffix in _SNIFFED_SUFFIXES and _unopened(path)
+
+
+def _unopened(path: Path) -> bool:
+    """Whether `path` is a file the scan cannot open, or an entry whose type it cannot tell."""
+    try:
+        if stat.S_ISREG(path.stat().st_mode):
+            path.open("rb").close()
+    except OSError:
+        return True
+    return False
 
 
 def _loaded_by_content(path: Path) -> bool:
@@ -424,9 +442,9 @@ def _loaded_by_content(path: Path) -> bool:
     looks for one, or a zip end record where a zip reader looks for one: those loaders find
     their data past the head.
     """
-    if not _regular_file(path):
-        return False
     try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return False
         with path.open("rb") as handle:
             head = handle.read(FIRST_READ_BYTES + 1)
             found = loader_reads(head[:FIRST_READ_BYTES], cut=len(head) > FIRST_READ_BYTES)
