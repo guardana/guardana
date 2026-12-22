@@ -11,6 +11,8 @@ endpoint answered both, a rolling deploy would decide by itself whether a
 half-migrated database receives writes.
 """
 
+from pathlib import Path
+
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -97,6 +99,21 @@ def test_readiness_fails_while_a_migration_is_pending(
 
     assert response.status_code == _UNAVAILABLE
     assert "pending" in response.json()["detail"]
+
+
+def test_readiness_fails_when_the_build_ships_no_migrations(
+    database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "sql").mkdir()
+    monkeypatch.setattr("guardana.server.db.migrations.files", lambda _package: tmp_path)
+    monkeypatch.setenv("GUARDANA_DATABASE_URL", database_url)
+    client = TestClient(create_app())
+
+    assert client.get("/readyz").status_code == _UNAVAILABLE
+    assert "does not ship migration" in capsys.readouterr().err
 
 
 def test_head_on_readiness_fails_while_a_migration_is_pending(

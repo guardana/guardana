@@ -902,7 +902,7 @@ One that fails half-way leaves the database as it found it, rather than in a sta
 no version describes.</p>
 <p><strong>A Postgres advisory lock covers the whole run</strong>, so two replicas starting
 together cannot both apply the same version.</p>
-<h3 id="four-things-the-runner-refuses">Four things the runner refuses</h3>
+<h3 id="five-things-the-runner-refuses">Five things the runner refuses</h3>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -911,6 +911,10 @@ together cannot both apply the same version.</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>an installation with a migration file missing</td>
+<td>the installation is incomplete, and a database without that change would look current; with no files at all, an empty database would. <code>migrate</code> and <code>status</code> exit <code>1</code> and <code>/readyz</code> answers <code>503</code>. Reinstall <code>guardana-server</code></td>
+</tr>
 <tr>
 <td>a migration edited after it was applied</td>
 <td>two databases now disagree about what version four <em>is</em>, and nothing else would ever notice. The checksum is recorded when it is applied and checked every time after. Add a new migration instead</td>

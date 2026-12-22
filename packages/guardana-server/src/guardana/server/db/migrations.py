@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # psycopg is a runtime dependency of the collector, not of the engine
     from psycopg import Connection
 
-_FILENAME = re.compile(r"^(\d{4})_([a-z0-9_]+)\.up\.sql$")
+_FILENAME = re.compile(r"^(\d{4})_([a-z0-9_]+)\.(up|down)\.sql$")
 _LOCK_KEY = 0x6775_6172  # "guar" — one collector's migrations, not somebody else's lock
 _STATE_TABLE = """
 create table if not exists schema_migrations (
@@ -65,19 +65,25 @@ class MigrationState:
 def load_migrations() -> tuple[Migration, ...]:
     """Read every migration this build ships, refusing a set it cannot run safely.
 
-    Two refusals, both at load rather than at apply. A forward file with no
-    matching `.down.sql` is a change nobody can undo, and "we will write the
-    rollback if we need it" is a decision made under exactly the pressure that
-    produces bad rollbacks. A duplicate version means two changes both claim to be
+    Three refusals, all at load rather than at apply. A set with a number missing would call
+    a database without that change current, and an empty set would do so for an empty
+    database. A forward file with no matching `.down.sql` is a change nobody can undo, and
+    "we will write the rollback if we need it" is a decision made under exactly the pressure
+    that produces bad rollbacks. A duplicate version means two changes both claim to be
     number four, and which one a database got would depend on filesystem ordering.
     """
     directory = files("guardana.server.db") / "sql"
+    entries = sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []
     found: dict[int, Migration] = {}
-    for entry in sorted(p.name for p in directory.iterdir()):
+    highest = 1
+    for entry in entries:
         match = _FILENAME.match(entry)
         if match is None:
             continue
         version, name = int(match.group(1)), match.group(2)
+        highest = max(highest, version)
+        if match.group(3) == "down":
+            continue
         down_name = f"{match.group(1)}_{name}.down.sql"
         down = directory / down_name
         if not down.is_file():
@@ -92,6 +98,12 @@ def load_migrations() -> tuple[Migration, ...]:
             name=name,
             up=(directory / entry).read_text(encoding="utf-8"),
             down=down.read_text(encoding="utf-8"),
+        )
+    missing = sorted(set(range(1, highest + 1)) - found.keys())
+    if missing:
+        raise MigrationError(
+            f"this build does not ship migration(s) {missing}, so the installation is incomplete "
+            f"and cannot tell whether a database is current. Reinstall guardana-server"
         )
     return tuple(found[version] for version in sorted(found))
 
