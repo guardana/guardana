@@ -767,11 +767,11 @@ def _python_zip(method: int, *, piped: bool) -> bytes:
             _Member(b"blob", _UNMATCHED + _TEXT, flags=_DESCRIBED), _Member(b"notes.txt", _TEXT)
         ),
         _walked_zip(
-            _Member(b"inner.data", _HIDDEN + _TEXT),
+            _Member(b"inner.data", _TEXT + _HIDDEN + _TEXT),
             _Member(
                 b"packed.data",
-                _deflated(_HIDDEN + _TEXT, level=0),
-                content=_HIDDEN + _TEXT,
+                _deflated(_TEXT + _HIDDEN + _TEXT, level=0),
+                content=_TEXT + _HIDDEN + _TEXT,
                 method=8,
             ),
         ),

@@ -473,11 +473,7 @@ reports the archive as unscanned (exit `2`). Under names judged by content other
 names, nested archives and zstd streams are coverage shortfalls (exit `2`), and so are nested
 archives under model names, unreadable judged `zip` members and sparse `tar` members the rule
 tries to read. Exclude such an archive with `rules.paths_exclude` (the target's
-`.guardanaignore` cannot exclude an archive) or scan the directory it unpacks to. Under archive
-names (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`, `.txz`,
-`.tar.zst`, `.tar.zstd` and `.tzst`), a nested archive is never opened, so a pickle inside it is
-not read and the scan can exit `0` without reporting the gap; scan the directory the archive
-unpacks to instead.
+`.guardanaignore` cannot exclude an archive) or scan the directory it unpacks to. `pickle_opcode` opens a zip or tar one level down under archive names (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar.zstd` and `.tzst`) or when the member's first bytes identify a zip or tar, and reads it as it reads a file of that name on disk. Deeper nesting, suffixless archive blobs and unreadable nested archives are coverage shortfalls (exit `2`).
 
 The rule checks the targets that archive readers and extraction tools open under the link's name.
 It resolves tar links and linked directories once per walk per archive. It reads compressed tars
@@ -510,6 +506,7 @@ content.
 
 If the pickle opcode bound is reached inside a member, the rule keeps listing the remaining
 headers for checks that use the full member list. It skips the remaining member data.
+All archives nested in one file share a decompression allowance of 32 bytes per byte of the file on disk or 64 MiB, whichever is greater. Each decompressed byte counts once, and the outer archive and all nested archives share the member limit (100,000), entry count and first-byte peeks.
 At most 32 bytes
 are decompressed for each byte of the file, and at least 64 MiB; a compressed tar past that
 bound, damaged or cut before its end, or with a header `tarfile` stops listing at before the

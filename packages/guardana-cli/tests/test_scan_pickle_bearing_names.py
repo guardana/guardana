@@ -100,7 +100,7 @@ _CASES: dict[str, tuple[str, Callable[[], bytes], ExitCode]] = {
     "torch-tar-in-zip": (
         "release.zip",
         lambda: _zip({"checkpoints/model_best.pth.tar": _tar(_LEGACY_TORCH_TAR)}),
-        ExitCode.INDETERMINATE,
+        ExitCode.POLICY_FAILED,
     ),
     "npy-named-bin": ("features.bin", lambda: _npy("|O", _SYSTEM), ExitCode.POLICY_FAILED),
 }

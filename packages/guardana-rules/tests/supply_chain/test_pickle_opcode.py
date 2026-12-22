@@ -54,14 +54,20 @@ def test_benign_zip_pt_is_clean(tmp_path: Path) -> None:
     assert list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), RuleContext())) == []
 
 
-def test_nested_archive_member_is_flagged_not_silently_skipped(tmp_path: Path) -> None:
-    # A member whose content is itself an archive is a container the scanner cannot
-    # see into — it could hide a malicious pickle. It must surface as an unscanned
-    # finding (loud), never be silently ignored.
+def test_nested_archive_member_is_read_one_level_down(tmp_path: Path) -> None:
     inner = _zip_with("archive/data.pkl", pickle.dumps(_Evil()))
     (tmp_path / "model.pt").write_bytes(_zip_with("archive/nested.zip", inner))
     findings = list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), RuleContext()))
-    assert any(f.title == "Unscanned model file" for f in findings)
+    assert [f.severity.name for f in findings] == ["CRITICAL"]
+
+
+def test_an_archive_two_levels_down_is_flagged_not_silently_skipped(tmp_path: Path) -> None:
+    # An archive inside a nested archive is a container the scanner does not open; it
+    # could hide a malicious pickle, so it surfaces as an unscanned finding.
+    inner = _zip_with("archive/deeper.zip", _zip_with("archive/data.pkl", pickle.dumps(_Evil())))
+    (tmp_path / "model.pt").write_bytes(_zip_with("archive/nested.zip", inner))
+    findings = list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), RuleContext()))
+    assert [f.title for f in findings] == ["Unscanned model file"]
 
 
 def _pickle_padded_past(limit: int) -> bytes:
@@ -335,7 +341,7 @@ def test_an_unreadable_member_is_unverified_and_not_a_finding(tmp_path: Path) ->
     failing on `medium` promoted a model store holding members nobody had parsed
     while the run reported `unverified: 0`.
     """
-    inner = _zip_with("archive/data.pkl", pickle.dumps(_Evil()))
+    inner = _zip_with("archive/deeper.zip", _zip_with("archive/data.pkl", pickle.dumps(_Evil())))
     (tmp_path / "model.pt").write_bytes(_zip_with("archive/nested.zip", inner))
 
     result = Runner(
@@ -356,7 +362,7 @@ def test_a_medium_gate_asking_for_inconclusive_refuses_an_unread_artifact(tmp_pa
     thing I could not measure" has no answer. Before this, every unread member was
     LOW and the medium threshold waved the whole store through.
     """
-    inner = _zip_with("archive/data.pkl", pickle.dumps(_Evil()))
+    inner = _zip_with("archive/deeper.zip", _zip_with("archive/data.pkl", pickle.dumps(_Evil())))
     (tmp_path / "model.pt").write_bytes(_zip_with("archive/nested.zip", inner))
     policy = Policy(fail_on=FailOn(severity=Severity.MEDIUM, fail_on_inconclusive=True))
 
@@ -876,7 +882,13 @@ def test_callables_found_before_a_later_member_raises_are_still_reported(
     [
         ("model.pt", b"7z\xbc\xaf\x27\x1c" + b"\x00" * 32),
         ("model.pt", b"PK\x03\x04 not a real zip"),
-        ("model.pt", _zip_with("archive/nested.zip", _zip_with("archive/data.pkl", b"."))),
+        (
+            "model.pt",
+            _zip_with(
+                "archive/nested.zip",
+                _zip_with("archive/deeper.zip", _zip_with("archive/data.pkl", b".")),
+            ),
+        ),
         ("model.pt", _zip_with("archive/data.pkl", b"\x80\x04h\x05h\x06\x93.")),
         ("model.pkl", b"\x80\x02\x82\x01."),
     ],

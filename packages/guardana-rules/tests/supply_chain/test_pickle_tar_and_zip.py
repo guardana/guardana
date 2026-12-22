@@ -243,13 +243,13 @@ def test_models_past_the_member_bound_are_unread(
     assert titles == [_UNSCANNED]
 
 
-def test_a_torch_tar_inside_a_zip_is_a_nested_archive_not_clean(tmp_path: Path) -> None:
+def test_a_torch_tar_inside_a_zip_is_read_one_level_down(tmp_path: Path) -> None:
     content = _zip({"checkpoints/model_best.pth.tar": _tar(("pickle", _SYSTEM))})
 
-    titles, _details, ctx = _run(tmp_path, "release.zip", content)
+    _titles, details, ctx = _run(tmp_path, "release.zip", content)
 
-    assert titles == [_UNSCANNED]
-    assert [gap.name for gap in ctx.shortfalls()] == [str(tmp_path / "release.zip")]
+    assert details == ["os.system in release.zip::checkpoints/model_best.pth.tar \u25b8 pickle"]
+    assert ctx.shortfalls() == ()
 
 
 def _members_only(*entries: tuple[str, bytes]) -> bytes:
@@ -347,7 +347,10 @@ def test_a_zip_whose_first_block_is_a_tar_header_is_read_as_a_tar_too(
 
     _titles, details, ctx = _run(tmp_path, name, content)
 
-    assert f"os.system in {name}::model.pkl" in details
+    # The zip's one member is that tar, which is also read one level down.
+    assert details == [
+        f"os.system in {name}::model.pkl; os.system in {name}::readme.txt \u25b8 model.pkl"
+    ]
     assert str(tmp_path / name) in ctx.examined_paths()
 
 
