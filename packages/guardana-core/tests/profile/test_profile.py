@@ -1,4 +1,5 @@
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -69,7 +70,7 @@ def test_non_utf8_profile_names_its_file_in_profileerror(tmp_path: Path) -> None
     path = tmp_path / "guardana.yaml"
     path.write_bytes(b"name: valid\n# \xff\n")
 
-    with pytest.raises(ProfileError, match=f"invalid profile {path}: not UTF-8"):
+    with pytest.raises(ProfileError, match=re.escape(f"invalid profile {path}: not UTF-8")):
         load_profile(path)
 
 

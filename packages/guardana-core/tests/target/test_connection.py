@@ -20,7 +20,7 @@ _BODY = 'body:\n  message: "{{prompt}}"\nresponse_path: data.reply\n'
 
 def _adapter(tmp_path: Path, text: str) -> Path:
     path = tmp_path / "adapter.yaml"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 
