@@ -687,10 +687,11 @@ no version describes.
 **A Postgres advisory lock covers the whole run**, so two replicas starting
 together cannot both apply the same version.
 
-### Four things the runner refuses
+### Five things the runner refuses
 
 | Refused | Why |
 |---|---|
+| an installation with a migration file missing | the installation is incomplete, and a database without that change would look current; with no files at all, an empty database would. `migrate` and `status` exit `1` and `/readyz` answers `503`. Reinstall `guardana-server` |
 | a migration edited after it was applied | two databases now disagree about what version four *is*, and nothing else would ever notice. The checksum is recorded when it is applied and checked every time after. Add a new migration instead |
 | a migration numbered below the highest applied one | a rebase accident. Applying only what comes after would skip it on that database forever, while every other database has it |
 | a database holding a migration this build does not ship | it was written by a newer Guardana, and an older collector would write rows the newer schema does not describe |
