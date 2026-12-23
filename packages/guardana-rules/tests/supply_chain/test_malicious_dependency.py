@@ -208,6 +208,33 @@ def test_a_setup_py_padded_past_the_read_bound_is_unverified_not_clean(tmp_path:
     assert _unverified(findings) == findings
 
 
+def test_a_setup_py_that_does_not_parse_is_unverified_not_clean(tmp_path: Path) -> None:
+    (tmp_path / "setup.py").write_text(
+        "def broken(:\n    pass\nimport urllib.request\nurllib.request.urlopen('x')\n",
+        encoding="utf-8",
+    )
+    ctx = RuleContext()
+
+    findings = list(MaliciousDependencyRule().run(ArtifactTarget(tmp_path), ctx))
+
+    assert [f.title for f in findings] == ["setup.py not scanned"]
+    assert _unverified(findings) == findings
+    assert "does not parse" in findings[0].evidence.summary
+    assert len(ctx.shortfalls()) == 1
+
+
+def test_a_setup_py_cut_mid_statement_at_the_bound_is_reported_once_as_cut(
+    tmp_path: Path,
+) -> None:
+    source = "x = (\n" + "1,\n" * MAX_SCAN_BYTES + ")\n"
+    (tmp_path / "setup.py").write_text(source, encoding="utf-8")
+
+    findings = _run(tmp_path)
+
+    assert [f.title for f in findings] == ["setup.py not scanned"]
+    assert "read bound" in findings[0].evidence.summary
+
+
 def _summaries(tmp_path: Path, name: str, text: str) -> list[str]:
     (tmp_path / name).write_text(text, encoding="utf-8")
     return [summary for _, summary in _findings(tmp_path)]
