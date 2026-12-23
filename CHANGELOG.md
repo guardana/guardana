@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`guardana scan` now writes the report when `.guardanaignore` is a link that leads back to itself.** On Python 3.11 and 3.12, the `--output` check raised an internal error. The scan now records that it could not read the ignore file, just as it does without `--output`. The same fix applies to `guardana scan --write-baseline` and `guardana baseline create`. Gate impact: exit `2` instead of `5` on Python 3.11 and 3.12.
+- **`guardana scan` now reports permission errors for scan paths inside folders that can be listed but not entered.** It distinguishes an inaccessible scan path from a missing one, including on Python 3.14. The check that prevents overwriting inputs now preserves the usual read errors for inaccessible baselines, profiles and grade recordings. This applies to `guardana scan`, `guardana grade`, `guardana analyze-trace`, `guardana probe` and `guardana baseline create`. Gate impact: exit `3` instead of `5` on Python 3.11 through 3.13.
+- **`guardana scan` now explains how to rerun a scan that read an earlier SARIF, JUnit or text report.** Remove the earlier report before scanning again or choose an `--output` outside the scanned directory. The command still exits `3` and writes nothing if the report would replace a file it scanned. Gate impact: none.
+
 ## [1.8.0] - 2026-12-23 — the eighth minor release
 
 ### Added

@@ -1139,7 +1139,9 @@ and writes nothing. Two files are exempt by content, never by name: an earlier s
 run, which <code>guardana scan . --format json --output run.json</code> replaces when run again,
 and exchanges that an adjacent saved run (<code>&lt;stem&gt;.json</code> or <code>&lt;stem&gt;</code>) records by digest.
 A recording named <code>customer.exchanges.jsonl</code> that no saved run records is refused
-like any other scanned file.</p>
+like any other scanned file. A SARIF, JUnit or text report that an earlier scan wrote
+inside the scanned directory is not exempt. Remove it before scanning again or write
+the report outside the scanned directory.</p>
 <p><strong><code>--format json</code> is not optional here.</strong> <code>--output</code> on its own writes whatever
 <code>--format</code> says, and that defaults to human text — a file named like a saved run
 that <code>guardana diff</code> refuses. Saving any other format warns at the

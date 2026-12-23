@@ -350,9 +350,35 @@ def test_a_scan_report_over_a_scanned_recording_named_like_exchanges_is_refused(
     result = runner.invoke(app, ["scan", str(data), "--format", "json", "--output", str(output)])
 
     assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    advice = (
+        "if an earlier scan wrote it, remove it before scanning again; otherwise choose "
+        "another --output"
+        if written == "the recording"
+        else "choose another --output"
+    )
     assert _lines(result.stderr)[-1] == (
-        f"error: --output {output} would replace {recording}, which this scan read — choose "
-        f"another --output"
+        f"error: --output {output} would replace {recording}, which this scan read — {advice}"
+    )
+    assert _files_under(tmp_path) == before
+
+
+@pytest.mark.parametrize(("format_name", "name"), [("sarif", "guardana.sarif"), ("junit", "g.xml")])
+def test_a_report_left_by_an_earlier_scan_is_refused_with_what_to_do_about_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format_name: str, name: str
+) -> None:
+    _a_file(tmp_path / "readme.md", "hi\n")
+    monkeypatch.chdir(tmp_path)
+    arguments = ["scan", ".", "--format", format_name, "--output", name]
+    first = runner.invoke(app, arguments)
+    before = _files_under(tmp_path)
+
+    again = runner.invoke(app, arguments)
+
+    assert first.exit_code == ExitCode.OK, first.output
+    assert again.exit_code == ExitCode.INVALID_USAGE, again.output
+    assert _lines(again.stderr)[-1] == (
+        f"error: --output {name} would replace {name}, which this scan read — if an earlier "
+        f"scan wrote it, remove it before scanning again; otherwise choose another --output"
     )
     assert _files_under(tmp_path) == before
 

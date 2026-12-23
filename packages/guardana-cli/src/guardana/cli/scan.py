@@ -89,10 +89,20 @@ def _refuse_a_target_that_is_not_there(path: Path) -> None:
 
     An *empty* directory is a different answer and stays a pass: nothing to find is
     not nothing to look at.
+
+    A path that cannot be inspected, such as one inside a folder this user may not
+    enter, is refused the same way: whether it exists is unknown, and nothing was read.
     """
-    if not path.exists():
-        typer.echo(f"error: {path} does not exist, so there is nothing to scan", err=True)
-        raise typer.Exit(code=ExitCode.INVALID_USAGE)
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        problem = f"{path} does not exist, so there is nothing to scan"
+    except OSError as exc:
+        problem = f"{path} cannot be inspected ({exc.strerror or exc}), so nothing was scanned"
+    else:
+        return
+    typer.echo(f"error: {problem}", err=True)
+    raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
 def _path_to_scan(path: Path | None) -> Path:
@@ -220,6 +230,9 @@ def scan(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is t
         raise typer.BadParameter("pass either --baseline or --write-baseline, not both")
     if target is not None and path is not None:
         raise typer.BadParameter("pass either a path or --target, not both")
+    if path is not None:
+        # Before any other check asks the filesystem about the path.
+        _refuse_a_target_that_is_not_there(path)
     refuse_output_beside("--write-baseline", write_baseline, output)
     _refuse_writing_over_an_input(
         output,

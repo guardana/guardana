@@ -70,7 +70,12 @@ from guardana.cli._reporting import installed_reporter_or_check, submit_safely
 from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._run_meta import calibrations_or_exit, detect_deployment, detect_source
 from guardana.cli._safety_flags import parse_impact
-from guardana.cli._sidecar import digest_of, refuse_writing_over_named_inputs, same_file
+from guardana.cli._sidecar import (
+    digest_of,
+    is_directory,
+    refuse_writing_over_named_inputs,
+    same_file,
+)
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted
@@ -574,7 +579,7 @@ def _refuse_a_pin_over_an_input(pin: Path | None, named: Iterable[tuple[str, Pat
     if pin is None:
         return
     for name, given in named:
-        if given is not None and not given.is_dir() and same_file(pin, given):
+        if given is not None and not is_directory(given) and same_file(pin, given):
             typer.echo(
                 f"error: --write-mcp-pin {pin} is {given}, which {name} names, and the pin "
                 f"would replace it — choose another --write-mcp-pin",
