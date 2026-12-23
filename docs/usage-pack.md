@@ -255,6 +255,7 @@ have; one that appeared is a check nobody reviewed running against production.
 | `pack lock`: a pack declares an evaluator, target or output another distribution registers; no lock is written | **indeterminate** | `2` |
 | `--check`: an evaluator, target or output the lock pins is now registered by another distribution | fail (`removed`) | `1` |
 | the lock cannot be read, names one pack twice, or has a different `extension_api` | refused | `3` |
+| an installed pack's manifest cannot be read | refused | `3` |
 
 **A lock from a different extension contract is refused rather than compared.**
 `extension_api` is what says which `Rule` shape the digests beside it were computed

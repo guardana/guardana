@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The GitHub Action now uploads only the SARIF report written by the current scan.** When a scan wrote no report, the Action could upload a file left at the same path by an earlier step to code scanning. The Action's inputs are unchanged. Gate impact: none.
 - **`guardana.prompt.hidden_instructions` now records an `unexamined_component` shortfall when an agent rule file or Markdown file exceeds 16 MiB.** Previously, the rule reported only an unverified "not scanned" result, so hidden characters past the read bound could go undetected while a default scan passed. Gate impact: `0` → `2` for scans containing such a file under any preset unless a finding fails the scan. To exclude the file, use `.guardanaignore` or `rules.paths_exclude`.
 - **The collector rejects incomplete v8 summaries.** `POST /findings` now rejects a null, empty or partial `summary` before storing the run. Previously, defaults hid skipped rules from `/stats`. The check enforces the published v8 schema. Gate impact: affected v8 submissions return `422` instead of `200`. Scan exit codes are unchanged.
+- **`guardana pack lock` and `guardana pack lock --check` report unreadable installed pack manifests as configuration errors.** Both commands now print the manifest's own error and stop before writing or comparing a lock, consistent with `guardana pack validate`. Gate impact: the exit code changes from `5` to `3`. CI jobs still fail.
 
 ## [1.7.2] - 2026-12-16 — the twelfth patch release
 
