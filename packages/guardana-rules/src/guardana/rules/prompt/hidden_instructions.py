@@ -21,7 +21,12 @@ from guardana.core.testing import files_target
 from guardana.rules._base import ArtifactRule
 from guardana.rules.prompt._injection_markers import OVERRIDE_PHRASE, has_smuggled_char
 from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
-from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES, read_model, read_text_prefix
+from guardana.rules.supply_chain._reading import (
+    MAX_SCAN_BYTES,
+    may_be_a_file,
+    read_model,
+    read_text_prefix,
+)
 
 # Files an AI coding assistant or a model loader reads as *instructions* or as
 # trusted context: agent rule files, and Markdown docs / model cards. A payload
@@ -165,16 +170,24 @@ class HiddenInstructionsRule(ArtifactRule):
     def _scan_text(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         read = read_text_prefix(path, errors="ignore")
         if read is None:
-            yield self._unscanned(path, "the file could not be read", what="text")
+            yield self._unread_text(path, "the file could not be read", ctx)
             return
         text, truncated = read
         if has_smuggled_char(text):
             yield self._graded_text(path, text)
         if truncated:
             reason = f"only the first {MAX_SCAN_BYTES} bytes were read"
-            # An agent reads the whole file, so the unread tail can carry the payload.
+            yield self._unread_text(path, reason, ctx)
+
+    def _unread_text(self, path: Path, reason: str, ctx: RuleContext) -> Finding:
+        """Report an instruction file this rule did not read whole.
+
+        An agent may read all of it, so it is a coverage gap; a FIFO or a socket holds no text
+        to have missed.
+        """
+        if may_be_a_file(path):
             ctx.shortfall(unread_component(self.meta.id, path, reason))
-            yield self._unscanned(path, reason, what="text")
+        return self._unscanned(path, reason, what="text")
 
     def _graded_text(self, path: Path, text: str) -> Finding:
         shape = _payload_shape(text)

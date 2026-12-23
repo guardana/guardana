@@ -1,3 +1,4 @@
+import errno
 import os
 from collections import deque
 from collections.abc import Iterator
@@ -44,14 +45,26 @@ def _is_link(path: Path) -> bool:
     return os.path.islink(path)  # noqa: PTH114
 
 
+_MISSING_LINK = "a symlink whose target does not exist is not read; fix the link or exclude it"
+_UNTOLD_LINK = (
+    "a symlink whose target cannot be inspected is not read; give the scan access to its "
+    "target or exclude it"
+)
+"""Why a link is not read when nothing tells what it leads to, which is not a missing target."""
+
+
 def _refused_link(link: Path, real_root: str) -> str | None:
     """Why a symlinked file is not read, or `None` when it resolves to a file inside the root.
 
     A link resolves on the scanning machine, not where the artifact ships, so a target
     outside the root is not part of what is scanned.
     """
-    if not os.path.exists(link):  # noqa: PTH110
-        return "a symlink whose target does not exist is not read; fix the link or exclude it"
+    try:
+        link.stat()
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return _MISSING_LINK
+    except OSError as error:
+        return _MISSING_LINK if error.errno == errno.ELOOP else _UNTOLD_LINK
     real = os.path.realpath(link)
     try:
         inside = os.path.commonpath((real_root, real)) == real_root
@@ -366,7 +379,8 @@ class ArtifactTarget(Target):
 
         `inherited` is the ignore-file pattern that excluded a directory above `path`. A
         link is judged as a model by its name, and its first bytes are read only once it is
-        known to lead to a file inside `real_root`. Python source the ignore file excludes goes
+        known to lead to a file inside `real_root`; one whose target cannot be inspected is
+        judged as a file that cannot be opened. Python source the ignore file excludes goes
         to `sources`, to be judged by the package roots once the walk is done.
         """
         # Imported here because the inventory imports this package.
@@ -381,7 +395,7 @@ class ArtifactTarget(Target):
         if pattern is None:
             return True
         link = _is_link(path)
-        opens = not link or _refused_link(path, real_root) is None
+        opens = not link or _refused_link(path, real_root) in (None, _UNTOLD_LINK)
         if not read_by_model_loaders(path, siblings, self._holds_model, by_name=link, opens=opens):
             if named_as_python_source(path):
                 sources.append((path, pattern))

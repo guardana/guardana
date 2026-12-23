@@ -8,6 +8,7 @@ newer than the scanning interpreter is one built with a single line.
 """
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,12 @@ from guardana.core.source import read_python_source
 from guardana.core.target import ArtifactTarget
 
 _SINK = "import os\nos.system('rm -rf /')\n"
+
+
+needs_unix_modes = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs file modes a non-root user cannot read past",
+)
 
 
 def test_an_oversized_file_is_recorded_as_unread(tmp_path: Path) -> None:
@@ -210,6 +217,25 @@ def test_a_dangling_file_symlink_is_recorded_as_unread_and_not_listed(tmp_path: 
 
     assert listed == ["seen.py"]
     assert [u.path for u in unread] == [tmp_path / "model.pkl"]
+
+
+@needs_unix_modes
+def test_a_file_symlink_into_a_closed_directory_is_not_called_missing(tmp_path: Path) -> None:
+    vault = tmp_path / "build" / "vault"
+    vault.mkdir(parents=True)
+    (vault / "loader.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "linked.py").symlink_to(vault / "loader.py")
+    vault.chmod(0)
+    target = ArtifactTarget(tmp_path)
+    try:
+        listed = list(target.iter_files())
+        unread = target.unread_sources()
+    finally:
+        vault.chmod(0o700)
+
+    assert listed == []
+    assert [u.path for u in unread] == [tmp_path / "linked.py"]
+    assert "whose target cannot be inspected is not read" in unread[0].reason
 
 
 def test_a_file_symlink_inside_the_root_is_listed_and_read(tmp_path: Path) -> None:

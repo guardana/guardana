@@ -1,6 +1,8 @@
 """A file run records every file it listed and the excludes it applied, with their source."""
 
 import io
+import os
+import sys
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -107,6 +109,12 @@ def test_the_ignore_file_still_excludes_a_notebook(tmp_path: Path) -> None:
     assert scope is not None
     assert str(tmp_path / "train.ipynb") not in scope.files
     assert scope.kept_models == ()
+
+
+needs_unix_modes = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs file modes a non-root user cannot read past",
+)
 
 
 def _kept(tmp_path: Path) -> list[str]:
@@ -306,6 +314,54 @@ def test_a_file_a_loader_finds_past_its_first_bytes_is_kept(tmp_path: Path) -> N
     (tmp_path / ".guardanaignore").write_text("*\n")
 
     assert _kept(tmp_path) == ["blob", "model.bin", "model.sav", "weights.p"]
+
+
+@needs_unix_modes
+@pytest.mark.parametrize("closed", ["file", "directory"])
+@pytest.mark.parametrize("name", ["weights", "model.dat", "net.hdf", "net.weights", "net.tf"])
+def test_a_file_the_scan_cannot_open_is_kept_when_a_loader_may_read_it(
+    tmp_path: Path, name: str, closed: str
+) -> None:
+    """Whoever wrote the target may not exclude what the scan cannot tell from a model."""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    path = vault / name
+    path.write_text("plain text\n")
+    (vault / "notes.txt").write_text("plain text\n")
+    (tmp_path / ".guardanaignore").write_text("*\n")
+    locked, mode = (path, 0) if closed == "file" else (vault, 0o444)
+    locked.chmod(mode)
+    try:
+        kept = _kept(tmp_path)
+    finally:
+        locked.chmod(0o700)
+
+    assert kept == [f"vault/{name}"]
+
+
+@needs_unix_modes
+def test_an_ignored_link_whose_target_cannot_be_inspected_is_recorded_unread(
+    tmp_path: Path,
+) -> None:
+    """The scan skips `build`, so the link is all it sees of the file."""
+    vault = tmp_path / "build" / "vault"
+    vault.mkdir(parents=True)
+    (vault / "blob").write_text("plain text\n")
+    (tmp_path / "weights").symlink_to(vault / "blob")
+    (tmp_path / "gone").symlink_to(tmp_path / "build" / "nothing")
+    (tmp_path / ".guardanaignore").write_text("*\n")
+    vault.chmod(0)
+    target = ArtifactTarget(tmp_path)
+    try:
+        kept = _kept(tmp_path)
+        target.file_scope()
+        unread = target.unread_sources()
+    finally:
+        vault.chmod(0o700)
+
+    assert kept == ["weights"]
+    assert [source.path.name for source in unread] == ["weights"]
+    assert "a symlink whose target cannot be inspected is not read" in unread[0].reason
 
 
 def test_a_link_to_a_file_a_loader_finds_past_its_first_bytes_is_kept(tmp_path: Path) -> None:

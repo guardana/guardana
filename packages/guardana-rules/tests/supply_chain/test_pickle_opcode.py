@@ -4,6 +4,7 @@ import io
 import os
 import pickle
 import re
+import sys
 import tarfile
 import zipfile
 from dataclasses import replace
@@ -23,6 +24,11 @@ from guardana.core.severity import Severity
 from guardana.core.target import ArtifactTarget
 from guardana.rules.supply_chain import pickle_opcode
 from guardana.rules.supply_chain.pickle_opcode import PickleOpcodeRule, _scan_opcodes
+
+needs_unix_modes = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs file modes a non-root user cannot read past",
+)
 
 
 def _zip_with(member_name: str, payload: bytes) -> bytes:
@@ -1076,6 +1082,56 @@ def test_an_unreadable_bin_is_a_named_shortfall(tmp_path: Path) -> None:
 
     assert [f.title for f in findings] == ["Unscanned model file"]
     assert _unread(ctx) == [str(path)]
+
+
+@needs_unix_modes
+@pytest.mark.parametrize("name", ["weights", "model.dat", "clf.gz", "clf.bz2", "clf.xz"])
+def test_an_unreadable_file_whose_name_tells_no_format_is_a_named_shortfall(
+    tmp_path: Path, name: str
+) -> None:
+    """Only its first bytes tell such a file from a model, so one it cannot open is a gap."""
+    path = tmp_path / name
+    path.write_bytes(pickle.dumps(_Evil()))
+    path.chmod(0)
+    ctx = RuleContext()
+    try:
+        findings = list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), ctx))
+    finally:
+        path.chmod(0o600)
+
+    assert [f.title for f in findings] == ["Unscanned model file"]
+    assert _unread(ctx) == [str(path)]
+
+
+@needs_unix_modes
+@pytest.mark.parametrize("name", ["weights", "model.dat", "pytorch_model.bin"])
+def test_a_file_in_a_directory_it_may_list_but_not_enter_is_a_named_shortfall(
+    tmp_path: Path, name: str
+) -> None:
+    """Nothing tells whether such an entry is a file at all, which is no reason to pass it."""
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    (closed / name).write_bytes(pickle.dumps(_Evil()))
+    closed.chmod(0o444)
+    ctx = RuleContext()
+    try:
+        findings = list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), ctx))
+    finally:
+        closed.chmod(0o700)
+
+    assert [f.title for f in findings] == ["Unscanned model file"]
+    assert _unread(ctx) == [str(closed / name)]
+
+
+@pytest.mark.parametrize("name", ["weights", "model.dat"])
+def test_a_readable_file_that_is_no_model_stays_out_of_the_report(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).write_text("plain text, not a model\n", encoding="utf-8")
+    ctx = RuleContext()
+
+    assert list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), ctx)) == []
+    assert ctx.shortfalls() == ()
 
 
 def test_a_clean_or_malicious_pickle_reports_no_shortfall(tmp_path: Path) -> None:
