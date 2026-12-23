@@ -568,7 +568,7 @@ curl -s -H "Authorization: Bearer $READ_KEY" https://collector.example.com/stats
 | Key | What it holds |
 |---|---|
 | `window` | `{limit, complete}`: the bound, `1000`, and whether every submission fitted inside it |
-| `totals` | `{submissions, sources, findings, unverified, errors, skipped, coverage_not_recorded}` over the window. `submissions` counts submissions and `sources` distinct sources; `findings`, `unverified` and `errors` count entries; `skipped` counts skipped rules whose reason is not `not_applicable`; `coverage_not_recorded` counts runs that named no rule they ran or skipped (`Added in Guardana Unreleased`) |
+| `totals` | `{submissions, sources, findings, unverified, errors, skipped, coverage_not_recorded}` over the window. `submissions` counts submissions and `sources` distinct sources; `findings`, `unverified` and `errors` count entries; `skipped` counts skipped rules whose reason is not `not_applicable`; `coverage_not_recorded` counts runs that named no rule they ran or skipped (`Added in Guardana 1.8.0`) |
 | `by_severity` | findings per severity name |
 | `by_gate` | submissions per recorded gate, with `not_recorded` for a run that sent none |
 | `by_source` | one row per source, most findings first: `{source, findings, unverified, errors, skipped, coverage_not_recorded, gate, worst_severity, last_seen}`; `gate` is the newest run's |
