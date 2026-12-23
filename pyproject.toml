@@ -274,7 +274,7 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=6.0",
-    "ruff>=0.17.7",
+    "ruff>=0.17.8",
 ]
 
 [tool.coverage.run]
