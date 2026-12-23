@@ -108,6 +108,30 @@ jobs:
       - name: Dogfood (Guardana scans its own source)
         run: uv run guardana scan packages --profile scripts/dogfood.yaml
 
+  starter-windows:
+    # The Ubuntu test job runs the starter README under /bin/sh. This job runs the
+    # same check against the code in this checkout on a native Windows shell.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Starter README check on native Windows
+        run: uv run pytest packages/guardana-cli/tests/test_init_starter.py -q
+
   images:
     # The images are built on every push, not first at the tag. An entrypoint, a
     # missing extra or a non-root user that cannot read the mounted volume are
