@@ -103,6 +103,9 @@ _CASES: dict[str, tuple[str, Callable[[], bytes], ExitCode]] = {
         ExitCode.POLICY_FAILED,
     ),
     "npy-named-bin": ("features.bin", lambda: _npy("|O", _SYSTEM), ExitCode.POLICY_FAILED),
+    "trailing-dot": ("weights.", lambda: _SYSTEM, ExitCode.POLICY_FAILED),
+    "suffix-and-dot": ("model.pkl.", lambda: _SYSTEM, ExitCode.POLICY_FAILED),
+    "two-leading-dots": ("..pkl", lambda: _SYSTEM, ExitCode.POLICY_FAILED),
 }
 
 

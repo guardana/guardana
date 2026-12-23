@@ -8,6 +8,7 @@ from pathlib import Path
 
 from guardana.core.budget import BudgetExhausted, Budgets
 from guardana.core.formats._stream import read_regular
+from guardana.core.formats.names import file_suffix
 from guardana.core.source import MAX_SOURCE_BYTES, PythonSource, UnreadSource, read_source
 from guardana.core.target.base import Capability, Target, TargetKind
 from guardana.core.target.scope import (
@@ -280,7 +281,7 @@ class ArtifactTarget(Target):
         """
         wanted = None if suffixes is None else {suffix.lower() for suffix in suffixes}
         for path in self._listing():
-            if wanted is None or path.suffix.lower() in wanted:
+            if wanted is None or file_suffix(path.name).lower() in wanted:
                 yield path
 
     def _listing(self) -> tuple[Path, ...]:

@@ -2,6 +2,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from guardana.core.formats import FormatError, read_safetensors_header
+from guardana.core.formats.names import file_suffix
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import DeclaredFixture, FixtureOutcome, RuleFixture, materialise
@@ -53,7 +54,8 @@ _PAYLOAD_RUN = 8
 
 
 def _is_instruction_file(path: Path) -> bool:
-    return path.suffix.lower() in _DOC_SUFFIXES or path.name.lower() in _RULE_FILE_NAMES
+    name = path.name.lower()
+    return file_suffix(name) in _DOC_SUFFIXES or name in _RULE_FILE_NAMES
 
 
 def _longest_zero_width_run(text: str) -> int:

@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from guardana.core.formats.names import file_suffix
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -352,7 +353,7 @@ class SavedModelOpsRule(ArtifactRule):
         if not isinstance(target, FileReader):
             return
         for path in target.iter_files((".pb", ".pbtxt")):
-            if path.suffix.lower() == ".pb":
+            if file_suffix(path.name).lower() == ".pb":
                 yield from self._scan(target, path, ctx, text=False)
             elif path.name.lower() == _TEXT_GRAPH_NAME:
                 yield from self._scan(target, path, ctx, text=True)

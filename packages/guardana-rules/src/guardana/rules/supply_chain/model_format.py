@@ -6,6 +6,7 @@ from xml.etree.ElementTree import ParseError
 import defusedxml.ElementTree as _defused_et  # noqa: N813 — the library's own module name
 from defusedxml.common import DTDForbidden, EntitiesForbidden, ExternalReferenceForbidden
 from guardana.core.formats import FormatError, read_safetensors_header
+from guardana.core.formats.names import file_suffix
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -123,7 +124,7 @@ def _scan_safetensors(path: Path, ctx: RuleContext) -> Iterator[Finding]:
 def _unscanned(path: Path, reason: str, ctx: RuleContext) -> Finding:
     # Only PMML is a model component the inventory lists; an oversized `.xml` is any
     # document, and naming it as an unread model would hold up every run beside it.
-    if path.suffix.lower() == _PMML_SUFFIX:
+    if file_suffix(path.name).lower() == _PMML_SUFFIX:
         ctx.shortfall(unread_component(_RULE_ID, path, reason))
     return Finding(
         rule_id=_RULE_ID,
@@ -214,7 +215,8 @@ class ModelFormatRule(ArtifactRule):
 
     def _scan(self, path: Path, ctx: RuleContext) -> Generator[Finding, None, bool]:
         """Scan one file and return whether it was read, or reported as unread by name."""
-        whole_file_detector = _WHOLE_FILE_DETECTORS.get(path.suffix.lower())
+        suffix = file_suffix(path.name).lower()
+        whole_file_detector = _WHOLE_FILE_DETECTORS.get(suffix)
         if whole_file_detector is not None:
             yield from whole_file_detector(path, ctx)
             return True
@@ -222,15 +224,15 @@ class ModelFormatRule(ArtifactRule):
         if prefix is None:
             return False
         data, truncated = prefix
-        if path.suffix.lower() == _PMML_SUFFIX and not truncated and is_lfs_pointer(data):
+        if suffix == _PMML_SUFFIX and not truncated and is_lfs_pointer(data):
             yield _unscanned(path, LFS_POINTER_REASON, ctx)
             return True
-        examined = yield from _CONTENT_DETECTORS[path.suffix.lower()](path, data)
+        examined = yield from _CONTENT_DETECTORS[suffix](path, data)
         if truncated:
             # A parser reads the whole document, and a prolog of comments can push a
             # DOCTYPE past the bound.
             yield _unscanned(
                 path, f"the file is larger than the {MAX_SCAN_BYTES}-byte read bound", ctx
             )
-            return path.suffix.lower() == _PMML_SUFFIX
+            return suffix == _PMML_SUFFIX
         return examined

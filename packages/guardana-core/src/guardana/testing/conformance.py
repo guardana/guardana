@@ -11,6 +11,7 @@ somebody has to vendor is a conformance kit nobody runs.
 import warnings
 from typing import TYPE_CHECKING
 
+from guardana.core.formats.names import file_suffix
 from guardana.core.target import Capability, EndpointTarget, Target, ToolCallingTransport
 from guardana.core.target.base import REQUESTED_CAPABILITIES
 from guardana.core.target.protocols import CAPABILITY_SURFACE, FileReader, unmet_surfaces
@@ -101,8 +102,9 @@ def _suffix_sample(target: FileReader) -> "dict[str, Path]":
     """One listed file for each of up to `_SUFFIX_SAMPLE` distinct suffixes, keyed by suffix."""
     sample: dict[str, Path] = {}
     for path in target.iter_files():
-        if path.suffix and path.suffix not in sample:
-            sample[path.suffix] = path
+        suffix = file_suffix(path.name)
+        if suffix and suffix not in sample:
+            sample[suffix] = path
             if len(sample) == _SUFFIX_SAMPLE:
                 break
     return sample

@@ -11,6 +11,7 @@ from typing import BinaryIO, NamedTuple
 
 from guardana.core.formats import find_hdf5_signature, find_hdf5_signature_in_head
 from guardana.core.formats.content import HEAD_MAX_BYTES, loader_reads
+from guardana.core.formats.names import file_suffix
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -796,7 +797,7 @@ class KerasLambdaRule(ArtifactRule):
             yield self._unscanned(path, fallback_reason, ctx)
         head = (
             _loader_head(data, cut=truncated)
-            if hdf5 and path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES
+            if hdf5 and file_suffix(path.name).lower() in _PICKLE_UNREAD_SUFFIXES
             else None
         )
         if head is not None:
@@ -1009,7 +1010,7 @@ def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None, bool]:
     found by its end record, is not counted as examined here, since a run counts a file
     whichever rule marks it.
     """
-    named = path.suffix.lower() in _PICKLE_UNREAD_SUFFIXES
+    named = file_suffix(path.name).lower() in _PICKLE_UNREAD_SUFFIXES
     found = False
     try:
         with io.BufferedReader(open_regular(path)) as handle:

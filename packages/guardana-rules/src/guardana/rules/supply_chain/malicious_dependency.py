@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from guardana.core.formats.names import file_suffix
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
 from guardana.core.rule.fixture import FixtureOutcome, RuleFixture, materialise
@@ -104,7 +105,8 @@ def _unparsed(error: SyntaxError) -> str:
 
 
 def _is_manifest(path: Path) -> bool:
-    return path.suffix.lower() in _MANIFEST_SUFFIXES or path.name.lower() in _MANIFEST_NAMES
+    name = path.name.lower()
+    return file_suffix(name) in _MANIFEST_SUFFIXES or name in _MANIFEST_NAMES
 
 
 def _declared(path: Path, text: str) -> str:
@@ -115,7 +117,7 @@ def _declared(path: Path, text: str) -> str:
     so a package named only by a table key is still seen. A file that does not parse is
     returned whole and read line by line, so a parse error never hides a pin.
     """
-    suffix = path.suffix.lower()
+    suffix = file_suffix(path.name).lower()
     if suffix == ".toml":
         try:
             document = tomllib.loads(text)

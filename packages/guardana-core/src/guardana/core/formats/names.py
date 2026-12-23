@@ -18,6 +18,16 @@ the code points HFS+ ignores are among them."""
 _DOTLESS_I = "\u0131"
 
 
+def file_suffix(name: str) -> str:
+    """Return the last suffix of a file name, or "" for a dotfile and a name ending in a dot.
+
+    `PurePath.suffix` answers by the Python that runs it for `weights.` and `..pkl`, and a
+    file whose suffix nothing asks for is read by no rule.
+    """
+    dot = name.rfind(".")
+    return name[dot:] if 0 < dot < len(name) - 1 else ""
+
+
 def folded(text: str) -> str:
     """Fold `text` as coarsely as any file system an archive is unpacked to compares names.
 
