@@ -25,14 +25,16 @@ steps:
       # The redirect runs on the agent, so the report is written with the agent's
       # ownership and the workspace can be mounted read-only. Writing it inside
       # the container instead would leave a file owned by uid 10001 in a
-      # directory Azure owns.
+      # directory Azure owns. It goes outside the scanned directory: the shell
+      # creates the file before the scan starts, and in a checkout holding nothing
+      # else the scan would count it as a file it examined.
       docker run --rm \
         -v "$(Build.SourcesDirectory):/work:ro" \
         -e GUARDANA_COLLECTOR_TOKEN \
         -e BUILD_SOURCEVERSION -e TF_BUILD \
         "$(guardanaImage)" \
         scan "/work/$(guardanaPath)" $(guardanaArgs) \
-          --format junit > "$(Build.SourcesDirectory)/guardana-junit.xml"
+          --format junit > "$(Agent.TempDirectory)/guardana-junit.xml"
     displayName: "Guardana scan"
     # No `continueOnError`. The exit code is the gate: 0 clean, 1 policy failed,
     # 2 indeterminate, 3 bad usage, 4 target unavailable, 5 internal error,
@@ -50,11 +52,11 @@ steps:
     inputs:
       testResultsFormat: JUnit
       testResultsFiles: guardana-junit.xml
-      searchFolder: $(Build.SourcesDirectory)
+      searchFolder: $(Agent.TempDirectory)
       testRunTitle: "Guardana"
       failTaskOnFailedTests: false # the scan's own exit code already decided
 
-  - publish: $(Build.SourcesDirectory)/guardana-junit.xml
+  - publish: $(Agent.TempDirectory)/guardana-junit.xml
     condition: always()
     artifact: guardana-report
     displayName: "Keep the report"

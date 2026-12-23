@@ -28,6 +28,10 @@ pipeline {
         //   7 interrupted
         // Treat 2 exactly like 1 until you have read the reason: "I could not
         // check this" is not "this is fine".
+        //
+        // Jenkins keeps the workspace between builds, and a scan exits 3 rather than
+        // write over a file it scanned, so the last build's report goes first.
+        sh 'rm -f guardana-junit.xml'
         sh 'guardana scan "$GUARDANA_PATH" $GUARDANA_ARGS --format junit --output guardana-junit.xml'
       }
     }
