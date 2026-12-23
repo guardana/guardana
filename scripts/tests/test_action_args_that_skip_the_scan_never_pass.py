@@ -4,51 +4,17 @@ The scan and gate steps run with bash as a runner runs them, with `uvx` replaced
 that runs this checkout's `guardana`; the SARIF upload is off, as `upload-sarif: false` sets it.
 """
 
-import os
 from pathlib import Path
 
 import pytest
 
-from tests.test_action_steps_never_pass_unscanned import _TLS_OFF, _bash, _step, _uvx_stub
+from tests.test_action_steps_never_pass_unscanned import _TLS_OFF, _job
 
 
-def _job(tmp_path: Path, path: str, args: str) -> tuple[str, int, int]:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    (workspace / "app.py").write_text(_TLS_OFF, encoding="utf-8")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    marker = tmp_path / "uvx-ran"
-    _uvx_stub(bin_dir, marker, resolves=True)
-    output = tmp_path / "github_output"
-    output.write_text("", encoding="utf-8")
-    base = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)}
-    _bash(
-        _step("Run Guardana scan"),
-        workspace,
-        {
-            **base,
-            "GUARDANA_PATH": path,
-            "GUARDANA_ARGS": args,
-            "GUARDANA_SARIF": "guardana.sarif",
-            "GUARDANA_VERSION": "1.0.0rc3",
-        },
-    )
-    if not marker.exists():
-        raise RuntimeError("precondition: the scan step should have started the CLI")
-    recorded = dict(
-        line.split("=", 1)
-        for line in output.read_text(encoding="utf-8").splitlines()
-        if "=" in line
-    )
-    scan_exit = recorded.get("exit_code", "")
-    job_exit = _bash(
-        _step("Enforce the gate"),
-        workspace,
-        {**base, "GUARDANA_EXIT": scan_exit, "GUARDANA_FAIL_ON_FINDINGS": "true"},
-    )
-    sarif = workspace / "guardana.sarif"
-    return scan_exit, job_exit, sarif.stat().st_size if sarif.exists() else -1
+@pytest.fixture(autouse=True)
+def _a_workspace_with_a_finding(tmp_path: Path) -> None:
+    (tmp_path / "workspace").mkdir()
+    (tmp_path / "workspace" / "app.py").write_text(_TLS_OFF, encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -57,7 +23,9 @@ def _job(tmp_path: Path, path: str, args: str) -> tuple[str, int, int]:
 def test_control_without_args_the_scan_exit_fails_the_job(
     tmp_path: Path, path: str, scan_exit: str
 ) -> None:
-    assert _job(tmp_path, path, "")[:2] == (scan_exit, 1)
+    job = _job(tmp_path, path=path, sarif="guardana.sarif", fail_on_findings="true")
+
+    assert (job.scan_exit, job.job_exit, job.scanned) == (scan_exit, 1, True)
 
 
 @pytest.mark.parametrize(
@@ -68,6 +36,7 @@ def test_control_without_args_the_scan_exit_fails_the_job(
 def test_a_mode_that_gives_no_verdict_never_passes_the_job(
     tmp_path: Path, path: str, args: str
 ) -> None:
-    scan_exit, job_exit, size = _job(tmp_path, path, args)
+    job = _job(tmp_path, path=path, sarif="guardana.sarif", fail_on_findings="true", args=args)
 
-    assert job_exit != 0, (scan_exit, job_exit, size)
+    assert job.scanned
+    assert job.job_exit != 0, job
