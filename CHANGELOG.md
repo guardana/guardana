@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The collector now counts runs that named no rule they ran or skipped.** Previously, `/stats` added `0` to `totals.skipped` for runs sent without a `summary` (possible in envelopes of version 7 and older) or runs whose profile left no rule to run, the same as runs that skipped nothing. `/stats` now includes `coverage_not_recorded` in `totals` and in each `by_source` row for runs that named no rule they ran or skipped, scoped to each project with no migration or changes to existing fields. The dashboard adds the count to its tile, for example "skipped checks (2 runs named no rule)", marks the source with "+ ?" and lists each such run as "no rule named". Gate impact: none; scan exit codes and stored runs are unchanged.
+
 ### Changed
 
 - **Check the pinned MITRE ATLAS file before a release (#227).** `scripts/check_atlas_pin.py` compares the pinned file's SHA-256 and looks for a newer publisher release tag; `scripts/release.py` runs it before the gate and warns about file mismatches, newer release tags and incomplete checks, then continues so maintainers can schedule catalogue updates. No package changes.

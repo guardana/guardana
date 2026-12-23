@@ -50,6 +50,8 @@ class SourceStat:
     errors: int
     skipped: int
     """Checks the source's runs skipped for a reason other than not applying."""
+    coverage_not_recorded: int
+    """The source's runs that named no rule they ran or skipped, so `skipped` leaves them out."""
     gate: str | None
     """The gate its newest run recorded, `None` when that run sent none."""
     worst_severity: str | None
@@ -85,6 +87,8 @@ class Totals:
     errors: int
     skipped: int
     """Checks skipped for a reason other than not applying: coverage that did not happen."""
+    coverage_not_recorded: int
+    """Runs that named no rule they ran or skipped, so what they left out is not known."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +141,7 @@ def compute_stats(
     source_unverified: dict[str, int] = {}
     source_errors: dict[str, int] = {}
     source_skipped: dict[str, int] = {}
+    source_unsaid: dict[str, int] = {}
     source_gate: dict[str, str | None] = {}
     by_gate: dict[str, int] = {}
     source_worst: dict[str, int] = {}
@@ -163,6 +168,7 @@ def compute_stats(
         gaps = _coverage_gaps(submission)
         source_skipped[source] = source_skipped.get(source, 0) + gaps
         total_skipped += gaps
+        source_unsaid[source] = source_unsaid.get(source, 0) + (not _names_its_rules(submission))
         gate = submission.run.gate if submission.run is not None else None
         source_gate[source] = gate
         recorded = gate or GATE_NOT_RECORDED
@@ -183,6 +189,7 @@ def compute_stats(
             unverified=source_unverified[source],
             errors=source_errors[source],
             skipped=source_skipped[source],
+            coverage_not_recorded=source_unsaid[source],
             gate=source_gate[source],
             worst_severity=(
                 _SEVERITY_ORDER[source_worst[source]] if source in source_worst else None
@@ -210,6 +217,7 @@ def compute_stats(
             unverified=total_unverified,
             errors=total_errors,
             skipped=total_skipped,
+            coverage_not_recorded=sum(source_unsaid.values()),
         ),
         window=Window(
             limit=window,
@@ -250,6 +258,18 @@ def _coverage_gaps(submission: Submission) -> int:
         1
         for skipped in submission.summary.rules_skipped
         if not isinstance(skipped, SkippedIn) or skipped.reason != _NOT_A_COVERAGE_GAP
+    )
+
+
+def _names_its_rules(submission: Submission) -> bool:
+    """Whether the run said which rules it ran or skipped, or how many it ran.
+
+    A run stored without a summary reads back as one with an empty summary, so neither counts
+    as one that did, and nor does a run of no rules.
+    """
+    summary = submission.summary
+    return summary is not None and bool(
+        summary.rules_run or summary.rules_executed or summary.rules_skipped
     )
 
 

@@ -547,11 +547,15 @@ none.
 
 `/stats` also counts what runs did not check. `totals.skipped` counts rules skipped
 for any reason except `not_applicable`. A bare rule id from an agent older than skip
-reasons also counts because it gives no reason. `by_gate` counts submissions per
+reasons also counts because it gives no reason. A run that names no rule it ran or
+skipped adds nothing to `totals.skipped`; it is counted in
+`totals.coverage_not_recorded`. It was sent without a `summary`, or its profile left no
+rule to run. `by_gate` counts submissions per
 recorded gate, using `not_recorded` when a run sent none. Each `by_source` row carries
-its `skipped` count and its newest run's `gate` (`null` when that run sent none).
-The page gives skipped checks and indeterminate gates their own tiles and lists
-each beside the findings. A run with a skipped check or an undecided gate therefore
+its `skipped` and `coverage_not_recorded` counts and its newest run's `gate` (`null`
+when that run sent none). The page gives skipped checks and indeterminate gates their
+own tiles, says how many runs named no rule, and lists each beside the
+findings. A run with a skipped check, no named rule or an undecided gate therefore
 never reads as "No findings".
 
 `GET /stats` responds only while the dashboard is mounted, to a read key or a signed-in
@@ -564,10 +568,10 @@ curl -s -H "Authorization: Bearer $READ_KEY" https://collector.example.com/stats
 | Key | What it holds |
 |---|---|
 | `window` | `{limit, complete}`: the bound, `1000`, and whether every submission fitted inside it |
-| `totals` | `{submissions, sources, findings, unverified, errors, skipped}` over the window. `submissions` counts submissions and `sources` distinct sources; `findings`, `unverified` and `errors` count entries; `skipped` counts skipped rules whose reason is not `not_applicable` |
+| `totals` | `{submissions, sources, findings, unverified, errors, skipped, coverage_not_recorded}` over the window. `submissions` counts submissions and `sources` distinct sources; `findings`, `unverified` and `errors` count entries; `skipped` counts skipped rules whose reason is not `not_applicable`; `coverage_not_recorded` counts runs that named no rule they ran or skipped (`Added in Guardana Unreleased`) |
 | `by_severity` | findings per severity name |
 | `by_gate` | submissions per recorded gate, with `not_recorded` for a run that sent none |
-| `by_source` | one row per source, most findings first: `{source, findings, unverified, errors, skipped, gate, worst_severity, last_seen}`; `gate` is the newest run's |
+| `by_source` | one row per source, most findings first: `{source, findings, unverified, errors, skipped, coverage_not_recorded, gate, worst_severity, last_seen}`; `gate` is the newest run's |
 | `by_rule` | the 10 rules with the most findings, as `{rule_id, count}` |
 | `series` | up to 24 equal time buckets across the window, each `{t, findings, unverified, errors}`; empty when nothing is stored |
 
