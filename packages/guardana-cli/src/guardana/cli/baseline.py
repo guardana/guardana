@@ -20,7 +20,7 @@ from guardana.cli._plugins import (
 from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._profile_files import profile_file_inputs
 from guardana.cli._rules_loading import load_custom_rules
-from guardana.cli._sidecar import kept_by_a_run, same_file
+from guardana.cli._sidecar import is_directory, kept_by_a_run, same_file
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode, code_for
 from guardana.core.gate import GateOutcome, open_questions, refused_by
@@ -98,7 +98,7 @@ def _path_target(path: Path | None, excludes: tuple[str, ...]) -> ArtifactTarget
 
 def ignore_file_of(path: Path | None) -> Path | None:
     """Return the `.guardanaignore` a scan of `path` reads, or None for a file or no path."""
-    return path / IGNORE_FILE if path is not None and path.is_dir() else None
+    return path / IGNORE_FILE if path is not None and is_directory(path) else None
 
 
 def refuse_a_baseline_over_an_input(
@@ -112,7 +112,7 @@ def refuse_a_baseline_over_an_input(
     if written is None:
         return
     for name, given in inputs:
-        if given is None or given.is_dir() or not same_file(written, given):
+        if given is None or is_directory(given) or not same_file(written, given):
             continue
         described = "which this command reads" if name is None else f"which {name} names"
         typer.echo(
@@ -164,6 +164,8 @@ def refuse_a_report_over_a_scanned_file(
     An earlier saved run is the exception: `guardana scan . --output run.json` run again
     replaces the run it wrote before, and the exchanges a run beside it records, which the
     scan also lists. Whether a file is such a run is read from its content, never its name.
+    A report in any other format is a scanned file like the rest, so the message says what
+    to do when the refused file is the report an earlier scan left there.
     """
     if written is None or scope is None:
         return
@@ -176,9 +178,14 @@ def refuse_a_report_over_a_scanned_file(
         listed = next((Path(file) for file in scope.files if same_file(target, Path(file))), None)
         if listed is None or earlier(target):
             continue
+        advice = (
+            f"if an earlier scan wrote it, remove it before scanning again; otherwise "
+            f"choose another {flag}"
+            if target is written
+            else f"choose another {flag}"
+        )
         typer.echo(
-            f"error: {flag} {written} would replace {listed}, which this scan read — choose "
-            f"another {flag}",
+            f"error: {flag} {written} would replace {listed}, which this scan read — {advice}",
             err=True,
         )
         raise typer.Exit(code=ExitCode.INVALID_USAGE)

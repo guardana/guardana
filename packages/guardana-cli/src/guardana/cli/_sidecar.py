@@ -1,6 +1,7 @@
 """The exchanges a probe keeps beside its saved run, as every command that reads one finds it."""
 
 import hashlib
+import os
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -14,11 +15,24 @@ _SIDECAR_SUFFIX = ".exchanges.jsonl"
 
 
 def same_file(path: Path, other: Path) -> bool:
-    """Whether two paths name one file, also through another case or a hard link."""
+    """Whether two paths name one file, also through another case or a hard link.
+
+    A path that cannot be opened, a link that leads back to itself included, is compared
+    by where it resolves to as far as it can be followed.
+    """
     try:
         return path.samefile(other)
     except OSError:
-        return path.resolve() == other.resolve()
+        # `Path.resolve` raises for a link that loops before Python 3.13; `realpath` never does.
+        return Path(os.path.realpath(path)) == Path(os.path.realpath(other))
+
+
+def is_directory(path: Path) -> bool:
+    """Whether `path` is a directory; False for a path that cannot be inspected."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def refuse_writing_over_an_input(
@@ -37,7 +51,7 @@ def refuse_writing_over_an_input(
     if output is None:
         return
     for given in inputs:
-        if given is None or given.is_dir():
+        if given is None or is_directory(given):
             continue
         described = what or f"{given}, which this command reads"
         if not in_place and same_file(output, given):
