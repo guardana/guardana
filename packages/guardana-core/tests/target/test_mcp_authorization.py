@@ -6,6 +6,7 @@ meter that under-counts makes every declared cost agree with it and stay wrong.
 """
 
 import io
+import sys
 from collections.abc import Callable, Mapping
 from email.message import Message
 from urllib.error import HTTPError
@@ -115,7 +116,7 @@ def test_the_view_is_shared_between_callers() -> None:
 
 
 def test_authorization_over_stdio_is_refused_rather_than_answered_emptily() -> None:
-    target = McpServerTarget(command=["true"], allow_exec=True)
+    target = McpServerTarget(command=[sys.executable, "-c", ""], allow_exec=True)
     try:
         with pytest.raises(Exception, match="INSPECT_AUTHORIZATION"):
             target.authorization()
