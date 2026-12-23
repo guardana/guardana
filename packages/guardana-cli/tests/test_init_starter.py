@@ -71,7 +71,15 @@ def _shell(command: str) -> list[str]:
     if os.name == "nt":
         shell = shutil.which("pwsh") or shutil.which("powershell")
         assert shell is not None, "PowerShell is required on Windows"
-        return [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
+        # Preserve native exit codes while making cmdlet failures fatal.
+        script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "$PSNativeCommandUseErrorActionPreference = $false\n"
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+            f"{command}\n"
+            "exit $LASTEXITCODE"
+        )
+        return [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]
     return ["/bin/sh", "-c", command]
 
 
@@ -167,6 +175,14 @@ def test_every_readme_command_runs_as_written_with_the_exit_code_and_output_it_s
     assert tree_before_edit["model/weights.safetensors"] == written["safe/weights.safetensors"]
     untouched = {rel: data for rel, data in written.items() if not rel.startswith("model/")}
     assert {rel: tree_before_edit[rel] for rel in untouched} == untouched
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe is only available on Windows")
+@pytest.mark.parametrize("exit_code", [2, 3, 4, 5])
+def test_the_windows_shell_preserves_a_native_exit_code(tmp_path: Path, exit_code: int) -> None:
+    run = _run(f"cmd /c exit {exit_code}", tmp_path)
+
+    assert run.returncode == exit_code
 
 
 def test_the_planted_pickle_calls_print_and_nothing_else(tmp_path: Path) -> None:

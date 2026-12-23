@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Run the starter README in PowerShell on Windows in CI (#443).** CI runs each generated README command in PowerShell on every push and pull request to catch failures in the shell Windows readers use. No package changes.
+
 ## [1.7.2] - 2026-12-16 — the twelfth patch release
 
 ### Fixed
