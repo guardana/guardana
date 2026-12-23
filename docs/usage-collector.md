@@ -375,7 +375,7 @@ submissions *and* the keys first and raises rather than doing it.
 
 `POST /findings` redacts recognisable secrets with engine patterns and `[redacted:<label>:<12 hex digits>]`; a value reaching past a recognised key becomes one placeholder with it; placeholders the engine writes remain unchanged. Redacted fields: `source`; every finding and unverified result's title, target reference, evidence summary/detail and verdict rationale; every error's source, stage and reason; the missing items of every skipped rule. Ids, identity, rule ids, taxonomy, evaluator ids, run summary and declared deployment fields remain as sent (deployment fields are operator declarations; see the privacy guide).
 
-Post-redaction overflow (4,096 characters: `source`/error sources; 65,536: other text fields) returns `422`; nothing is stored. A v8 envelope without `findings`, `unverified`, `errors` or `summary` also returns `422`, naming the missing field.
+Post-redaction overflow (4,096 characters: `source`/error sources; 65,536: other text fields) returns `422`; nothing is stored. A v8 envelope without `findings`, `unverified`, `errors` or `summary` returns `422`, naming the missing field. `summary` must be a non-null object containing `rules_run`, `rules_executed`, `rules_skipped`, `max_severity`, `unverified` and `errors`. A null summary returns `422` at `summary`. A missing summary field returns `422` at `summary.<field>` with "Field required". An explicit `null` for `max_severity` is valid. The collector stores nothing when it rejects the envelope.
 
 Across accepted envelope versions, published-schema violations return `422`, one error entry (`loc`, `msg`, `input`) per value: severity outside exact-case `INFO`/`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`; verdict outcome outside `pass`/`fail`/`inconclusive`; confidence outside [0,1] or nonfinite; negative counts; negative/infinite wall time; gate outside `pass`/`fail`/`indeterminate`; evidence mode outside `metadata_only`/`redacted`/`full`; a skip reason outside `missing_capability`/`unsafe_mode`/`not_applicable`/`not_recorded`/`not_offered`; an identity that is present but not `sha256:` followed by 64 lower-case hex digits. Permitted `null` remains accepted.
 
@@ -547,11 +547,15 @@ none.
 
 `/stats` also counts what runs did not check. `totals.skipped` counts rules skipped
 for any reason except `not_applicable`. A bare rule id from an agent older than skip
-reasons also counts because it gives no reason. `by_gate` counts submissions per
+reasons also counts because it gives no reason. A run that names no rule it ran or
+skipped adds nothing to `totals.skipped`; it is counted in
+`totals.coverage_not_recorded`. It was sent without a `summary`, or its profile left no
+rule to run. `by_gate` counts submissions per
 recorded gate, using `not_recorded` when a run sent none. Each `by_source` row carries
-its `skipped` count and its newest run's `gate` (`null` when that run sent none).
-The page gives skipped checks and indeterminate gates their own tiles and lists
-each beside the findings. A run with a skipped check or an undecided gate therefore
+its `skipped` and `coverage_not_recorded` counts and its newest run's `gate` (`null`
+when that run sent none). The page gives skipped checks and indeterminate gates their
+own tiles, says how many runs named no rule, and lists each beside the
+findings. A run with a skipped check, no named rule or an undecided gate therefore
 never reads as "No findings".
 
 `GET /stats` responds only while the dashboard is mounted, to a read key or a signed-in
@@ -564,10 +568,10 @@ curl -s -H "Authorization: Bearer $READ_KEY" https://collector.example.com/stats
 | Key | What it holds |
 |---|---|
 | `window` | `{limit, complete}`: the bound, `1000`, and whether every submission fitted inside it |
-| `totals` | `{submissions, sources, findings, unverified, errors, skipped}` over the window. `submissions` counts submissions and `sources` distinct sources; `findings`, `unverified` and `errors` count entries; `skipped` counts skipped rules whose reason is not `not_applicable` |
+| `totals` | `{submissions, sources, findings, unverified, errors, skipped, coverage_not_recorded}` over the window. `submissions` counts submissions and `sources` distinct sources; `findings`, `unverified` and `errors` count entries; `skipped` counts skipped rules whose reason is not `not_applicable`; `coverage_not_recorded` counts runs that named no rule they ran or skipped (`Added in Guardana Unreleased`) |
 | `by_severity` | findings per severity name |
 | `by_gate` | submissions per recorded gate, with `not_recorded` for a run that sent none |
-| `by_source` | one row per source, most findings first: `{source, findings, unverified, errors, skipped, gate, worst_severity, last_seen}`; `gate` is the newest run's |
+| `by_source` | one row per source, most findings first: `{source, findings, unverified, errors, skipped, coverage_not_recorded, gate, worst_severity, last_seen}`; `gate` is the newest run's |
 | `by_rule` | the 10 rules with the most findings, as `{rule_id, count}` |
 | `series` | up to 24 equal time buckets across the window, each `{t, findings, unverified, errors}`; empty when nothing is stored |
 
@@ -687,10 +691,11 @@ no version describes.
 **A Postgres advisory lock covers the whole run**, so two replicas starting
 together cannot both apply the same version.
 
-### Four things the runner refuses
+### Five things the runner refuses
 
 | Refused | Why |
 |---|---|
+| an installation with a migration file missing | the installation is incomplete, and a database without that change would look current; with no files at all, an empty database would. `migrate` and `status` exit `1` and `/readyz` answers `503`. Reinstall `guardana-server` |
 | a migration edited after it was applied | two databases now disagree about what version four *is*, and nothing else would ever notice. The checksum is recorded when it is applied and checked every time after. Add a new migration instead |
 | a migration numbered below the highest applied one | a rebase accident. Applying only what comes after would skip it on that database forever, while every other database has it |
 | a database holding a migration this build does not ship | it was written by a newer Guardana, and an older collector would write rows the newer schema does not describe |

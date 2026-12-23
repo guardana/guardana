@@ -17,6 +17,7 @@ from guardana.server.db.migrations import apply_pending
 from guardana.server.deployment import EnvironmentMismatchError
 from guardana.server.envelope import DeploymentIn, Submission
 from guardana.server.postgres_store import PostgresStore
+from guardana.server.stats import compute_stats
 from guardana.server.store import InMemoryStore, Store
 from guardana.server.tenancy import TenantScope, create_organization, create_project
 
@@ -169,6 +170,13 @@ def test_a_submission_with_no_summary_is_accepted(scoped: Scoped) -> None:
     store.add(scope, _submission(summary=None, findings=[], unverified=[], errors=[]))
 
     assert len(store.submissions(scope)) == 1
+
+
+def test_a_submission_with_no_summary_reads_back_as_coverage_not_recorded(scoped: Scoped) -> None:
+    store, scope = scoped
+    store.add(scope, _submission(summary=None, findings=[], unverified=[], errors=[]))
+
+    assert compute_stats(store.records(scope)).totals.coverage_not_recorded == 1
 
 
 def _persists_across_instances(url: str, scope: TenantScope) -> Callable[[], list[Submission]]:

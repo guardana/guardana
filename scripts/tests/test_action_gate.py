@@ -87,3 +87,13 @@ def test_a_verdict_without_the_report_this_scan_wrote_fails_the_step(
 ) -> None:
     """`--help` exits 0 and a failed install exits 1, and neither wrote a report."""
     assert _exit(tmp_path, scan_exit, fail_on_findings, reported="false") != 0
+
+
+def test_only_a_report_this_scan_wrote_is_uploaded() -> None:
+    action = yaml.safe_load((_ROOT / "action.yml").read_text(encoding="utf-8"))
+    steps: list[dict[str, object]] = action["runs"]["steps"]
+    (upload,) = [s for s in steps if s.get("name") == "Upload SARIF to code scanning"]
+    condition = str(upload["if"])
+
+    assert "always()" in condition
+    assert "steps.scan.outputs.reported == 'true'" in condition

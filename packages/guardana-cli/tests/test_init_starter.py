@@ -10,6 +10,7 @@ import json
 import os
 import pickletools
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -56,18 +57,40 @@ def _commands(block: str) -> list[tuple[str, list[str]]]:
 
 
 def _shell_env() -> dict[str, str]:
-    entry_point = Path(sys.executable).parent / "guardana"
+    entry_point = Path(sys.executable).parent / ("guardana.exe" if os.name == "nt" else "guardana")
     assert entry_point.is_file(), entry_point
-    return {**os.environ, "PATH": f"{entry_point.parent}{os.pathsep}{os.environ['PATH']}"}
+    env = {**os.environ, "PATH": f"{entry_point.parent}{os.pathsep}{os.environ['PATH']}"}
+    if os.name == "nt":
+        # The Windows job runs the README in PowerShell; keep the CLI's pipe output UTF-8.
+        env["PYTHONUTF8"] = "1"
+    return env
+
+
+def _shell(command: str) -> list[str]:
+    """The native shell that runs the generated README commands."""
+    if os.name == "nt":
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        assert shell is not None, "PowerShell is required on Windows"
+        # Preserve native exit codes while making cmdlet failures fatal.
+        script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "$PSNativeCommandUseErrorActionPreference = $false\n"
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+            f"{command}\n"
+            "exit $LASTEXITCODE"
+        )
+        return [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]
+    return ["/bin/sh", "-c", command]
 
 
 def _run(command: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 — a README line this test generated, in a temporary directory
-        ["/bin/sh", "-c", command],
+        _shell(command),
         cwd=cwd,
         env=_shell_env(),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=120,
         check=False,
     )
@@ -91,7 +114,7 @@ def test_every_readme_command_runs_as_written_with_the_exit_code_and_output_it_s
 ) -> None:
     starter = tmp_path / "starter"
     written = _write_starter(starter)
-    blocks = _FENCE.findall(written["README.md"].decode("utf-8"))
+    blocks = _FENCE.findall(written["README.md"].decode("utf-8").replace("\r\n", "\n"))
     edits = [body for lang, body in blocks if lang == "yaml"]
     assert len(edits) == 2, blocks
 
@@ -154,6 +177,14 @@ def test_every_readme_command_runs_as_written_with_the_exit_code_and_output_it_s
     assert {rel: tree_before_edit[rel] for rel in untouched} == untouched
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe is only available on Windows")
+@pytest.mark.parametrize("exit_code", [2, 3, 4, 5])
+def test_the_windows_shell_preserves_a_native_exit_code(tmp_path: Path, exit_code: int) -> None:
+    run = _run(f"cmd /c exit {exit_code}", tmp_path)
+
+    assert run.returncode == exit_code
+
+
 def test_the_planted_pickle_calls_print_and_nothing_else(tmp_path: Path) -> None:
     written = _write_starter(tmp_path / "starter")
 
@@ -201,7 +232,7 @@ def test_a_path_and_the_starter_together_are_refused_and_write_nothing(tmp_path:
 
 
 def test_the_starter_refuses_a_directory_that_is_not_empty(tmp_path: Path) -> None:
-    (tmp_path / "notes.txt").write_text("mine\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_bytes(b"mine\n")
 
     result = runner.invoke(app, ["init", "--starter", str(tmp_path)])
 

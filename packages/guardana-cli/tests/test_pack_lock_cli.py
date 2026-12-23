@@ -13,16 +13,19 @@ So these tests write a lock from the live registry and read the file.
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
+from _fake_distribution import MARKING_MODULE, FakeModule, FakeSite
 from _yaml_input_cases import DEEPLY_NESTED
 from guardana.cli import pack as pack_command
 from guardana.cli.exit_codes import ExitCode
 from guardana.cli.main import app
-from guardana.core.pack import PackDiscovery, discover_packs
+from guardana.core.entrypoints import EVALUATOR_GROUP, RULE_GROUP
+from guardana.core.pack import MANIFEST_NAME, PackDiscovery, discover_packs
 from guardana.core.pack.lock import LOCK_SCHEMA_VERSION
 from guardana.core.pack.model import EXTENSION_API_VERSION, ApiRange, PackManifest
 from guardana.core.plugins import PluginTrust
@@ -431,3 +434,94 @@ def test_a_lock_whose_write_fails_part_way_leaves_the_earlier_lock_as_it_was(
     assert f"error: could not write the lock to {path}: " in " ".join(result.stderr.split())
     assert path.read_bytes() == before
     assert list(folder.iterdir()) == [path]
+
+
+_ACME = "acme-rules"
+_ADMIT_ACME = ["--plugins", "allowlist", "--allow-plugin", _ACME]
+_NOT_A_MAPPING = "- not\n- a mapping\n"
+
+
+@pytest.fixture
+def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeSite]:
+    (tmp_path / "site").mkdir()
+    fake = FakeSite(tmp_path / "site", monkeypatch)
+    yield fake
+    fake.forget_imports()
+
+
+_ACME_EVALUATOR = """\
+from guardana.core.evaluator import Evaluator, Verdict
+
+
+class _Judge(Evaluator):
+    id = "acme.judge"
+
+    def evaluate(self, exchange, expectation):
+        return Verdict("inconclusive", 0.0, "a fixture grades nothing", self.id)
+
+
+def provide():
+    return [_Judge()]
+"""
+
+
+def _install_acme(site: FakeSite) -> FakeModule:
+    """Install `acme-rules` with a readable manifest declaring its one evaluator."""
+    package = site.module(MARKING_MODULE, package=True)
+    (package.directory / MANIFEST_NAME).write_text(
+        'schema_version: 2\nname: acme-rules\nextension_api: ">=2,<3"\n'
+        "provides:\n  evaluators: [acme.judge]\n",
+        encoding="utf-8",
+    )
+    evaluator = site.module(_ACME_EVALUATOR)
+    site.distribution(
+        _ACME,
+        (RULE_GROUP, "acme-rules", package.name),
+        (EVALUATOR_GROUP, "judge", evaluator.name),
+    )
+    return package
+
+
+def test_an_installed_pack_with_a_readable_manifest_locks(site: FakeSite, tmp_path: Path) -> None:
+    _install_acme(site)
+    path = tmp_path / "guardana-lock.yaml"
+
+    result = runner.invoke(app, ["pack", "lock", str(path), *_ADMIT_ACME])
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert any(p["name"] == "acme-rules" for p in yaml.safe_load(path.read_text())["packs"])
+
+
+def test_an_installed_manifest_that_is_not_a_mapping_is_a_usage_error_not_a_crash(
+    site: FakeSite, tmp_path: Path
+) -> None:
+    """The manifest belongs to the pack's author, so a broken one is invalid input."""
+    package = _install_acme(site)
+    (package.directory / MANIFEST_NAME).write_text(_NOT_A_MAPPING, encoding="utf-8")
+    path = tmp_path / "guardana-lock.yaml"
+
+    result = runner.invoke(app, ["pack", "lock", str(path), *_ADMIT_ACME])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert str(package.directory / MANIFEST_NAME) in result.stderr
+    assert "must be a mapping" in result.stderr
+    assert "internal error" not in result.output
+    assert not path.exists()
+
+
+def test_a_check_against_a_manifest_that_is_not_a_mapping_is_a_usage_error_not_a_crash(
+    site: FakeSite, tmp_path: Path
+) -> None:
+    package = _install_acme(site)
+    path = tmp_path / "guardana-lock.yaml"
+    written = runner.invoke(app, ["pack", "lock", str(path), *_ADMIT_ACME])
+    assert written.exit_code == ExitCode.OK, written.output
+    (package.directory / MANIFEST_NAME).write_text(_NOT_A_MAPPING, encoding="utf-8")
+
+    result = runner.invoke(app, ["pack", "lock", str(path), "--check", *_ADMIT_ACME])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert str(package.directory / MANIFEST_NAME) in result.stderr
+    assert "must be a mapping" in result.stderr
+    assert "internal error" not in result.output
+    assert "match" not in result.stdout

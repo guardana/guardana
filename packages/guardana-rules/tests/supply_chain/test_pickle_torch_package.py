@@ -792,7 +792,6 @@ def test_a_link_in_an_archive_holding_no_package_is_not_reported(
     assert details == []
 
 
-_UNSCANNED = "Unscanned model file"
 _IMPORTS_SYSTEM = b"cos\nsystem\n(S'id'\ntR."
 _EXTERNS = b"collections\ntorch._utils\n"
 

@@ -106,14 +106,18 @@ run:
 
 ```bash
 docker run --rm -v "$PWD:/work:ro" ghcr.io/guardana/guardana:1.7 \
-  scan /work --format junit > guardana-junit.xml
+  scan /work --format junit > "${TMPDIR:-/tmp}/guardana-junit.xml"
 ```
 
 The redirect is deliberate: the file is written by your shell, with your user's
 ownership, so the workspace can be mounted read-only and the image's non-root
-user never writes into a directory your CI owns. Publish `guardana-junit.xml` as
+user never writes into a directory your CI owns. It goes outside the scanned
+directory, because your shell creates it before the scan starts and an otherwise
+empty checkout would then exit `0` instead of `2`. Publish `guardana-junit.xml` as
 the job's test report — GitLab, Jenkins and Azure all read JUnit natively — and
-let the exit code fail the build.
+let the exit code fail the build. GitLab and Jenkins only collect reports from the
+workspace: move the file there in a later step that runs even when the scan fails,
+so the scan's exit code still decides the job.
 
 GitLab can include the job rather than copy it:
 
