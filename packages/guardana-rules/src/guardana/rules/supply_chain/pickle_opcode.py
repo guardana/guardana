@@ -475,8 +475,12 @@ _PT2_PICKLED_OBJECTS = ("custom_obj_", "opaque_obj_")
 _FOREIGN_CODE = ("data/aotinductor/", "data/executorch/", "data/mtia")
 """Where, below the first directory of any zip, torch finds shared objects, C++ sources or
 programs for another runtime; its loaders check neither the archive's name nor its format."""
-_PT2_LEGACY_TEXT = frozenset({"version", "serialized_exported_program.json"})
+_PT2_LEGACY_GRAPH = "serialized_exported_program.json"
+_PT2_LEGACY_TEXT = frozenset({"version", _PT2_LEGACY_GRAPH})
 _PT2_LEGACY_EXTRA = "extra_files"
+_PT2_EXPRESSION = re.compile(rb"expr_str|\\u00(?:5[fF]|65|7[02348])")
+"""The key of a symbolic expression in a graph's JSON, or one of its characters escaped, which a
+JSON writer leaves as they are."""
 _TORCH_LOADED_SUFFIX = ".pt"
 _JSON_SUFFIX = ".json"
 _MEMBER_MAX_BYTES = 64 * 1024 * 1024
@@ -2920,6 +2924,19 @@ def _pt2_roots(archive: zipfile.ZipFile, members: Iterable[zipfile.ZipInfo]) -> 
     return frozenset(roots)
 
 
+def _may_be_torch_export(members: Iterable[zipfile.ZipInfo]) -> bool:
+    """Whether a member has the name of the record or the graph a `torch.export` archive holds.
+
+    The name alone decides, in any case and whatever the record says, for an archive whose own
+    name does not say what it is.
+    """
+    return any(
+        folded(name) == _PT2_LEGACY_GRAPH or folded(name).partition("/")[2] == _PT2_ARCHIVE_RECORD
+        for info in members
+        for name in _restored_names(info)
+    )
+
+
 def _payload_config_directory(name: str, roots: frozenset[str]) -> str | None:
     """Return the payload directory, with its root, a member named as a payload config is in.
 
@@ -3165,12 +3182,14 @@ def _pt2_layout(
     return _Pt2Layout(roots, frozenset(pickled), frozenset(raw))
 
 
-def _torch_unpickled(
+def _torch_unpickled(  # noqa: PLR0913 — the archive, its members and what was paid
     report: "_FileReport",
     handle: IO[bytes],
     archive: zipfile.ZipFile,
     members: list[zipfile.ZipInfo],
     chosen: list[zipfile.ZipInfo],
+    *,
+    paid: set[int],
 ) -> list[zipfile.ZipInfo]:
     """Return the `chosen` members torch may unpickle under any of their names.
 
@@ -3190,12 +3209,15 @@ def _torch_unpickled(
             f"pt2 archive holds code compiled for another runtime ({foreign}); not scanned"
         )
     if report.suffix != _PT2_SUFFIX:
+        if _may_be_torch_export(members):
+            _report_unchecked_graph(report, handle, archive, members, paid=paid)
         return [
             info
             for info in chosen
             if not all(_runs_elsewhere(name) for name in _restored_names(info))
         ]
     layout = _pt2_layout(report, handle, archive, members)
+    _report_unchecked_graph(report, handle, archive, members, paid=paid, laid_out=layout.roots)
     return [
         info
         for info in chosen
@@ -3203,16 +3225,63 @@ def _torch_unpickled(
     ]
 
 
+def _report_unchecked_graph(  # noqa: PLR0913 — the archive, its members and what was paid
+    report: "_FileReport",
+    handle: IO[bytes],
+    archive: zipfile.ZipFile,
+    members: list[zipfile.ZipInfo],
+    *,
+    paid: set[int],
+    laid_out: frozenset[str] = frozenset(),
+) -> None:
+    """Report a `torch.export` archive whose JSON may hold a symbolic expression.
+
+    Nothing here checks what such an expression says, so the file is not cleared. Every member
+    named as JSON in any case is searched, with the NULs of a wider encoding dropped, up to a
+    bound for the archive. `laid_out` holds the roots whose unreadable payload configs
+    `_pt2_layout` reported.
+    """
+    left = _MAX_PICKLE_BYTES
+    for info in members:
+        names = _restored_names(info)
+        if not any(folded(name).endswith(_JSON_SUFFIX) for name in names):
+            continue
+        left -= min(info.file_size, _MEMBER_MAX_BYTES + 1)
+        if left < 0:
+            report.unscanned(
+                f"pt2 archive holds more than {_MAX_PICKLE_BYTES} bytes of JSON; "
+                f"{info.orig_filename} and the JSON after it not scanned"
+            )
+            return
+        if not _paid_for(report, info, paid):
+            return
+        data = _config_bytes(handle, archive, info)
+        if data is None:
+            report.charge(DECODE_OVERRUN_BYTES)
+            if all(_payload_config_directory(name, laid_out) is None for name in names):
+                report.unscanned(f"pt2 graph cannot be read ({info.orig_filename}); not scanned")
+                return
+        elif _PT2_EXPRESSION.search(data.replace(b"\x00", b"")):
+            report.unscanned(
+                f"pt2 graph holds symbolic expressions, which are not checked "
+                f"({info.orig_filename}); not scanned"
+            )
+            return
+
+
 def _paid_for(report: "_FileReport", info: zipfile.ZipInfo, paid: set[int]) -> bool:
     """Pay for a compressed zip member before its first decoding; False when it cannot be.
 
-    A member the walk inflated, whose offset is in `paid`, is paid for already; any other
-    costs its declared size, which no later decoding of it passes.
+    A member whose offset is in `paid` is paid for already; any other costs its declared size,
+    which no later decoding of it passes, and is added to `paid`.
     """
     if info.compress_type == zipfile.ZIP_STORED or info.header_offset in paid:
         return True
     cost = min(info.file_size, _MEMBER_MAX_BYTES + 1)
-    return report.afford(cost, f"{info.orig_filename} and the members after it")
+    if not report.afford(cost, f"{info.orig_filename} and the members after it"):
+        return False
+    paid.add(info.header_offset)
+    return True
 
 
 def _buffered(raw: BinaryIO) -> BinaryIO:
@@ -4550,7 +4619,7 @@ class PickleOpcodeRule(ArtifactRule):
                 every_member=every_member,
                 restored=walked,
             )
-            chosen = _torch_unpickled(report, handle, archive, apart, chosen)
+            chosen = _torch_unpickled(report, handle, archive, apart, chosen, paid=paid)
             _report_unpeeked(report, unpeeked, "zip")
             for name in linked:
                 report.unscanned(
