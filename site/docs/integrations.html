@@ -352,13 +352,17 @@ these&quot; is not &quot;nothing got worse&quot;. See <a href="usage-diff.html">
 copied. The shortest form, which is also what the Jenkins and Azure templates
 run:</p>
 <pre><code class="language-bash">docker run --rm -v &quot;$PWD:/work:ro&quot; ghcr.io/guardana/guardana:1.7 \
-  scan /work --format junit &gt; guardana-junit.xml
+  scan /work --format junit &gt; &quot;${TMPDIR:-/tmp}/guardana-junit.xml&quot;
 </code></pre>
 <p>The redirect is deliberate: the file is written by your shell, with your user's
 ownership, so the workspace can be mounted read-only and the image's non-root
-user never writes into a directory your CI owns. Publish <code>guardana-junit.xml</code> as
+user never writes into a directory your CI owns. It goes outside the scanned
+directory, because your shell creates it before the scan starts and an otherwise
+empty checkout would then exit <code>0</code> instead of <code>2</code>. Publish <code>guardana-junit.xml</code> as
 the job's test report — GitLab, Jenkins and Azure all read JUnit natively — and
-let the exit code fail the build.</p>
+let the exit code fail the build. GitLab and Jenkins only collect reports from the
+workspace: move the file there in a later step that runs even when the scan fails,
+so the scan's exit code still decides the job.</p>
 <p>GitLab can include the job rather than copy it:</p>
 <pre><code class="language-yaml">include:
   - remote: &quot;https://raw.githubusercontent.com/guardana/guardana/v1.7/deploy/ci/gitlab-ci.yml&quot;

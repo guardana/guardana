@@ -18,7 +18,7 @@ GitHub Actions has a first-class action instead — see
 
 ```bash
 docker run --rm -v "$PWD:/work:ro" ghcr.io/guardana/guardana:1.7 \
-  scan /work --format junit > guardana-junit.xml
+  scan /work --format junit > "${TMPDIR:-/tmp}/guardana-junit.xml"
 ```
 
 That is the whole thing. The exit code is the gate, the JUnit file is what your
@@ -30,6 +30,16 @@ never has to write into a workspace your CI owns. Writing with `--output` inside
 the container is the other option, and then the file belongs to uid 10001 —
 fine when the shell also runs in the container (GitLab, Jenkins), a permission
 error when it does not.
+
+Keep a redirected report outside the directory you scan. Your shell creates the
+file before the scan starts, so in a checkout that holds nothing else the scan
+counts the report as a file it examined and exits `0`; an empty directory exits
+`2`. If your CI only reads reports from the workspace, move the file there in a
+later step that runs even when the scan fails, so the scan's exit code still
+decides the job. Jobs that share a host need a file name each. `--output` creates
+the file after the scan, and exits `3` while a SARIF, JUnit or text report from an
+earlier run is still in the scanned directory: remove that one first, as the
+[`Jenkinsfile`](Jenkinsfile) does.
 
 Three more details decide whether a pipeline built on this is honest:
 

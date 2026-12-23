@@ -174,7 +174,7 @@ scanner cannot read, an array whose state or items it cannot read (state given a
 call), state applied to what a call returns or to what a persistent id hands back when its kind
 is neither text nor what an import made (`torch` decodes a byte string, and a one-item
 text array equals its text) or it names a `torch.package` call, a call of what a call returns, a read of an
-out-of-band buffer with `NEXT_BUFFER` (pickle protocol 5, whose bytes are not in the file), a sparse tensor,
+out-of-band buffer with `NEXT_BUFFER` (pickle protocol 5, whose bytes are not in the file), a non-COO sparse tensor or a COO tensor whose storage, shape, state or index order the scanner cannot verify within its read budget (a supported COO tensor in a plain `torch.save` zip is checked against its storage records instead),
 a `torch._tensor._rebuild_from_type_v2` call whose arguments it cannot read, a
 `numpy.ndarray` call with unread arguments, an unread dtype, an offset other than 0 or
 strides over a buffer, or a buffer other than a byte string or `None`, a `_frombuffer` call
@@ -214,6 +214,7 @@ With no switch over it, a scan holding one such file is `indeterminate` (exit `2
 every preset, `ci` included, unless a finding fails it. The dependency, model-config and
 model-card rules likewise report a file they could not read whole, including at the
 16 MiB read bound, as an `unexamined_component` shortfall (`indeterminate`, exit `2`).
+The hidden-instruction rule reports an agent rule file or Markdown file cut at the 16 MiB read bound the same way.
 The secret scan and MCP tool-manifest scan read every text/JSON file, data files included,
 and report one they could not read whole at that bound as unverified; that result leaves
 the run `indeterminate` (exit `2`) only under `fail_on_inconclusive: true`. Every cell a notebook reader runs is
@@ -473,11 +474,7 @@ reports the archive as unscanned (exit `2`). Under names judged by content other
 names, nested archives and zstd streams are coverage shortfalls (exit `2`), and so are nested
 archives under model names, unreadable judged `zip` members and sparse `tar` members the rule
 tries to read. Exclude such an archive with `rules.paths_exclude` (the target's
-`.guardanaignore` cannot exclude an archive) or scan the directory it unpacks to. Under archive
-names (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`, `.txz`,
-`.tar.zst`, `.tar.zstd` and `.tzst`), a nested archive is never opened, so a pickle inside it is
-not read and the scan can exit `0` without reporting the gap; scan the directory the archive
-unpacks to instead.
+`.guardanaignore` cannot exclude an archive) or scan the directory it unpacks to. `pickle_opcode` opens a zip or tar one level down under archive names (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar.zstd` and `.tzst`) or when the member's first bytes identify a zip or tar, and reads it as it reads a file of that name on disk. Deeper nesting, suffixless archive blobs and unreadable nested archives are coverage shortfalls (exit `2`).
 
 The rule checks the targets that archive readers and extraction tools open under the link's name.
 It resolves tar links and linked directories once per walk per archive. It reads compressed tars
@@ -510,6 +507,7 @@ content.
 
 If the pickle opcode bound is reached inside a member, the rule keeps listing the remaining
 headers for checks that use the full member list. It skips the remaining member data.
+All archives nested in one file share a decompression allowance of 32 bytes per byte of the file on disk or 64 MiB, whichever is greater. Each decompressed byte counts once, and the outer archive and all nested archives share the member limit (100,000), entry count and first-byte peeks.
 At most 32 bytes
 are decompressed for each byte of the file, and at least 64 MiB; a compressed tar past that
 bound, damaged or cut before its end, or with a header `tarfile` stops listing at before the

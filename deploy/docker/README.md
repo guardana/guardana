@@ -46,6 +46,9 @@ docker run --rm -v "$PWD:/work" ghcr.io/guardana/guardana:1.7 \
   scan /work --format sarif --output /work/guardana.sarif
 ```
 
+Remove that file before the next scan of the same directory. A scan exits `3`
+rather than write over a SARIF, JUnit or text report it has just read.
+
 The file is written as uid 10001. On a host where that matters, add
 `--user "$(id -u):$(id -g)"` — the image does not care which uid it runs as, it
 only refuses to run as root by default.

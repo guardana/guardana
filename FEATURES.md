@@ -118,6 +118,8 @@ safetensors, ONNX, Keras, `torch.export` archives, pickle-based checkpoints and 
 chat templates, dependency manifests, and agent rule files. Coverage includes:
 
 - unsafe deserialization and dynamic code execution;
+- out-of-range sparse COO tensor indices in PyTorch zip checkpoints;
+- pickles one level down in nested zip and tar archives;
 - model and dependency provenance risks;
 - malicious or vulnerable AI/ML dependencies;
 - chat-template and hidden-instruction payloads;
@@ -264,7 +266,7 @@ The extension API is stable under [`docs/compatibility.md`](docs/compatibility.m
 - run and finding history, lifecycle states, expiring waivers, and audit events;
 - a retried run stored once, and a retry under the same run id with different content refused with `409` naming the run; a retry the collector could not compare is accepted and the CLI warns, naming the run;
 - retention and deletion commands, backup/restore checks, health, and readiness;
-- a read-only dashboard authenticated with a read-scoped session, which shows skipped checks and indeterminate gates next to the findings and lists sources whose submissions all fall outside the stats window.
+- a read-only dashboard authenticated with a read-scoped session, which shows skipped checks, runs that named no rule and indeterminate gates next to the findings and lists sources whose submissions all fall outside the stats window.
 
 The collector is optional. Local and CI verification do not depend on it. It does
 not yet provide quality-assessment trends, human SSO/RBAC or a supported

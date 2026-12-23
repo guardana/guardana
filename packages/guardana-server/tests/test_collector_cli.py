@@ -6,6 +6,7 @@ whose exit status means nothing. `0` did what was asked, `1` the database said n
 """
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -59,6 +60,25 @@ def test_migrating_a_current_database_says_so_and_succeeds(
 
     assert main(["migrate"]) == EXIT_OK
     assert "already current" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["migrate", "status"])
+def test_a_build_without_migrations_never_calls_a_database_current(
+    command: str,
+    database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "sql").mkdir()
+    monkeypatch.setattr("guardana.server.db.migrations.files", lambda _package: tmp_path)
+    monkeypatch.setenv("GUARDANA_DATABASE_URL", database_url)
+
+    assert main([command]) == EXIT_FAILED
+
+    printed = capsys.readouterr()
+    assert "does not ship migration" in printed.err
+    assert "current" not in printed.out
 
 
 def test_status_reports_pending_before_and_applied_after(

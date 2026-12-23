@@ -792,7 +792,6 @@ def test_a_link_in_an_archive_holding_no_package_is_not_reported(
     assert details == []
 
 
-_UNSCANNED = "Unscanned model file"
 _IMPORTS_SYSTEM = b"cos\nsystem\n(S'id'\ntR."
 _EXTERNS = b"collections\ntorch._utils\n"
 
@@ -826,15 +825,15 @@ def test_a_package_under_a_name_the_rule_does_not_read_is_left_alone(tmp_path: P
     ],
     ids=["zip", "tar"],
 )
-def test_a_package_inside_an_archive_is_not_cleared(
+def test_a_package_inside_an_archive_is_read_one_level_down(
     tmp_path: Path, name: str, content: bytes
 ) -> None:
     (tmp_path / name).write_bytes(content)
 
     findings = list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), RuleContext()))
 
-    assert [f.evidence.summary for f in findings if f.title == _UNSCANNED] == [
-        f"{name.rsplit('.', 1)[1]} member is a nested archive (release/model.package); not scanned"
+    assert [f.evidence.detail for f in findings] == [
+        f"pkg/__init__.py {_RUNS} in {name}::release/model.package \u25b8 top/pkg/__init__.py"
     ]
 
 

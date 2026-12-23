@@ -68,8 +68,9 @@ curl -fsS http://127.0.0.1:8000/readyz
 ```
 
 They are separate on purpose. `/healthz` is liveness. `/readyz` is the one that
-fails while a migration is pending or the database is unreachable — point an
-orchestrator's readiness probe at it, and alert on it rather than on `/healthz`.
+fails while a migration is pending, the database is unreachable or the installation
+lacks a migration file — point an orchestrator's readiness probe at it, and alert on
+it rather than on `/healthz`.
 
 ## Put TLS in front of it
 
@@ -132,8 +133,8 @@ written by a newer build. The new image starts only after migration. Send traffi
 goes wrong is built into the migration runner: every migration ships a rollback,
 each runs in its own committed transaction under an advisory lock, and the runner
 **refuses** a migration edited after it was applied, one numbered below the
-highest applied, or a database written by a newer build than the one you are
-running. A running collector pointed at a database from a newer build stays
+highest applied, a database written by a newer build than the one you are
+running, or an installation with a migration file missing. A running collector pointed at a database from a newer build stays
 up and answers `/readyz` with `503`. That readiness response keeps traffic away:
 use it to route traffic at the proxy or orchestrator. Keep the collector stopped until
 the image and schema match.

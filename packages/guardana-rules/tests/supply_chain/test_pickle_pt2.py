@@ -331,15 +331,21 @@ def test_the_older_layout_reads_its_pickles_and_not_its_records(
     assert ctx.examined_paths() == {str(tmp_path / "model.pt2")}
 
 
-def test_a_pt2_archive_holding_a_torch_save_zip_is_reported_unread(tmp_path: Path) -> None:
-    nested = _zip({"model/data.pkl": _CLEAN, "model/version": b"3"})
+@pytest.mark.parametrize(
+    ("data_pkl", "expected"), [(_SYSTEM, GateOutcome.FAIL), (_CLEAN, GateOutcome.PASS)]
+)
+def test_a_pt2_archive_holding_a_torch_save_zip_reads_it_one_level_down(
+    tmp_path: Path, data_pkl: bytes, expected: GateOutcome
+) -> None:
+    nested = _zip({"model/data.pkl": data_pkl, "model/version": b"3"})
     (tmp_path / "model.pt2").write_bytes(_archive({"model/data/sample_inputs/model.pt": nested}))
 
-    findings, _ = _scan(tmp_path)
+    findings, ctx = _scan(tmp_path)
 
-    assert "CRITICAL" not in [severity for severity, _ in findings]
-    assert any(summary.startswith("zip member is a nested archive") for _, summary in findings)
-    assert _gate(tmp_path) is GateOutcome.INDETERMINATE
+    assert len(_criticals(findings)) == (expected is GateOutcome.FAIL)
+    assert [summary for severity, summary in findings if severity != "CRITICAL"] == []
+    assert ctx.examined_paths() == {str(tmp_path / "model.pt2")}
+    assert _gate(tmp_path) is expected
 
 
 def test_a_directory_whose_format_record_is_not_pt2_is_read_member_by_member(

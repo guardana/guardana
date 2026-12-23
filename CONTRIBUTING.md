@@ -14,7 +14,7 @@ cd guardana
 uv sync            # installs the workspace + dev dependencies
 
 # hooks: fast checks on commit, the full gate on push, commit-message linting
-uv run pre-commit install --install-hooks --hook-type commit-msg --hook-type pre-push
+uv run pre-commit install --install-hooks --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
 ```
 
 `uv sync` resolves all five packages (`guardana-core`, `guardana-rules`,

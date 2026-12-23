@@ -20,6 +20,7 @@ import os
 import struct
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import IO, Protocol
 
@@ -68,6 +69,8 @@ _UNSET32 = 0xFFFFFFFF
 _ENTRIES_HERE, _ENTRIES, _SIZE, _OFFSET = 3, 4, 5, 6
 _ENTRIES_HERE64, _ENTRIES64, _SIZE64, _OFFSET64 = 6, 7, 8, 9
 _CHUNK_BYTES = 64 * 1024
+DECODE_OVERRUN_BYTES = _CHUNK_BYTES
+"""How many bytes past a member's declared size `decoded_disagreement` may decode."""
 
 
 def _read_at(handle: IO[bytes], offset: int, size: int) -> bytes:
@@ -387,6 +390,12 @@ def _local_header(handle: IO[bytes], info: zipfile.ZipInfo) -> _LocalHeader | No
     )
 
 
+def data_start(handle: IO[bytes], info: zipfile.ZipInfo) -> int | None:
+    """Return where a member's data begins, past its local header; None when there is none."""
+    local = _local_header(handle, info)
+    return None if local is None else local.data_start
+
+
 def member_disagreement(handle: IO[bytes], info: zipfile.ZipInfo) -> str | None:
     """Return how zip readers could read a member's bytes differently; None when they agree.
 
@@ -518,7 +527,12 @@ class _WalkBudget:
 
 
 def unpacking_disagreement(  # noqa: PLR0911 — one return per disagreement named
-    handle: IO[bytes], members: list[zipfile.ZipInfo], directory_start: int, *, inflate_limit: int
+    handle: IO[bytes],
+    members: list[zipfile.ZipInfo],
+    directory_start: int,
+    *,
+    inflate_limit: int,
+    inflated: Callable[[zipfile.ZipInfo, int, bool], None] | None = None,
 ) -> str | None:
     """Return how a tool walking the zip could unpack what its directory lists otherwise, or not.
 
@@ -530,7 +544,8 @@ def unpacking_disagreement(  # noqa: PLR0911 — one return per disagreement nam
     then looks ahead for the next local header signature. So every local header must agree
     with its directory entry, every member's data must end where that entry says, and no
     byte between the members may hold a local header signature. Inflating is bounded by
-    `inflate_limit` bytes.
+    `inflate_limit` bytes. `inflated`, when given, is told how many bytes each member's data
+    inflated to and whether the walk went on past it, the budget not having stopped it there.
     """
     budget = _WalkBudget(inflated=inflate_limit, signatures=ARCHIVE_MAX_ENTRIES)
     position = reach = 0
@@ -550,7 +565,13 @@ def unpacking_disagreement(  # noqa: PLR0911 — one return per disagreement nam
             if disagreement is not None:
                 return f"member {name} {disagreement}"
             position = local.data_start + info.compress_size
-            ending = _end_disagreement(handle, info, local, budget)
+            before, passed = budget.inflated, False
+            try:
+                ending = _end_disagreement(handle, info, local, budget)
+                passed = True
+            finally:
+                if inflated is not None and budget.inflated != before:
+                    inflated(info, before - budget.inflated, passed)
             if ending is not None:
                 return f"member {name} {ending}"
             reach = position + _descriptor_reach(handle, local, position)
@@ -714,9 +735,13 @@ def _deflate_end_disagreement(
             if not chunk:
                 break
             remaining -= len(chunk)
-            while chunk and not inflater.eof:
-                decoded.add(inflater.decompress(chunk, _CHUNK_BYTES), budget)
+            while not inflater.eof:
+                data = inflater.decompress(chunk, _CHUNK_BYTES)
+                decoded.add(data, budget)
                 chunk = inflater.unconsumed_tail
+                # A full piece can leave more output waiting after the last input byte is taken.
+                if not chunk and len(data) < _CHUNK_BYTES:
+                    break
     except zlib.error:
         return "has a deflate stream that does not decode"
     if not inflater.eof:

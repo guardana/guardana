@@ -257,6 +257,7 @@ def main(argv: list[str]) -> None:
     _check_surface(version)
     _check_pre_1_statement(version)
     _check_reference_pack()
+    _check_atlas_pin()
     _gate()
     if not dry_run:
         # Everything the release writes lands on its own branch, so a stop part-way leaves
@@ -451,6 +452,25 @@ def _pack_version(pyproject: str, where: str) -> str:
     if match is None:
         _fail(f"could not read the reference pack's version from {where}")
     return match.group("v")
+
+
+def _check_atlas_pin() -> None:
+    """Warn, never stop, when the pinned ATLAS file is stale or could not be checked.
+
+    An out-of-date pin is a catalogue update to schedule, not a defect in the release.
+    """
+    checked = subprocess.run(
+        ["uv", "run", "python", "scripts/check_atlas_pin.py"],  # noqa: S607
+        cwd=_ROOT,
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if checked.returncode == 0:
+        print("  ATLAS pin current")
+        return
+    for line in (checked.stdout + checked.stderr).splitlines() or ["no output"]:
+        print(f"  warning: ATLAS pin: {line}")
 
 
 def _check_reference_pack() -> None:

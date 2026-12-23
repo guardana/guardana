@@ -7,7 +7,9 @@ empty-database test cannot make — a forward migration that loses the rows the
 database already had.
 """
 
+import re
 import threading
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -52,6 +54,36 @@ def test_every_shipped_migration_has_a_rollback() -> None:
     assert migrations
     for migration in migrations:
         assert migration.down.strip(), f"{migration.version} ships no down file"
+
+
+@pytest.mark.parametrize(
+    ("shipped", "missing"),
+    [
+        ([], "[1]"),
+        (["0001_a.up.sql", "0001_a.down.sql", "0003_c.up.sql", "0003_c.down.sql"], "[2]"),
+        (["0001_a.up.sql", "0001_a.down.sql", "0002_b.down.sql"], "[2]"),
+    ],
+    ids=["no files", "a gap", "only the rollback of the last one"],
+)
+def test_an_incomplete_migration_set_is_refused(
+    shipped: list[str], missing: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "sql").mkdir()
+    for name in shipped:
+        (tmp_path / "sql" / name).write_text("select 1;", encoding="utf-8")
+    monkeypatch.setattr("guardana.server.db.migrations.files", lambda _package: tmp_path)
+
+    with pytest.raises(MigrationError, match=re.escape(f"does not ship migration(s) {missing}")):
+        load_migrations()
+
+
+def test_an_installation_without_the_migration_directory_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("guardana.server.db.migrations.files", lambda _package: tmp_path)
+
+    with pytest.raises(MigrationError, match="does not ship migration"):
+        load_migrations()
 
 
 def test_versions_are_contiguous_from_one() -> None:

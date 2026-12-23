@@ -100,6 +100,37 @@ def test_every_template_produces_the_report_it_publishes(template: Path) -> None
     )
 
 
+def test_azure_writes_the_report_outside_the_directory_it_scans() -> None:
+    """The shell creates the report before the scan, so an empty checkout would hold one file."""
+    document = yaml.safe_load(_AZURE.read_text(encoding="utf-8"))
+    scan, publish, keep = (step for step in document["steps"] if "checkout" not in step)
+
+    report = scan["script"].rsplit("> ", 1)[1].strip().strip('"')
+
+    assert report == "$(Agent.TempDirectory)/guardana-junit.xml"
+    assert publish["inputs"]["searchFolder"] == "$(Agent.TempDirectory)"
+    assert keep["publish"] == report
+
+
+def test_jenkins_removes_the_last_report_before_it_scans() -> None:
+    """The workspace outlives a build, and a scan refuses to write over a file it scanned."""
+    body = _instructions(_JENKINS)
+
+    assert body.index("rm -f guardana-junit.xml") < body.index("guardana scan")
+
+
+@pytest.mark.parametrize("page", [_CI / "README.md", _REPO / "docs" / "integrations.md"])
+def test_the_container_example_redirects_outside_the_directory_it_scans(page: Path) -> None:
+    redirects = [
+        line.rsplit("> ", 1)[1].strip('"')
+        for line in page.read_text(encoding="utf-8").splitlines()
+        if "scan /work" in line and "> " in line
+    ]
+
+    assert redirects, f"{page.name} no longer shows the redirect"
+    assert all(target.startswith("${TMPDIR:-/tmp}/") for target in redirects), redirects
+
+
 def test_no_template_puts_a_credential_on_the_command_line() -> None:
     """A key in a command line lands in shell history and in most CI logs."""
     for template in _TEMPLATES:

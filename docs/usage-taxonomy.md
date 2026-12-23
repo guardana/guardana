@@ -100,7 +100,7 @@ When a catalogue records its upstream file, `guardana taxonomy` lists
 identifies the publisher's data format while the release identifies the published content.
 The upstream SHA-256 identifies the publisher's file bytes and can be checked against the
 downloaded file, while the `digest` pinned in `run.coverage.taxonomies` identifies the parsed
-catalogue content used for mapping, excluding comments and formatting. In
+catalogue content used for mapping, excluding comments and formatting. This digest covers the `upstream` record, so a saved run records which upstream file its catalogue names. Maintainers check the pin with `scripts/check_atlas_pin.py`, and scans run without contacting the publisher. In
 `guardana taxonomy --format json`, each catalogue has an `upstream` field and each entry has a
 `withdrawn` field, which also appears when explaining a single reference. Both fields are
 `Added in Guardana 1.6.0`.
