@@ -735,9 +735,13 @@ def _deflate_end_disagreement(
             if not chunk:
                 break
             remaining -= len(chunk)
-            while chunk and not inflater.eof:
-                decoded.add(inflater.decompress(chunk, _CHUNK_BYTES), budget)
+            while not inflater.eof:
+                data = inflater.decompress(chunk, _CHUNK_BYTES)
+                decoded.add(data, budget)
                 chunk = inflater.unconsumed_tail
+                # A full piece can leave more output waiting after the last input byte is taken.
+                if not chunk and len(data) < _CHUNK_BYTES:
+                    break
     except zlib.error:
         return "has a deflate stream that does not decode"
     if not inflater.eof:

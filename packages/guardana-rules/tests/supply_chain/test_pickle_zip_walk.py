@@ -1120,6 +1120,37 @@ def test_a_member_decoding_to_its_declared_size_is_read(tmp_path: Path, method: 
     assert "os.system" in summaries[0]
 
 
+def _ending_past_a_piece(past: int) -> bytes:
+    """A zip whose harmful member ends `past` bytes after the second piece it decodes to."""
+    content = _SYSTEM + bytes(2 * _zip._CHUNK_BYTES + past - len(_SYSTEM))
+    return _walked_zip(
+        _Member(b"model.pkl", _deflated(content), content=content, method=zipfile.ZIP_DEFLATED)
+    )
+
+
+@pytest.mark.parametrize("name", ["model.pt", "bundle.zip"])
+def test_a_harmful_member_ending_just_past_a_decoded_piece_is_found(
+    tmp_path: Path, name: str
+) -> None:
+    summaries, ctx, _path = _summaries(tmp_path, name, _ending_past_a_piece(1))
+
+    assert len(summaries) == 1, summaries
+    assert "os.system" in summaries[0]
+    assert not ctx.shortfalls()
+
+
+def test_a_stream_is_decoded_to_its_end_wherever_its_last_piece_starts() -> None:
+    """A match across a piece's end leaves output in zlib after its last input byte."""
+    refused = []
+    for past in range(300):
+        handle = io.BytesIO(_ending_past_a_piece(past))
+        with zipfile.ZipFile(handle) as archive:
+            if _zip.decoded_disagreement(handle, archive.infolist()[0]) is not None:
+                refused.append(past)
+
+    assert refused == []
+
+
 @pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
 @pytest.mark.parametrize("name", ["model.pt", "bundle.zip"])
 def test_a_member_compressed_with_bzip2_or_lzma_is_unread_whatever_it_decodes_to(
