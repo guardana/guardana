@@ -46,7 +46,7 @@ jobs:
       security-events: write   # required to upload SARIF
     steps:
       - uses: actions/checkout@v7
-      - uses: guardana/guardana@v1.7   # moving tag; pins to the latest 1.7.x
+      - uses: guardana/guardana@v1.8   # moving tag; pins to the latest 1.8.x
         with:
           path: .
           # args: --preset ci --baseline guardana-baseline.yaml
@@ -83,12 +83,12 @@ user: the image's default user cannot write to a checkout it does not own:
       - name: Scan and save this run
         # exit 1 is a finding the comparison will judge; 2 and above still stop the job
         run: >
-          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/guardana/guardana:1.7
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/guardana/guardana:1.8
           scan /work --format json --output /work/current.json || test $? -eq 1
 
       - name: Compare against the last accepted run
         run: >
-          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work:ro" ghcr.io/guardana/guardana:1.7
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work:ro" ghcr.io/guardana/guardana:1.8
           diff /work/accepted.json /work/current.json --preset ci
 ```
 
@@ -105,7 +105,7 @@ copied. The shortest form, which is also what the Jenkins and Azure templates
 run:
 
 ```bash
-docker run --rm -v "$PWD:/work:ro" ghcr.io/guardana/guardana:1.7 \
+docker run --rm -v "$PWD:/work:ro" ghcr.io/guardana/guardana:1.8 \
   scan /work --format junit > "${TMPDIR:-/tmp}/guardana-junit.xml"
 ```
 
@@ -123,7 +123,7 @@ GitLab can include the job rather than copy it:
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/guardana/guardana/v1.7/deploy/ci/gitlab-ci.yml"
+  - remote: "https://raw.githubusercontent.com/guardana/guardana/v1.8/deploy/ci/gitlab-ci.yml"
 
 guardana:
   variables:

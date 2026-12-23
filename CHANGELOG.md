@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-23 — the eighth minor release
+
 ### Added
 
 - **The collector now counts runs that named no rule they ran or skipped.** Previously, `/stats` added `0` to `totals.skipped` for runs sent without a `summary` (possible in envelopes of version 7 and older) or runs whose profile left no rule to run, the same as runs that skipped nothing. `/stats` now includes `coverage_not_recorded` in `totals` and in each `by_source` row for runs that named no rule they ran or skipped, scoped to each project with no migration or changes to existing fields. The dashboard adds the count to its tile, for example "skipped checks (2 runs named no rule)", marks the source with "+ ?" and lists each such run as "no rule named". Gate impact: none; scan exit codes and stored runs are unchanged.
