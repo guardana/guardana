@@ -18,7 +18,7 @@ from guardana.core.target import (
 )
 from guardana.core.taxonomy import TaxonomyRef
 
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 
 __all__ = [
     "Capability",
