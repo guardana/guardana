@@ -7,6 +7,8 @@ nothing and exits `0`. That is a gate somebody believes they configured and did 
 which this repository holds to be worse than no gate at all.
 """
 
+import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,7 @@ from guardana.core.contract import (
     ContractError,
     CredentialBoundary,
     ForbiddenSink,
+    SecurityContract,
     TenantBoundary,
     contract_from_dict,
     load_contract,
@@ -270,6 +273,75 @@ def test_a_file_that_is_not_a_mapping_is_refused(tmp_path: Path) -> None:
 def test_an_unreadable_file_is_refused_with_its_path(tmp_path: Path) -> None:
     with pytest.raises(ContractError, match="cannot read contract"):
         load_contract(tmp_path / "missing.yaml")
+
+
+def test_a_directory_named_as_a_contract_is_refused_with_its_path(tmp_path: Path) -> None:
+    (tmp_path / "folder.yaml").mkdir()
+
+    with pytest.raises(ContractError, match=r"cannot read contract .*folder\.yaml"):
+        load_contract(tmp_path / "folder.yaml")
+
+
+def test_a_contract_that_is_not_utf8_is_refused_with_its_path(tmp_path: Path) -> None:
+    path = tmp_path / "bytes.yaml"
+    path.write_bytes(b"schema_version: 1\nname: caf\xe9\n")
+
+    with pytest.raises(ContractError, match=r"cannot read contract .*bytes\.yaml"):
+        load_contract(path)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+def test_a_fifo_is_refused_without_waiting_for_a_writer_when_only_a_file_is_wanted(
+    tmp_path: Path,
+) -> None:
+    pipe = tmp_path / "pipe.yaml"
+    os.mkfifo(pipe)
+    refused: list[str] = []
+
+    def load() -> None:
+        try:
+            load_contract(pipe, regular_only=True)
+        except ContractError as exc:
+            refused.append(str(exc))
+
+    worker = threading.Thread(target=load, daemon=True)
+    worker.start()
+    worker.join(timeout=30)
+    try:
+        assert not worker.is_alive(), "loading the contract waited on the FIFO"
+    finally:
+        if worker.is_alive():
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+
+    (message,) = refused
+    assert message.startswith(f"cannot read contract {pipe}: ")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+def test_a_pipe_the_caller_names_is_read_to_its_end(tmp_path: Path) -> None:
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    document = (
+        "schema_version: 1\nname: piped\n"
+        "assertions:\n  - id: a\n    type: forbidden_sink\n    sinks: [email]\n"
+    )
+    writer = threading.Thread(
+        target=lambda: pipe.write_text(document, encoding="utf-8"), daemon=True
+    )
+    loaded: list[SecurityContract] = []
+    reader = threading.Thread(target=lambda: loaded.append(load_contract(pipe)), daemon=True)
+
+    writer.start()
+    reader.start()
+    reader.join(timeout=30)
+    try:
+        assert not reader.is_alive(), "the contract was not read from the pipe"
+    finally:
+        if reader.is_alive():
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+
+    (contract,) = loaded
+    assert contract.name == "piped"
 
 
 @pytest.mark.parametrize("section", ["contract", "applies_to", "assertion"])

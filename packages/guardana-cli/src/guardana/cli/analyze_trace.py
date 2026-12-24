@@ -34,6 +34,7 @@ from guardana.cli._reporting import installed_reporter_or_check, submit_safely
 from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._run_meta import build_manifest, detect_deployment, target_identity
 from guardana.cli._sidecar import (
+    is_directory,
     refuse_writing_over_an_input,
     refuse_writing_over_named_inputs,
     same_file,
@@ -280,7 +281,7 @@ def _refuse_writing_the_trace_over(
     if write_trace is None:
         return
     for name, given in inputs:
-        if given is None or given.is_dir() or not same_file(write_trace, given):
+        if given is None or is_directory(given) or not same_file(write_trace, given):
             continue
         described = "which this command reads" if name is None else f"which {name} names"
         _refuse_the_trace(write_trace, f"is {given}, {described}, and writing it would replace it")

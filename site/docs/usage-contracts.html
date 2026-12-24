@@ -487,6 +487,20 @@ contracts:
 <p>A path that does not exist, a directory with no contracts in it, and a file that
 does not parse are all <strong>exit <code>3</code></strong>, never a warning. A mistyped path would
 otherwise run the built-ins, grade none of your invariants, and exit <code>0</code>.</p>
+<p>Guardana reads subdirectories at any depth, whatever their names. Every <code>.yaml</code> or
+<code>.yml</code> entry found in a directory must be a readable UTF-8 regular file or a link
+to one, even if the file is outside the directory. Guardana reports each invalid
+entry and each subdirectory it cannot list, then exits <code>3</code>. It refuses named pipes
+without waiting. A file you name directly can be a pipe, as in
+<code>--contract &lt;(generate-contract)</code>.</p>
+<p>Guardana does not follow links to directories. For links without a contract
+extension, it ignores links to files and accepts links to directories it already
+reads through any configured contract path. For example, <code>latest -&gt; v3</code> is allowed
+when Guardana reads <code>v3</code> in the same directory.</p>
+<p>A link to a directory no contract path reads causes exit <code>3</code>. If the linked directory
+holds contracts, also name it as a contract path, as in <code>--contract contracts --contract shared</code>. If it holds no contracts or contains the contracts directory
+itself, as with <code>up -&gt; ..</code>, remove the link. A link whose target is missing, loops
+back to itself or cannot be inspected also causes exit <code>3</code>.</p>
 <h2 id="versioning">Versioning</h2>
 <p><code>schema_version</code> is required, and a version this build has never heard of is
 refused rather than read optimistically. Older versions migrate forward in memory

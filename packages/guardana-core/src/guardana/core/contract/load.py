@@ -7,6 +7,7 @@ that grades nothing and exits `0`, which is the same fail-open a mistyped
 `rules.include` was hardened against in 0.7.
 """
 
+import io
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -25,6 +26,7 @@ from guardana.core.contract.assertion import (
 )
 from guardana.core.contract.errors import ContractError
 from guardana.core.contract.model import CONTRACT_SCHEMA_VERSION, AppliesTo, SecurityContract
+from guardana.core.formats._stream import open_regular_raw
 from guardana.core.severity import Severity
 from guardana.core.trace.effect import EffectStatus, SinkKind
 
@@ -66,15 +68,26 @@ somebody wrote for a different purpose.
 """
 
 
-def load_contract(path: Path) -> SecurityContract:
-    """Read one security contract, or raise `ContractError` naming what is wrong with it."""
+def load_contract(path: Path, *, regular_only: bool = False) -> SecurityContract:
+    """Read one security contract, or raise `ContractError` naming what is wrong with it.
+
+    With `regular_only`, only a regular file is read and opening it never waits: the way
+    to read an entry found in a directory, which may be a pipe nobody writes to.
+    """
     try:
-        raw_document = load_yaml(path.read_text(encoding="utf-8"))
-    except OSError as exc:
+        raw_document = load_yaml(_text(path, regular_only=regular_only))
+    except (OSError, UnicodeDecodeError) as exc:
         raise ContractError(f"cannot read contract {path}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise ContractError(f"invalid contract {path}: {exc}") from exc
     return contract_from_dict(raw_document, source=str(path))
+
+
+def _text(path: Path, *, regular_only: bool) -> str:
+    if not regular_only:
+        return path.read_text(encoding="utf-8")
+    with io.BufferedReader(open_regular_raw(path)) as handle:
+        return handle.read().decode("utf-8")
 
 
 def contract_from_dict(raw_document: object, *, source: str) -> SecurityContract:
