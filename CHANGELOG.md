@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-24 — the thirteenth patch release
+
 ### Changed
 
 - **Update the collector's FastAPI and the development linter.** `fastapi` moves from `0.168.2` to `0.168.3` in `uv.lock` and `deploy/docker/collector-requirements.txt`, regenerated from the lockfile. `guardana-server` now requires `fastapi>=0.168.3`. Development-only `ruff` moves from `0.17.7` to `0.17.8`, with the dev-group floor raised to `0.17.8`. Regenerating `uv.lock` with the gate's version of `uv` adds or removes no packages. This supersedes Dependabot pull requests #515 and #520, which Dependabot closes once `main` holds these versions. `typer` stays at `0.27.3` and #519 stays open because `0.29.5` requires `pydantic`, which would add packages to every `guardana-cli` install and the CLI image. Gate impact: none.
