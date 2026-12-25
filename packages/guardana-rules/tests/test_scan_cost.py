@@ -469,7 +469,8 @@ def test_telling_which_formats_were_read_costs_a_scan_no_extra_opens(
 
     assert (result.rules_run_count, result.findings, result.coverage_shortfall) == (3, (), ())
     counted = {reader: count for (_name, reader), count in opens.items()}
-    assert counted.pop("inventory") <= 2
+    by_inventory = counted.pop("inventory")
+    assert by_inventory <= 2
     assert counted == dict(zip(rules, expected, strict=True))
 
 
