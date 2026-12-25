@@ -198,7 +198,7 @@ class RuleContext:
         something else. A model component is covered when a completed rule read the whole
         file, or read the format the run lists it under and every format some rule left
         unread; anything else is a coverage shortfall. A file this rule reported on counts
-        as read in its listed format without the call.
+        as read in its listed format without the call, unless that format is `unknown`.
         """
         if isinstance(unread, str):
             raise TypeError(f"`unread` takes several format names, not the one string {unread!r}")

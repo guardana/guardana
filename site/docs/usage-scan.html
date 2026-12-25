@@ -426,6 +426,11 @@ is <code>indeterminate</code> (exit <code>2</code>) and never clean. The same ho
 <a href="#files-that-open-as-several-formats">file that opens as several formats</a>. There is no
 switch: exclude the file with <code>rules.paths_exclude</code>, which the saved run then records, or
 install a rule that reads the format. <code>.guardanaignore</code> does not exclude a model file.</p>
+<p>The scan looks inside files with no suffix, files ending in <code>.bin</code>, <code>.sav</code>, <code>.p</code>,
+<code>.model</code>, <code>.dat</code>, <code>.hdf</code>, <code>.weights</code> or <code>.tf</code>, and plain archives ending in <code>.zip</code>,
+<code>.tar</code>, <code>.tar.gz</code>, <code>.tgz</code>, <code>.tar.bz2</code>, <code>.tbz2</code>, <code>.tbz</code>, <code>.tar.xz</code> or <code>.txz</code>.
+If it cannot open or read one, it lists the format as <code>unknown</code> and exits <code>2</code> with a
+shortfall named after the file if a rule that reads that name ran, or <code>unknown</code> otherwise.</p>
 <p>A model or notebook a rule tried to read and could not is a shortfall of the same kind,
 named by its file: a pickle, archive or graph that does not parse, an archive member named
 as a pickle (<code>data.pkl</code>, <code>*.pkl</code>, a legacy tar's <code>pickle</code>) that ends before its STOP, an

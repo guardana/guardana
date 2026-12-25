@@ -9,6 +9,7 @@ import json
 import os
 import pickle
 import struct
+import sys
 import zipfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -397,6 +398,40 @@ def test_a_file_a_rule_reported_on_counts_as_examined_without_the_call(tmp_path:
 
     assert _unexamined(result) == {}
     assert [f.rule_id for f in result.findings] == ["acme.tflite_check"]
+
+
+_ARTIFACT_RULES = sorted(
+    rule.meta.id for rule in provide_rules() if rule.meta.target_kind is TargetKind.ARTIFACT
+)
+_SECRETS = "guardana.supply_chain.hardcoded_secret"
+_MAY_HOLD_A_MODEL = (
+    *(".env", ".env.bin", ".env.p", ".env.sav", ".env.weights", ".env.zip"),
+    *("weights", "weights.bin", "clf.dat", "spm.model", "net.hdf", "net.tf", "export.tar.gz"),
+)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs file modes a non-root user cannot read past",
+)
+@pytest.mark.parametrize("beside", [(), (_SECRETS,)], ids=["alone", "beside the secret scan"])
+@pytest.mark.parametrize("rule_id", _ARTIFACT_RULES)
+def test_a_file_nobody_could_open_is_a_shortfall_whichever_rule_reports_on_it(
+    tmp_path: Path, rule_id: str, beside: tuple[str, ...]
+) -> None:
+    """The secret scan reports a file it could not open and counts it as no gap of its own."""
+    for name in _MAY_HOLD_A_MODEL:
+        (tmp_path / name).write_text("Nothing to report.\n", encoding="utf-8")
+        (tmp_path / name).chmod(0)
+
+    chosen = Policy(include=(rule_id, *beside))
+
+    gaps = _unexamined(_scan(tmp_path, Profile(name="t", policy=chosen)))
+
+    by_the_rule = {Path(name).name for name in gaps if name != "unknown"}
+    left = len(_MAY_HOLD_A_MODEL) - len(by_the_rule)
+    assert by_the_rule <= set(_MAY_HOLD_A_MODEL)
+    assert gaps.get("unknown", "0 file(s)").startswith(f"{left} file(s)")
 
 
 def _legacy_torch(payload: object) -> bytes:

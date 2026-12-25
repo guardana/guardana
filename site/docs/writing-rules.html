@@ -719,7 +719,7 @@ server manifest rule, which reads <code>pin</code>.</p>
 ran read is a coverage shortfall, and the run is <code>indeterminate</code>
 (<a href="usage-scan.html#model-files-no-rule-reads"><code>guardana scan</code></a>). A rule that reads a model
 format calls <code>ctx.examined(path)</code> once it parsed a file or reported on it; a file the
-rule yielded a finding or an unverified result for counts without the call. A rule
+rule yielded a finding or an unverified result for counts without the call. For a file listed as <code>unknown</code>, only <code>ctx.examined(path)</code> counts, even if the rule yields a finding or an unverified result for it. A rule
 that reads every file for something else, as a secret scanner does, does not call it:
 reading bytes for secrets says nothing about whether the model is safe to load.</p>
 <pre><code class="language-python">for path in target.iter_files((&quot;.tflite&quot;,)):
@@ -736,7 +736,8 @@ single string as <code>unread</code> or the same name in <code>format</code> and
 and makes the rule fail.</p>
 <p>Each unread format needs a rule that runs and reads it. A finding on the file does
 not cover it. Without a call to <code>ctx.examined</code> for that file, a finding or an
-unverified result counts for the format the run lists the file under. If you name
+unverified result counts for the format the run lists the file under, unless that is
+<code>unknown</code>. If you name
 the format you read, your report counts only for that format. What you leave unread
 counts even if your rule then fails. What you read counts only if it completes.</p>
 <pre><code class="language-python">for path in target.iter_files((&quot;.bin&quot;, &quot;.dat&quot;)):

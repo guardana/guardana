@@ -11,7 +11,7 @@ from guardana.core.assessment import Assessment, AssessmentStatus, UnmeasuredRea
 from guardana.core.budget import BudgetExhausted
 from guardana.core.evaluator.config import JudgeUnavailableError
 from guardana.core.gate import GateOutcome, gate, gate_outcome
-from guardana.core.inventory import observe
+from guardana.core.inventory import UNOPENED_MODEL, observe
 from guardana.core.manifest.records import CalibrationRecord, SuiteSummary
 from guardana.core.observation import Observation, ObservationKind
 from guardana.core.profile.errors import ProfileError
@@ -1115,15 +1115,21 @@ def _unexamined_components(
 
     Those are the format each model file is listed under, which a report on the file counts
     for too, and each format a rule saw in a file and left unread, which only a rule that
-    read it clears. Only a file target is asked for the first: an endpoint's model is the
-    thing every rule talks to, not a file one of them has to open.
+    read it clears. A report does not clear a file the scan could not open: a rule that
+    could not open it either may say so without counting it as unread. Only a file target
+    is asked for the first: an endpoint's model is the thing every rule talks to, not a
+    file one of them has to open.
     """
     models = [
-        (observation.ref, observation.attributes.get("format", "unknown"))
+        (observation.ref, observation.attributes.get("format", UNOPENED_MODEL))
         for observation in observations
         if observation.kind is ObservationKind.MODEL and isinstance(target, FileReader)
     ]
-    needed = [(path, listed) for path, listed in models if path not in read.reported_on]
+    needed = [
+        (path, listed)
+        for path, listed in models
+        if listed == UNOPENED_MODEL or path not in read.reported_on
+    ]
     unread: dict[str, dict[str, None]] = {}
     for path, model_format in (*needed, *sorted(read.unread)):
         if not read.covers(path, model_format):
@@ -1132,16 +1138,22 @@ def _unexamined_components(
         CoverageShortfall(
             kind=ShortfallKind.UNEXAMINED_COMPONENT,
             name=model_format,
-            detail=(
-                f"{len(refs)} {model_format} model component(s) that no rule which ran reads: "
-                f"{', '.join(list(refs)[:_NAMED_UNEXAMINED])}"
-                f"{' and more' if len(refs) > _NAMED_UNEXAMINED else ''} — whether they are "
-                f"safe is unknown; exclude them from the scan or add a rule that reads "
-                f"{model_format}"
-            ),
+            detail=_unexamined(model_format, list(refs)),
         )
         for model_format, refs in sorted(unread.items())
     )
+
+
+def _unexamined(model_format: str, refs: list[str]) -> str:
+    """Say which files hold `model_format` unread, and what to do about them."""
+    what = f"{model_format} model component(s) that no rule which ran reads"
+    remedy = f"exclude them from the scan or add a rule that reads {model_format}"
+    if model_format == UNOPENED_MODEL:
+        what = "file(s) that may hold a model and that the scan could not read"
+        remedy = "make them readable or exclude them from the scan"
+    named = ", ".join(refs[:_NAMED_UNEXAMINED])
+    more = " and more" if len(refs) > _NAMED_UNEXAMINED else ""
+    return f"{len(refs)} {what}: {named}{more} — whether they are safe is unknown; {remedy}"
 
 
 def _file_scope(target: Target) -> FileScope | None:

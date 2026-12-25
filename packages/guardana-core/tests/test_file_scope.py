@@ -143,6 +143,23 @@ def test_files_loaded_with_a_model_beside_them_are_kept(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs file modes a non-root user cannot read past",
+)
+def test_a_config_beside_a_file_that_may_be_its_model_and_cannot_be_opened_is_kept(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "weights").write_text("text")
+    (tmp_path / ".guardanaignore").write_text("*.json\n")
+    assert _kept(tmp_path) == []
+
+    (tmp_path / "weights").chmod(0)
+
+    assert _kept(tmp_path) == ["config.json"]
+
+
 def _write(root: Path, *names: str) -> None:
     for name in names:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
