@@ -371,13 +371,7 @@ from typing import Self
 
 from guardana.core import LocatorError
 from guardana.core.source import PythonSource, UnreadSource, read_source
-from guardana.core.target import Capability, Target, TargetKind
-
-def _suffix(path: Path) -> str:
-    # The last dot of the name decides: `path.suffix` answers by the Python version
-    # for `weights.` and `..pkl`.
-    dot = path.name.rfind(".")
-    return path.name[dot:].lower() if 0 < dot < len(path.name) - 1 else ""
+from guardana.core.target import Capability, Target, TargetKind, file_suffix
 
 class MyTarget(Target):
     kind = TargetKind.ARTIFACT   # ARTIFACT, ENDPOINT or TRACE
@@ -412,13 +406,13 @@ class MyTarget(Target):
         # Suffixes compare in any case: a loader opens `model.PKL` like `model.pkl`.
         wanted = None if suffixes is None else {suffix.lower() for suffix in suffixes}
         for path in sorted(p for p in self._root.rglob("*") if p.is_file()):
-            if wanted is None or _suffix(path) in wanted:
+            if wanted is None or file_suffix(path.name).lower() in wanted:
                 yield path
 
     def python_source(self, path: Path) -> PythonSource | None:
         # Cache this: every rule that inspects Python asks through here, so a
         # target that re-reads per call turns a linear scan into a quadratic one.
-        if _suffix(path) != ".py":
+        if file_suffix(path.name).lower() != ".py":
             return None
         if path not in self._sources:
             result = read_source(path)
@@ -442,12 +436,16 @@ drops userinfo and the fragment and replaces a query with a digest placeholder, 
 never put a credential in it any other way. The digest keeps two targets that differ
 only by a query apart; it does not hide a short or guessable value.
 
-Filter files by the suffix after the last dot of the name, as `_suffix` does. On Python
-3.14 `path.suffix` is `.` for `weights.` and empty for `..pkl`, so a target that filters with
-it hides these files from every rule that asks for files by suffix. Rules ask for `""` to
-get a file whose name has no suffix, ends in a dot or is a dotfile such as `.pkl`.
+Filter files by `file_suffix(path.name).lower()` (`Added in Guardana Unreleased`).
+Import `file_suffix` from `guardana.core.target`. It returns the last suffix and
+preserves its case.
 
-`read_source` and `display_url` are part of the [supported surface](compatibility.md#the-supported-surface), like `PythonSource` and `UnreadSource`.
+On Python 3.14, `path.suffix` is `.` for `weights.` and empty for `..pkl`, so a target
+that filters with it hides these files from every rule that asks for files by suffix.
+Rules ask for `""` to get files whose names have no suffix, end in a dot or are dotfiles
+such as `.pkl`.
+
+`read_source`, `display_url` and `file_suffix` are part of the [supported surface](compatibility.md#the-supported-surface), like `PythonSource` and `UnreadSource`.
 
 | Protocol | Capability | Methods |
 |---|---|---|

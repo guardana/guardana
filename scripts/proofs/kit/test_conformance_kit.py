@@ -67,7 +67,7 @@ LISTED = {
     "guardana.core.plugins": {"PluginMode", "PluginTrust"},
     "guardana.core.profile": {"load_profile"},
     "guardana.core.rule": {"NotApplicable", "NotOffered"},
-    "guardana.core.target": {"WireProtocol", "display_url"},
+    "guardana.core.target": {"WireProtocol", "display_url", "file_suffix"},
     "guardana.core.source": {"PythonSource", "UnreadSource", "read_source"},
     "guardana.core.report.shortfall": {"CoverageShortfall", "ShortfallKind"},
     "guardana.core.registry": {"RuleDirLoad"},

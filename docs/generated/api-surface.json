@@ -6937,6 +6937,21 @@
       ],
       "returns": "str"
     },
+    "guardana.core.target.file_suffix": {
+      "async": false,
+      "decorators": [],
+      "defined_in": "guardana.core.formats.names",
+      "kind": "function",
+      "parameters": [
+        {
+          "annotation": "str",
+          "has_default": false,
+          "kind": "positional_or_keyword",
+          "name": "name"
+        }
+      ],
+      "returns": "str"
+    },
     "guardana.core.target.protocols.A2aInspector": {
       "bases": [
         "Protocol"

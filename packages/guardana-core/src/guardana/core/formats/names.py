@@ -21,6 +21,7 @@ _DOTLESS_I = "\u0131"
 def file_suffix(name: str) -> str:
     """Return the last suffix of a file name, or "" for a dotfile and a name ending in a dot.
 
+    The suffix keeps its dot and its case, so lower it before comparing it.
     `PurePath.suffix` answers by the Python that runs it for `weights.` and `..pkl`, and a
     file whose suffix nothing asks for is read by no rule.
     """

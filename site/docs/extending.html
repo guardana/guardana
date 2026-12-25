@@ -548,13 +548,7 @@ from typing import Self
 
 from guardana.core import LocatorError
 from guardana.core.source import PythonSource, UnreadSource, read_source
-from guardana.core.target import Capability, Target, TargetKind
-
-def _suffix(path: Path) -&gt; str:
-    # The last dot of the name decides: `path.suffix` answers by the Python version
-    # for `weights.` and `..pkl`.
-    dot = path.name.rfind(&quot;.&quot;)
-    return path.name[dot:].lower() if 0 &lt; dot &lt; len(path.name) - 1 else &quot;&quot;
+from guardana.core.target import Capability, Target, TargetKind, file_suffix
 
 class MyTarget(Target):
     kind = TargetKind.ARTIFACT   # ARTIFACT, ENDPOINT or TRACE
@@ -589,13 +583,13 @@ class MyTarget(Target):
         # Suffixes compare in any case: a loader opens `model.PKL` like `model.pkl`.
         wanted = None if suffixes is None else {suffix.lower() for suffix in suffixes}
         for path in sorted(p for p in self._root.rglob(&quot;*&quot;) if p.is_file()):
-            if wanted is None or _suffix(path) in wanted:
+            if wanted is None or file_suffix(path.name).lower() in wanted:
                 yield path
 
     def python_source(self, path: Path) -&gt; PythonSource | None:
         # Cache this: every rule that inspects Python asks through here, so a
         # target that re-reads per call turns a linear scan into a quadratic one.
-        if _suffix(path) != &quot;.py&quot;:
+        if file_suffix(path.name).lower() != &quot;.py&quot;:
             return None
         if path not in self._sources:
             result = read_source(path)
@@ -617,11 +611,14 @@ when a ref contains a URL, build it with <code>guardana.core.target.display_url<
 drops userinfo and the fragment and replaces a query with a digest placeholder, and
 never put a credential in it any other way. The digest keeps two targets that differ
 only by a query apart; it does not hide a short or guessable value.</p>
-<p>Filter files by the suffix after the last dot of the name, as <code>_suffix</code> does. On Python
-3.14 <code>path.suffix</code> is <code>.</code> for <code>weights.</code> and empty for <code>..pkl</code>, so a target that filters with
-it hides these files from every rule that asks for files by suffix. Rules ask for <code>&quot;&quot;</code> to
-get a file whose name has no suffix, ends in a dot or is a dotfile such as <code>.pkl</code>.</p>
-<p><code>read_source</code> and <code>display_url</code> are part of the <a href="compatibility.html#the-supported-surface">supported surface</a>, like <code>PythonSource</code> and <code>UnreadSource</code>.</p>
+<p>Filter files by <code>file_suffix(path.name).lower()</code> (<code>Added in Guardana Unreleased</code>).
+Import <code>file_suffix</code> from <code>guardana.core.target</code>. It returns the last suffix and
+preserves its case.</p>
+<p>On Python 3.14, <code>path.suffix</code> is <code>.</code> for <code>weights.</code> and empty for <code>..pkl</code>, so a target
+that filters with it hides these files from every rule that asks for files by suffix.
+Rules ask for <code>&quot;&quot;</code> to get files whose names have no suffix, end in a dot or are dotfiles
+such as <code>.pkl</code>.</p>
+<p><code>read_source</code>, <code>display_url</code> and <code>file_suffix</code> are part of the <a href="compatibility.html#the-supported-surface">supported surface</a>, like <code>PythonSource</code> and <code>UnreadSource</code>.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>

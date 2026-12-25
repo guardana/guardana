@@ -87,6 +87,30 @@ def test_the_manifest_declares_the_generated_target_and_a_schema_older_builds_re
     assert "class AcmeRulesTarget(Target)" in (tmp_path / PACKAGE / "target.py").read_text()
 
 
+def test_the_generated_target_hides_no_file_whose_name_holds_a_stray_dot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file left out of the suffix a rule asks for is read by no rule and reported by none."""
+    runner.invoke(app, ["new-pack", "eta-rules", "--dir", str(tmp_path / "pack")])
+    monkeypatch.syspath_prepend(str(tmp_path / "pack" / "src"))
+    for name in [m for m in sys.modules if m == "eta_rules" or m.startswith("eta_rules.")]:
+        monkeypatch.delitem(sys.modules, name)
+    files = tmp_path / "files"
+    files.mkdir()
+    for name in ("model.PKL", "..pkl", "weights.", ".pkl", "run.py", "..py"):
+        (files / name).write_text("pass\n", encoding="utf-8")
+
+    target = importlib.import_module("eta_rules.target").EtaRulesTarget(files)
+
+    assert [path.name for path in target.iter_files((".pkl",))] == ["..pkl", "model.PKL"]
+    assert [path.name for path in target.iter_files(("",))] == [".pkl", "weights."]
+    assert [target.python_source(files / name) is None for name in ("run.py", "..py", ".pkl")] == [
+        False,
+        False,
+        True,
+    ]
+
+
 def test_the_templates_extension_api_range_still_accepts_this_builds_api(tmp_path: Path) -> None:
     """Without this the scaffold keeps emitting a range that was right once.
 
