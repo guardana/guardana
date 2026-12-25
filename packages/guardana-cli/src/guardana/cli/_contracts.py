@@ -1,9 +1,10 @@
 """Load security contracts for a command, and wire what they demand into the run.
 
-A contract that cannot be read exits `3`, like a profile that cannot be read: a
-document nobody could parse means the run's invariants are unknown, and nothing
-ran. It is never downgraded to a warning — the whole value of writing an invariant
-down is that something fails when it is not checked.
+A contract that cannot be read stops the command that grades contracts with exit `3`,
+like a profile that cannot be read: a document nobody could parse means the run's
+invariants are unknown, and nothing ran. There it is never downgraded to a warning — the
+whole value of writing an invariant down is that something fails when it is not checked.
+A command that grades no contract checks no invariant either way, so it warns and goes on.
 
 What a contract demands is *implied by* an assertion, unlike `trace.require:`, which
 an operator states outright. That difference decides what happens when a policy
@@ -26,6 +27,7 @@ from guardana.core.rule import Rule
 from guardana.core.runner import refused_by_this_run
 from guardana.core.target import dimensions_of
 from guardana.core.trace import Dimension
+from guardana.report._text import printable
 from guardana.rules.contract import ContractCompilation, compile_contract, compile_contracts
 
 _SUFFIXES = (".yaml", ".yml")
@@ -287,9 +289,17 @@ def name_contract_rules(registry: Registry, contracts: Sequence[SecurityContract
         name_rule_ids(registry, (skip.rule_id for skip in compiled.skipped))
 
 
-def name_profile_contract_rules(registry: Registry, profile: Profile) -> None:
-    """Name on `registry` the rule ids of every contract the profile names that reads."""
-    name_contract_rules(registry, read_contracts(contract_paths(profile, [])).contracts)
+def name_profile_contract_rules(registry: Registry, profile: Profile, *, warn: bool) -> None:
+    """Name on `registry` the rule ids of every contract the profile names that reads.
+
+    With `warn`, each contract that does not read is named on stderr, once and in one line.
+    """
+    read = read_contracts(contract_paths(profile, []))
+    if warn:
+        for problem in dict.fromkeys(read.problems):
+            in_one_line = " ".join(line.strip() for line in problem.splitlines())
+            typer.echo(f"warning: {printable(in_one_line)}", err=True)
+    name_contract_rules(registry, read.contracts)
 
 
 def _dimensions_needed_by(rules: list[Rule]) -> tuple[Dimension, ...]:

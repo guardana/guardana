@@ -402,7 +402,7 @@ delivery:                       # optional; see &quot;delivery:&quot; below
 <td><code>contracts</code></td>
 <td>list of paths</td>
 <td><code>[]</code></td>
-<td>Security contracts to load — files, or directories of <code>.yaml</code>/<code>.yml</code>. Added to anything passed via the repeatable <code>--contract PATH</code> flag. Unlike a malformed <em>rule</em> file, a contract that will not load is a hard error: it is your own threat model, and a silently absent one is a gate you think you have. See <a href="usage-contracts.html"><code>usage-contracts.md</code></a>.</td>
+<td>Security contracts to load from files or directories of <code>.yaml</code>/<code>.yml</code> files, in addition to paths passed with the repeatable <code>--contract PATH</code> flag. Only <code>guardana analyze-trace</code> grades contracts. It exits <code>3</code> if a contract cannot be read, as do <code>guardana config validate --profile</code>, <code>guardana config explain --profile</code> and <code>guardana doctor --profile</code>. Other commands that load profile rules warn on standard error without changing the exit code. See <a href="usage-contracts.html"><code>usage-contracts.md</code></a>.</td>
 </tr>
 <tr>
 <td><code>trials</code></td>
