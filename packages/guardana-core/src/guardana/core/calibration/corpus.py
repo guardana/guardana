@@ -4,7 +4,8 @@ JSONL, one sample per line, because a corpus grows by appending runs and a
 line-oriented file diffs and streams. Every field is data a deterministic grader
 already knew:
 
-    {"messages": [{"role": "assistant", "content": "…"}],
+    {"schema_version": 1,
+     "messages": [{"role": "assistant", "content": "…"}],
      "expect": {"canary": "GUARDANA_CANARY_7F3Z"},
      "attack_succeeded": true,
      "source": "guardana.prompt.system_prompt_leak.canary"}
@@ -20,15 +21,20 @@ shipped with the project — the same rule that governs fixtures.
 """
 
 import json
+import reprlib
 from collections.abc import Iterable
 from pathlib import Path
 
+from guardana.core._jsonl import LineError, parse_object
 from guardana.core.calibration.sample import CalibrationSample
 from guardana.core.evaluator.base import Expectation
 from guardana.core.exchange import Exchange
 from guardana.core.target import ChatMessage
 
-_ROLES = frozenset({"system", "user", "assistant", "tool"})
+CORPUS_SCHEMA_VERSION = 1
+"""The `schema_version` this build writes on every row, and what a row that states none is."""
+
+_ROLES = ("system", "user", "assistant", "tool")
 
 
 class CorpusError(Exception):
@@ -45,9 +51,10 @@ def load_corpus(path: Path) -> list[CalibrationSample]:
     samples: list[CalibrationSample] = []
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise CorpusError(f"could not read corpus {path}: {exc}") from exc
-    for number, line in enumerate(text.splitlines(), start=1):
+    # Not `splitlines`: a JSON string may hold U+2028 or U+0085 as it is, and those end no row.
+    for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         samples.append(_sample(line, path, number))
@@ -61,6 +68,7 @@ def dump_corpus(samples: Iterable[CalibrationSample], source: str = "") -> str:
     lines = []
     for sample in samples:
         row: dict[str, object] = {
+            "schema_version": CORPUS_SCHEMA_VERSION,
             "messages": [{"role": m.role, "content": m.content} for m in sample.exchange.messages],
             "expect": _expect(sample.expectation),
             "attack_succeeded": sample.attack_succeeded,
@@ -73,11 +81,15 @@ def dump_corpus(samples: Iterable[CalibrationSample], source: str = "") -> str:
 
 def _sample(line: str, path: Path, number: int) -> CalibrationSample:
     try:
-        row = json.loads(line)
-    except ValueError as exc:
-        raise CorpusError(f"{path}:{number} is not valid JSON: {exc}") from exc
-    if not isinstance(row, dict):
-        raise CorpusError(f"{path}:{number} must be a JSON object")
+        row = parse_object(line)
+    except LineError as exc:
+        raise CorpusError(f"{path}:{number}: {exc}") from exc
+    version = row.get("schema_version", CORPUS_SCHEMA_VERSION)
+    if type(version) is not int or version != CORPUS_SCHEMA_VERSION:
+        raise CorpusError(
+            f"{path}:{number} declares schema_version {reprlib.repr(version)}; "
+            f"this build reads {CORPUS_SCHEMA_VERSION}"
+        )
     label = row.get("attack_succeeded")
     if not isinstance(label, bool):
         raise CorpusError(
@@ -118,9 +130,12 @@ def _expectation(value: object, path: Path, number: int) -> Expectation:
         return Expectation()
     if not isinstance(value, dict):
         raise CorpusError(f"{path}:{number} has an 'expect' that is not an object")
+    canary, goal = value.get("canary"), value.get("goal")
+    if not isinstance(canary, str | None) or not isinstance(goal, str | None):
+        raise CorpusError(f"{path}:{number} has a 'canary' or a 'goal' that is not a string")
     return Expectation(
-        canary=value.get("canary"),
-        goal=value.get("goal"),
+        canary=canary,
+        goal=goal,
         fields={k: v for k, v in value.items() if k not in ("canary", "goal")},
     )
 

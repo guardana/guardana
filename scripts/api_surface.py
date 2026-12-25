@@ -102,6 +102,7 @@ _CONSTANTS = (
     ("guardana.core.contract.load", "MIGRATABLE_VERSIONS"),
     ("guardana.core.trace.observations", "OBSERVATIONS_SCHEMA_VERSION"),
     ("guardana.core.calibration.store", "STORE_SCHEMA_VERSION"),
+    ("guardana.core.calibration.corpus", "CORPUS_SCHEMA_VERSION"),
     ("guardana.core.diff.model", "DIFF_SCHEMA_VERSION"),
     ("guardana.cli.plan", "PLAN_SCHEMA_VERSION"),
     ("guardana.cli._artifact", "ARTIFACT_SCHEMA_VERSION"),

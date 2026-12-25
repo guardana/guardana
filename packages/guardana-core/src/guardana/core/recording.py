@@ -22,6 +22,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
+from guardana.core._jsonl import LineError, parse_object
 from guardana.core.fingerprint import DigestKind, DocumentDigest, digest_of
 from guardana.core.formats._stream import read_regular
 from guardana.core.redaction import holds_redaction_marker
@@ -343,31 +344,12 @@ def _parse_text(text: str, where: str) -> Recording:
     )
 
 
-class _RepeatedKeyError(ValueError):
-    """A JSON object named one key twice."""
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Build an object, refusing a repeated key that `json` would silently resolve to the last."""
-    parsed: dict[str, object] = {}
-    for key, value in pairs:
-        if key in parsed:
-            raise _RepeatedKeyError(key)
-        parsed[key] = value
-    return parsed
-
-
 def _parse(raw: str, where: str, number: int) -> dict[str, object]:
     """Parse one line into a JSON object, refusing anything else by its line number."""
     try:
-        parsed: object = json.loads(raw, object_pairs_hook=_unique_keys)
-    except _RepeatedKeyError as exc:
-        raise RecordingError(f"{where}:{number}: the key {exc} appears twice on the line") from exc
-    except json.JSONDecodeError as exc:
-        raise RecordingError(f"{where}:{number}: the line is not valid JSON: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise RecordingError(f"{where}:{number}: the line is not a JSON object")
-    return parsed
+        return parse_object(raw)
+    except LineError as exc:
+        raise RecordingError(f"{where}:{number}: {exc}") from exc
 
 
 def _header(record: dict[str, object], where: str, number: int) -> _Header:

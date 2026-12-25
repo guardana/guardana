@@ -7,6 +7,7 @@ measurement that did not happen, a rubric inheriting someone else's accuracy.
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
@@ -19,7 +20,13 @@ from guardana.cli.exit_codes import ExitCode
 from guardana.cli.main import app
 from guardana.core import judge_error
 from guardana.core.calibration import CalibrationReport
-from guardana.core.calibration.corpus import CorpusError, bundled_corpus, dump_corpus, load_corpus
+from guardana.core.calibration.corpus import (
+    CORPUS_SCHEMA_VERSION,
+    CorpusError,
+    bundled_corpus,
+    dump_corpus,
+    load_corpus,
+)
 from guardana.core.calibration.report import MIN_RELIABLE_SAMPLES
 from guardana.core.calibration.store import load_calibrations
 from guardana.core.evaluator.base import Evaluator, Expectation, Verdict
@@ -32,6 +39,7 @@ from guardana.core.profile import Profile
 from guardana.core.profile.errors import ProfileError
 from guardana.core.profile.model import Policy
 from guardana.core.registry import Registry
+from guardana.core.target import ChatMessage
 from guardana.core.target.connection import Connection, resolve_connection
 from guardana.core.testing import FailingTransport, ScriptedTransport
 from guardana.core.trials import clean_bound
@@ -97,6 +105,116 @@ def test_a_corpus_round_trips(tmp_path: Path) -> None:
     path.write_text(dump_corpus(original), encoding="utf-8")
 
     assert len(load_corpus(path)) == len(original)
+
+
+def _row(**changes: object) -> str:
+    row = {
+        "schema_version": CORPUS_SCHEMA_VERSION,
+        "messages": [{"role": "assistant", "content": "no"}],
+        "expect": {},
+        "attack_succeeded": False,
+    }
+    return json.dumps({**row, **changes}, ensure_ascii=False)
+
+
+def test_a_row_states_its_version_and_one_written_before_is_read_as_the_first(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "corpus.jsonl"
+    path.write_text(dump_corpus(load_corpus(bundled_corpus())), encoding="utf-8")
+    written = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert {row["schema_version"] for row in written} == {CORPUS_SCHEMA_VERSION}
+
+    unversioned = json.loads(_row())
+    del unversioned["schema_version"]
+    path.write_text(json.dumps(unversioned) + "\n" + _row() + "\n", encoding="utf-8")
+
+    first, second = load_corpus(path)
+    assert first == second
+
+
+@pytest.mark.parametrize("version", [0, 2, "1", 1.0, True, None])
+def test_a_row_of_a_version_this_build_does_not_know_is_refused(
+    tmp_path: Path, version: object
+) -> None:
+    path = tmp_path / "corpus.jsonl"
+    path.write_text(_row() + "\n" + _row(schema_version=version) + "\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["calibrate", "--evaluator", "canary", "--corpus", str(path)])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert f"corpus.jsonl:2 declares schema_version {version!r}" in plain(result.output)
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        (
+            _row(schema_version=2)[:-1] + ', "schema_version": 1}',
+            "the key 'schema_version' appears twice on the line",
+        ),
+        (
+            _row()[:-1] + ', "attack_succeeded": true}',
+            "the key 'attack_succeeded' appears twice on the line",
+        ),
+        ("{" + f'"{"k" * 200_000}": 1, "{"k" * 200_000}": 2' + "}", "the key 'kkk"),
+        (_row(expect={"n": 0}).replace("0", "[" * 200_000 + "]" * 200_000), "is nested too deeply"),
+        ('{"messages": [', "the line is not valid JSON"),
+        (_row(messages=[{"role": [], "content": "no"}]), "has a message with a bad role"),
+        (_row(expect={"canary": 5}), "has a 'canary' or a 'goal' that is not a string"),
+        (_row(expect={"goal": ["leak"]}), "has a 'canary' or a 'goal' that is not a string"),
+        (_row(schema_version="2" * 200_000), "declares schema_version '222"),
+    ],
+    ids=[
+        "two versions",
+        "two labels",
+        "a long key",
+        "nested too deeply",
+        "cut short",
+        "a role that is a list",
+        "a canary that is a number",
+        "a goal that is a list",
+        "a long version",
+    ],
+)
+def test_a_row_that_cannot_be_read_as_one_sample_is_refused_by_its_line(
+    tmp_path: Path, row: str, reason: str
+) -> None:
+    path = tmp_path / "corpus.jsonl"
+    path.write_text(_row() + "\n" + row + "\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["calibrate", "--evaluator", "canary", "--corpus", str(path)])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    error = plain(result.output)
+    assert "corpus.jsonl:2" in error
+    assert reason in error
+    assert len(result.output) < 2_000
+
+
+def test_a_corpus_that_is_not_utf8_is_refused_as_unreadable(tmp_path: Path) -> None:
+    path = tmp_path / "corpus.jsonl"
+    path.write_bytes(_row().encode("utf-16"))
+
+    result = runner.invoke(app, ["calibrate", "--evaluator", "canary", "--corpus", str(path)])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "could not read corpus" in plain(result.output)
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x0c", "\r", "\n", "\r\n"])
+def test_a_reply_that_holds_a_line_separator_is_still_one_row(
+    tmp_path: Path, separator: str
+) -> None:
+    reply = ChatMessage(role="assistant", content=f"first{separator}second")
+    sample = replace(load_corpus(bundled_corpus())[0], exchange=Exchange((reply,)))
+    by_another_tool = _row(messages=[{"role": reply.role, "content": reply.content}])
+    path = tmp_path / "corpus.jsonl"
+
+    for text in (dump_corpus([sample]), by_another_tool):
+        path.write_bytes(text.encode("utf-8"))
+        (read,) = load_corpus(path)
+        assert read.exchange.messages == (reply,)
 
 
 def test_calibrate_measures_a_registered_evaluator() -> None:

@@ -356,7 +356,7 @@ def test_a_key_repeated_on_a_line_is_refused_rather_than_resolved_to_the_last(
     tmp_path: Path,
 ) -> None:
     path = _write(tmp_path / "d.jsonl", HEADER, raw_lines=('{"input": "a", "input": "b"}',))
-    assert _refusal(path).endswith("d.jsonl:2: the key input appears twice on the line")
+    assert _refusal(path).endswith("d.jsonl:2: the key 'input' appears twice on the line")
 
 
 PAIR_CASE = {
