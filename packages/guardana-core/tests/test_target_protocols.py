@@ -5,11 +5,16 @@ Every test here inverts a *behaviour*. The point is not that the protocols exist
 lies about itself is caught rather than quietly running nothing.
 """
 
+import importlib.util
+import re
 import warnings
 from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
+from guardana.core import target as public_target
+from guardana.core.formats import names
 from guardana.core.plugins import PluginMode, PluginTrust
 from guardana.core.profile.loader import default_profile
 from guardana.core.registry import Registry
@@ -134,6 +139,53 @@ def test_locator_contract_is_exported_from_the_public_top_level() -> None:
 
     assert PublicLocatorError is LocatorError
     assert PublicPlanter is SystemPromptPlanter
+
+
+def test_the_exported_file_suffix_is_the_function_the_engine_filters_with() -> None:
+    assert "file_suffix" in public_target.__all__
+    assert public_target.file_suffix is names.file_suffix
+
+
+def _documented_target(tmp_path: Path) -> type[Any]:
+    """The `MyTarget` class `docs/extending.md` shows, imported from the page's own source."""
+    page = next(
+        parent / "docs" / "extending.md"
+        for parent in Path(__file__).resolve().parents
+        if (parent / "docs" / "extending.md").is_file()
+    ).read_text(encoding="utf-8")
+    blocks = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
+    (example,) = [block for block in blocks if "class MyTarget(Target):" in block]
+    module = tmp_path / "documented_target.py"
+    module.write_text(example, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(module.stem, module)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {module}")
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    documented: type[Any] = loaded.MyTarget
+    return documented
+
+
+def test_the_documented_target_conforms_and_a_stray_dot_hides_no_file_from_it(
+    tmp_path: Path,
+) -> None:
+    files = tmp_path / "files"
+    files.mkdir()
+    for name in ("model.PKL", "weights.", "..pkl", ".pkl"):
+        (files / name).write_bytes(b"")
+    target = _documented_target(tmp_path)(files)
+
+    assert_target_conforms(target)
+    assert [path.name for path in target.iter_files((".pkl",))] == ["..pkl", "model.PKL"]
+    assert [path.name for path in target.iter_files(("",))] == [".pkl", "weights."]
+
+
+def test_the_documented_target_imports_the_suffix_function_instead_of_copying_it(
+    tmp_path: Path,
+) -> None:
+    module = vars(_documented_target(tmp_path))["iter_files"].__globals__
+
+    assert module["file_suffix"] is names.file_suffix
 
 
 def test_declaring_a_capability_without_its_surface_is_an_error_not_silence() -> None:

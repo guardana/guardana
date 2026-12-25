@@ -1,3 +1,4 @@
+from guardana.core.formats.names import file_suffix
 from guardana.core.target._mcp_authorization import (
     Anonymous,
     Discovery,
@@ -190,6 +191,7 @@ __all__ = [
     "display_url",
     "era_of",
     "examined_by_rules_only",
+    "file_suffix",
     "forged_token",
     "private_url_parts",
     "same_origin",
