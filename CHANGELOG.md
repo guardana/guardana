@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The reference pack `guardana-reference-pack` is now version `0.1.7`.** Its supported-surface test (`examples/reference_pack/tests/test_reference_surface.py`) lists `file_suffix`.
 
+### Fixed
+
+- **Guardana refuses YAML values it cannot convert as malformed YAML.** Examples include an invalid Unicode escape such as `"\U00110000"`, a `%YAML` version thousands of digits long and a scalar tag on a mapping such as `!!int {=: x}`. The error gives the line and column when PyYAML knows them. Of the documents that loaded before, only those with a scalar tag on a mapping or a binary, octal or hexadecimal integer longer than 4,300 decimal digits are refused. Gate impact: recipes, recipe locks, baselines and some profiles exit `3` instead of `5`, while other affected profiles still exit `3`. For an affected rule file in a `--rules` directory, `guardana scan` exits `2` and `guardana rules` lists the other rules with a warning instead of both commands exiting `5`.
+
 ## [1.8.1] - 2026-12-24 — the thirteenth patch release
 
 ### Changed

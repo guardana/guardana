@@ -37,6 +37,10 @@ def seeds() -> Iterable[bytes]:
         b"!!timestamp x",
         b"!!timestamp 2025-99-99",
         b'!!binary "a"',
+        b'"\\Uffffffff"',
+        b"1" + b":1" * 199 + b".0",
+        b"0x" + b"f" * 5000,
+        b"!!int {=: x}",
     ):
         yield b"name: " + scalar + b"\n"
 

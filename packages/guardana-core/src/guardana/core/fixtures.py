@@ -505,10 +505,10 @@ def parse_fixtures(data: bytes, path: Path) -> Fixtures:
         raw = _strict_load(data.decode("utf-8"))
     except UnicodeDecodeError as exc:
         raise FixturesError(f"{where} is not UTF-8: {exc}") from exc
+    except _RepeatedKeyError as exc:
+        raise FixturesError(f"{where}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise FixturesError(f"{where} is not valid YAML: {exc}") from exc
-    except FixturesError as exc:
-        raise FixturesError(f"{where}: {exc}") from exc
     document = _mapping(raw, where)
     _refuse_unknown(document, _TOP_KEYS, where)
     _schema(document.get("schema_version"), where)
@@ -541,24 +541,29 @@ def parse_fixtures(data: bytes, path: Path) -> Fixtures:
     return fixtures
 
 
+class _RepeatedKeyError(yaml.YAMLError):
+    """A mapping writes one key twice."""
+
+
 class _StrictLoader(ScalarSafeLoader):
     """A safe loader that refuses a key written twice instead of keeping the last one."""
 
 
 def _construct_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[Any, Any]:
     seen: set[object] = set()
-    for key_node, _value in node.value:
+    # A sequence tagged as a mapping gets here too, for `construct_mapping` to refuse.
+    for key_node, _value in node.value if isinstance(node, yaml.MappingNode) else ():
         key = loader.construct_object(key_node, deep=True)
         try:
             duplicate = key in seen
+            seen.add(key)
         except TypeError:
             continue
         if duplicate:
-            raise FixturesError(
+            raise _RepeatedKeyError(
                 f"line {key_node.start_mark.line + 1}: key {key!r} is written twice; YAML keeps "
                 f"only the last, so the first would silently not exist"
             )
-        seen.add(key)
     return loader.construct_mapping(node, deep=True)
 
 

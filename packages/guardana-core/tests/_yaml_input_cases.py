@@ -33,6 +33,14 @@ UNBUILDABLE_SCALARS = [
         id="bad-date",
     ),
     pytest.param('!!binary "a"', '!!binary "a"', id="bad-binary"),
+    pytest.param('"\\U00110000"', "U00110000", id="escape-past-unicode"),
+    pytest.param('"\\UFFFFFFFF"', "UFFFFFFFF", id="escape-past-a-machine-integer"),
+    pytest.param(f"1{':1' * 199}.0", "1:1:1", id="sexagesimal-past-a-float"),
+    pytest.param(f"0x{'f' * 5000}", "0xffff", id="integer-too-long-to-print"),
+    pytest.param("!!int {=: x}", "!!int", id="mapping-as-int"),
+    pytest.param("!!bool {=: x}", "!!bool", id="mapping-as-bool"),
+    pytest.param('!!float {=: ""}', "!!float", id="mapping-as-float"),
+    pytest.param("!!timestamp {=: x}", "!!timestamp", id="mapping-as-timestamp"),
 ]
 
 UNBUILDABLE_BLOCK_SCALARS = [

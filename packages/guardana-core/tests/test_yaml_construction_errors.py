@@ -115,8 +115,13 @@ def test_unbuildable_block_scalars_keep_the_offending_value(
     "body",
     [
         "[unterminated\n",
+        f"%YAML 1.{'1' * 5000}\n--- {{}}\n",
         "? [314159]\n: ignored\n",
         "? {314159: ignored}\n: ignored\n",
+        "? !!set {314159}\n: ignored\n",
+        "? !!merge {314159}\n: ignored\n",
+        "!!map [ignored: 314159]\n",
+        f"schema_version: 0x{'f' * 5000}\n",
     ],
 )
 def test_yaml_syntax_and_unhashable_keys_keep_the_documented_error(
