@@ -63,14 +63,14 @@ repos:
         stages: [pre-push]
 
       - id: pytest
-        name: pytest + coverage gate
+        name: pytest + coverage gate (skips collector tests without PostgreSQL)
         entry: uv run pytest --cov --cov-report=json:.coverage.json
         language: system
         pass_filenames: false
         stages: [pre-push]
 
       - id: critical-coverage
-        name: per-area coverage floors
+        name: per-area coverage floors (collector needs PostgreSQL)
         entry: uv run python scripts/critical_coverage.py .coverage.json
         language: system
         pass_filenames: false
