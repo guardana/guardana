@@ -6,21 +6,24 @@ Requests are counted at a local server, so "nothing was sent" is measured at the
 import errno
 import hashlib
 import json
+import os
 import re
+import sys
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 from xml.etree.ElementTree import fromstring
 
 import pytest
+import typer
 import yaml
 from _fake_distribution import MARKING_MODULE, FakeSite
 from _yaml_input_cases import PROFILE_KEY_ERRORS, UNBUILDABLE_SCALARS
 from guardana.cli import recipe as recipe_cli
-from guardana.cli._artifact import MARKER
+from guardana.cli._artifact import MARKER, publish
 from guardana.cli.exit_codes import ExitCode
 from guardana.cli.main import app
 from guardana.core import fixtures as fixtures_module
@@ -43,6 +46,7 @@ from guardana.core.target.connection import (
     Spelling,
     resolve_connection,
 )
+from guardana.core.verify import Verification
 from typer.testing import CliRunner, Result
 
 runner = CliRunner()
@@ -1399,31 +1403,211 @@ def test_a_recording_beside_the_artifact_directory_under_a_longer_name_still_run
     assert run["recipe"]["source"] == "recording"
 
 
-def test_marking_refused_never_removes_a_listed_name_outside_the_directory(
-    tmp_path: Path,
-) -> None:
+def test_marking_refused_removes_listed_files_and_keeps_a_listed_directory(tmp_path: Path) -> None:
     directory = tmp_path / "guardana-artifact"
-    directory.mkdir()
-    beside = tmp_path / "beside.txt"
-    absolute = tmp_path / "absolute.txt"
-    for kept in (beside, absolute):
-        kept.write_text("kept\n", encoding="utf-8")
+    (directory / "nested").mkdir(parents=True)
     (directory / "run.json").write_text("{}\n", encoding="utf-8")
-    (directory / "nested").mkdir()
-    listed = ["run.json", "junit.xml", "report.txt", "../beside.txt", str(absolute), "nested"]
+    listed = ["run.json", "junit.xml", "report.txt", "nested"]
     marker = {"schema_version": 1, "status": "complete", "files": listed}
     (directory / MARKER).write_text(json.dumps(marker), encoding="utf-8")
 
     recipe_cli._mark_refused_in_place(directory, "a reason", inputs=[], removes=lambda _name: True)
 
-    assert beside.read_text(encoding="utf-8") == "kept\n"
-    assert absolute.read_text(encoding="utf-8") == "kept\n"
     assert not (directory / "run.json").exists()
     assert (directory / "nested").is_dir()
     assert 'errors="1"' in (directory / "junit.xml").read_text(encoding="utf-8")
     index = json.loads((directory / MARKER).read_text(encoding="utf-8"))
     assert index["status"] == "refused"
     assert sorted(index["files"]) == ["junit.xml", "nested", "report.txt"]
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_marking_refused_never_removes_a_listed_name_outside_the_directory(
+    tmp_path: Path, absolute: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = tmp_path / "guardana-artifact"
+    directory.mkdir()
+    beside = tmp_path / "beside.txt"
+    beside.write_text("kept\n", encoding="utf-8")
+    (directory / "run.json").write_text("{}\n", encoding="utf-8")
+    listed = ["run.json", str(beside) if absolute else "../beside.txt"]
+    marker = {"schema_version": 1, "status": "complete", "files": listed}
+    (directory / MARKER).write_text(json.dumps(marker), encoding="utf-8")
+
+    recipe_cli._mark_refused_in_place(directory, "a reason", inputs=[], removes=lambda _name: True)
+
+    assert beside.read_text(encoding="utf-8") == "kept\n"
+    assert sorted(p.name for p in directory.iterdir()) == [MARKER, "run.json"]
+    assert f"warning: could not mark {directory} as refused: " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("respelt", [False, True], ids=["not listed", "in another case"])
+def test_marking_refused_leaves_every_file_the_index_does_not_list_by_its_exact_name(
+    tmp_path: Path, respelt: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A case-insensitive disk opens `RUN.JSON` as the listed `run.json`, and no run wrote it."""
+    directory = tmp_path / "guardana-artifact"
+    directory.mkdir()
+    names = ["RUN.JSON", "REPORT.TXT", "JUNIT.XML"] if respelt else ["report.txt", "junit.xml"]
+    for name in names:
+        (directory / name).write_text("mine", encoding="utf-8")
+    listed = ["run.json", "report.txt", "junit.xml"] if respelt else ["run.json"]
+    marker = {"schema_version": 1, "status": "complete", "files": listed}
+    (directory / MARKER).write_text(json.dumps(marker), encoding="utf-8")
+
+    recipe_cli._mark_refused_in_place(directory, "a reason", inputs=[], removes=lambda _name: True)
+
+    present = {entry.name: entry for entry in directory.iterdir()}
+    assert {name: present[name].read_text(encoding="utf-8") for name in names} == dict.fromkeys(
+        names, "mine"
+    )
+    index = json.loads((directory / MARKER).read_text(encoding="utf-8"))
+    assert index["status"] == "refused"
+    assert set(index["files"]) == present.keys() - {MARKER, *names}
+    if not respelt:
+        assert "report.txt is not a file an earlier run wrote" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs links")
+def test_marking_refused_touches_nothing_through_a_linked_directory(tmp_path: Path) -> None:
+    elsewhere, directory = tmp_path / "elsewhere", tmp_path / "guardana-artifact"
+    publish(elsewhere, {"run.json": "{}", "junit.xml": "green"}, status="complete")
+    before = {entry.name: entry.read_bytes() for entry in elsewhere.iterdir()}
+    directory.symlink_to(elsewhere)
+
+    recipe_cli._mark_refused_in_place(directory, "a reason", inputs=[], removes=lambda _name: True)
+
+    assert {entry.name: entry.read_bytes() for entry in elsewhere.iterdir()} == before
+
+
+def test_a_file_put_into_the_artifact_during_the_run_is_kept_and_named(
+    tmp_path: Path, wire: _Wire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = _team(tmp_path, wire.url)
+    _locked(recipe)
+    out = _artifact(recipe)
+    verify = recipe_cli._verify
+
+    def verify_while_somebody_writes(*args: Any) -> Verification:  # noqa: ANN401
+        (out / "notes.md").write_text("mine", encoding="utf-8")
+        return verify(*args)
+
+    monkeypatch.setattr(recipe_cli, "_verify", verify_while_somebody_writes)
+
+    result = _invoke("run", str(recipe))
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert not (out / "notes.md").exists()
+    (kept,) = tmp_path.glob(f".{out.name}.old.*/notes.md")
+    assert kept.read_text(encoding="utf-8") == "mine"
+    assert "warning:" in result.output
+    assert kept.parent.name in "".join(result.output.split())
+
+
+def test_a_reader_that_closes_the_pipe_does_not_cost_the_run_its_artifact(
+    tmp_path: Path, wire: _Wire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = _team(tmp_path, wire.url)
+    _locked(recipe)
+    _close_the_pipe(monkeypatch)
+
+    _invoke("run", str(recipe))
+
+    index = json.loads((_artifact(recipe) / MARKER).read_text(encoding="utf-8"))
+    assert (index["status"], "run.json" in index["files"]) == ("complete", True)
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["read to its end", "closed by the reader"])
+def test_a_finished_run_kept_beside_the_artifact_is_named_whoever_reads_the_report(
+    tmp_path: Path, wire: _Wire, closed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = _team(tmp_path, wire.url)
+    _locked(recipe)
+    _refuse_to_publish(monkeypatch, "complete", note="the finished run is in elsewhere")
+    if closed:
+        _close_the_pipe(monkeypatch)
+
+    result = _invoke("run", str(recipe))
+
+    said = normalised(result.stderr)
+    assert "error: could not write the artifact to" in said
+    assert said.endswith("No space left on device; the finished run is in elsewhere")
+    assert result.exit_code == (1 if closed else ExitCode.INVALID_USAGE)
+    assert ("rule(s) run" in result.stdout) is not closed
+
+
+def test_an_artifact_that_cannot_be_marked_refused_says_where_its_files_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = _graded_recording(tmp_path, kind="application", recorded="model_harness")
+    _refuse_to_publish(monkeypatch, "refused", note="what was in it is in elsewhere")
+
+    result = _invoke("run", str(recipe))
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    said = normalised(result.stderr)
+    assert "as refused: [Errno 28] No space left on device; what was in it is in elsewhere" in said
+
+
+def _close_the_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make writing to standard output fail as it does once its reader is gone."""
+    echo = typer.echo
+
+    def closed(message: str = "", *, err: bool = False) -> None:
+        if not err:
+            raise BrokenPipeError(errno.EPIPE, os.strerror(errno.EPIPE))
+        echo(message, err=True)
+
+    monkeypatch.setattr(typer, "echo", closed)
+
+
+def _refuse_to_publish(monkeypatch: pytest.MonkeyPatch, failing: str, *, note: str) -> None:
+    """Fail to put an artifact of the status `failing` in place, with `note` on the error."""
+
+    def publish_or_fail(directory: Path, files: Mapping[str, str], status: str) -> None:
+        if status != failing:
+            publish(directory, files, status)
+            return
+        failure = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        failure.add_note(note)
+        raise failure
+
+    monkeypatch.setattr(recipe_cli, "publish", publish_or_fail)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs file modes a non-root user cannot write past",
+)
+@pytest.mark.parametrize("during", [False, True], ids=["before the run", "during the run"])
+def test_an_artifact_that_cannot_be_written_is_refused_and_never_an_internal_error(
+    tmp_path: Path, wire: _Wire, during: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = _team(tmp_path, wire.url)
+    _locked(recipe)
+    out = _artifact(recipe)
+    verify = recipe_cli._verify
+
+    def verify_while_the_folder_closes(*args: Any) -> Verification:  # noqa: ANN401
+        verification = verify(*args)
+        tmp_path.chmod(0o500)
+        return verification
+
+    monkeypatch.setattr(recipe_cli, "_verify", verify_while_the_folder_closes)
+    if not during:
+        tmp_path.chmod(0o500)
+    try:
+        result = _invoke("run", str(recipe))
+    finally:
+        tmp_path.chmod(0o700)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "error: could not write" in normalised(result.output)
+    assert len(wire.requests) == during
+    if during:
+        assert json.loads((out / MARKER).read_text(encoding="utf-8"))["status"] == "incomplete"
+    else:
+        assert not out.exists()
 
 
 def _ran(tmp_path: Path, wire: _Wire) -> tuple[Path, _Earlier]:
