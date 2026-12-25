@@ -1,35 +1,65 @@
-"""Safely construct YAML while preserving source context for malformed scalars."""
+"""Safely construct YAML while preserving source context for malformed values."""
+
+import reprlib
 
 import yaml
 
+_UNCHECKED = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
+"""What PyYAML lets out of a document that holds a value it cannot convert."""
+
 
 class ScalarSafeLoader(yaml.SafeLoader):
-    """Report malformed scalar construction through PyYAML's marked error type."""
+    """Report every value that cannot be constructed through PyYAML's marked error type."""
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
-        """Construct a node, preserving source context when scalar conversion fails."""
+        """Construct a node, preserving source context when a conversion fails."""
+        found = f": {reprlib.repr(node.value)}" if isinstance(node, yaml.ScalarNode) else ""
         try:
             value: object = super().construct_object(node, deep)
+            if isinstance(value, int):
+                # A binary, octal or hexadecimal integer can be longer than Python prints, and
+                # every message that names it would fail.
+                str(value)
         except yaml.constructor.ConstructorError as exc:
-            if isinstance(node, yaml.ScalarNode):
-                exc.problem = f"{exc.problem}: {node.value!r}"
+            exc.problem = f"{exc.problem}{found}"
             raise
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
-            if not isinstance(node, yaml.ScalarNode):
-                raise
-            problem = f"{exc}: {node.value!r}"
+        except _UNCHECKED as exc:
+            problem = f"{exc}{found}"
             raise yaml.constructor.ConstructorError(None, None, problem, node.start_mark) from exc
         return value
 
+    def construct_scalar(self, node: yaml.Node) -> str:
+        """Return a scalar's text, refusing a mapping, which PyYAML reads by its `=` key."""
+        if not isinstance(node, yaml.ScalarNode):
+            problem = "expected a single value, but found a mapping or a sequence"
+            raise yaml.constructor.ConstructorError(None, None, problem, node.start_mark)
+        text: str = super().construct_scalar(node)
+        return text
+
 
 def load_yaml(text: str, loader_class: type[ScalarSafeLoader] = ScalarSafeLoader) -> object:
-    """Read one safe YAML document, raising YAML errors for malformed scalars and deep nesting."""
+    """Read one safe YAML document, raising a YAML error for every document that is not one."""
     loader = loader_class(text)
     try:
-        return loader.get_single_data()
+        node = _composed(loader)
+        return None if node is None else loader.construct_document(node)
     except RecursionError as exc:
         # PyYAML composes and constructs recursively, so nesting depth is bounded by the
         # interpreter's stack rather than by the reader; callers already refuse YAMLError.
         raise yaml.YAMLError("the document nests deeper than a YAML reader can follow") from exc
+    except _UNCHECKED as exc:
+        raise yaml.YAMLError(f"the document holds a value that cannot be read: {exc}") from exc
     finally:
         loader.dispose()
+
+
+def _composed(loader: ScalarSafeLoader) -> yaml.Node | None:
+    """Return the document's root node, reporting a value PyYAML converts unchecked as it scans.
+
+    That is an escape naming no character and a `%YAML` version too long to be a number.
+    """
+    try:
+        return loader.get_single_node()
+    except _UNCHECKED as exc:
+        problem = f"found a value out of range: {exc}"
+        raise yaml.MarkedYAMLError(problem=problem, problem_mark=loader.get_mark()) from exc
