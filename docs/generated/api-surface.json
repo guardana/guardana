@@ -5478,9 +5478,14 @@
           "name": "_conclusions"
         },
         {
-          "annotation": "set[str]",
+          "annotation": "set[tuple[str, str | None]]",
           "has_default": true,
           "name": "_examined"
+        },
+        {
+          "annotation": "set[tuple[str, str]]",
+          "has_default": true,
+          "name": "_unread"
         },
         {
           "annotation": "list[CoverageShortfall]",
@@ -5540,9 +5545,35 @@
               "has_default": false,
               "kind": "positional_or_keyword",
               "name": "path"
+            },
+            {
+              "annotation": "str | None",
+              "has_default": true,
+              "kind": "positional_or_keyword",
+              "name": "format"
+            },
+            {
+              "annotation": "Iterable[str]",
+              "has_default": true,
+              "kind": "positional_or_keyword",
+              "name": "unread"
             }
           ],
           "returns": "None"
+        },
+        "examined_formats": {
+          "async": false,
+          "decorators": [],
+          "kind": "function",
+          "parameters": [
+            {
+              "annotation": null,
+              "has_default": false,
+              "kind": "positional_or_keyword",
+              "name": "self"
+            }
+          ],
+          "returns": "frozenset[tuple[str, str | None]]"
         },
         "examined_paths": {
           "async": false,
@@ -5665,6 +5696,20 @@
             }
           ],
           "returns": "tuple[CoverageShortfall, ...]"
+        },
+        "unread_formats": {
+          "async": false,
+          "decorators": [],
+          "kind": "function",
+          "parameters": [
+            {
+              "annotation": null,
+              "has_default": false,
+              "kind": "positional_or_keyword",
+              "name": "self"
+            }
+          ],
+          "returns": "frozenset[tuple[str, str]]"
         }
       }
     },

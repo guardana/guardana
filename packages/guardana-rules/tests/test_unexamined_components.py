@@ -210,8 +210,8 @@ def test_a_profile_without_the_pickle_rule_does_not_pass_a_gguf_that_is_also_a_p
     result = _scan(tmp_path, _WITHOUT_THE_PICKLE_RULE)
 
     unexamined = _unexamined(result)
-    assert list(unexamined) == ["gguf"]
-    assert str(tmp_path / name) in unexamined["gguf"]
+    assert list(unexamined) == ["pickle"]
+    assert str(tmp_path / name) in unexamined["pickle"]
     assert gate_outcome(result, _WITHOUT_THE_PICKLE_RULE.policy) is GateOutcome.INDETERMINATE
 
 
@@ -264,8 +264,8 @@ def test_a_profile_without_the_keras_rule_does_not_pass_a_gguf_that_is_also_hdf5
     result = _scan(tmp_path, _WITHOUT_THE_KERAS_RULE)
 
     unexamined = _unexamined(result)
-    assert list(unexamined) == ["gguf"]
-    assert str(tmp_path / name) in unexamined["gguf"]
+    assert list(unexamined) == ["keras-hdf5"]
+    assert str(tmp_path / name) in unexamined["keras-hdf5"]
     assert gate_outcome(result, _WITHOUT_THE_KERAS_RULE.policy) is GateOutcome.INDETERMINATE
 
 

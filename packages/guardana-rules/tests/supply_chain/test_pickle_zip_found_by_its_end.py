@@ -25,6 +25,7 @@ from guardana.core.runner import Runner
 from guardana.core.target import ArtifactTarget
 from guardana.core.testing import build_gguf
 from guardana.rules.supply_chain import keras_lambda, pickle_opcode
+from guardana.rules.supply_chain._forms import SHARED_SUFFIXES
 from guardana.rules.supply_chain._zip import torch_finds_directory
 from guardana.rules.supply_chain.chat_template import ChatTemplateRule
 from guardana.rules.supply_chain.keras_lambda import KerasLambdaRule
@@ -137,7 +138,9 @@ def test_a_pickle_in_a_zip_behind_other_bytes_is_reported(
 
     assert [title for title, _ in findings] == [_CRITICAL]
     assert "os.system" in findings[0][1]
-    assert ctx.examined_paths() == set()
+    shared = (tmp_path / name).suffix in SHARED_SUFFIXES
+    assert ctx.examined_formats() == ({(str(tmp_path / name), "zip")} if shared else set())
+    assert ctx.unread_formats() == set()
 
 
 @pytest.mark.parametrize("name", _CONTENT_NAMES)
@@ -327,14 +330,18 @@ def test_a_gguf_followed_by_a_zip_fails_on_the_pickle_it_holds(tmp_path: Path) -
     assert gate_outcome(result, Policy()) is GateOutcome.FAIL
 
 
-def test_a_gguf_followed_by_a_clean_zip_stays_undecided(tmp_path: Path) -> None:
+def test_a_gguf_followed_by_a_clean_zip_passes_once_both_were_read(tmp_path: Path) -> None:
     gguf = build_gguf({"tokenizer.chat_template": "{{ messages }}"})
     (tmp_path / "model.bin").write_bytes(_behind(gguf, _CLEAN))
 
-    result = _run(tmp_path, PickleOpcodeRule(), ChatTemplateRule(), KerasLambdaRule())
+    both = _run(tmp_path, PickleOpcodeRule(), ChatTemplateRule())
+    template_only = _run(tmp_path, ChatTemplateRule(), KerasLambdaRule())
+    pickles_only = _run(tmp_path, PickleOpcodeRule(), KerasLambdaRule())
 
-    assert not result.findings
-    assert gate_outcome(result, Policy()) is GateOutcome.INDETERMINATE
+    assert (both.findings, both.coverage_shortfall) == ((), ())
+    assert gate_outcome(both, Policy()) is GateOutcome.PASS
+    assert [gap.name for gap in template_only.coverage_shortfall] == ["zip"]
+    assert [gap.name for gap in pickles_only.coverage_shortfall] == ["gguf"]
 
 
 @pytest.mark.parametrize("name", ["model.bin", "model.sav", "blob"])
@@ -495,24 +502,79 @@ def test_a_tar_followed_by_an_exported_program_reports_only_its_pickle(
     assert [title for title, _ in findings] == [_CRITICAL]
 
 
+def test_a_file_two_rules_each_read_part_of_passes_only_beside_both(tmp_path: Path) -> None:
+    hdf5 = _HDF5 + b'...{"class_name": "Dense"}...' + bytes(64)
+    (tmp_path / "bundle").write_bytes(_CLEAN.ljust(512, b"\x00") + hdf5)
+
+    both = _run(tmp_path, PickleOpcodeRule(), KerasLambdaRule())
+
+    assert (both.findings, both.coverage_shortfall) == ((), ())
+    assert gate_outcome(both, Policy()) is GateOutcome.PASS
+    for rule, left in ((PickleOpcodeRule(), "keras-hdf5"), (KerasLambdaRule(), "pickle")):
+        alone = _run(tmp_path, rule, ChatTemplateRule())
+        assert {gap.name for gap in alone.coverage_shortfall} == {left}
+        assert gate_outcome(alone, Policy()) is GateOutcome.INDETERMINATE
+
+
 @pytest.mark.parametrize(
-    "content",
+    ("name", "member"),
     [
-        _CLEAN.ljust(512, b"\x00") + _HDF5 + b'...{"class_name": "Dense"}...' + bytes(64),
-        _tar({"weights.h5": _HDF5 + b'...{"class_name": "Dense"}...' + bytes(64)}),
+        ("bundle", "weights.h5"),
+        ("backup.dat", "weights.h5"),
+        ("model.bin", "weights"),
+        # zlib data starts as this name does, and a name read by its head has both readings made.
+        ("bundle", "xgboost"),
+        ("backup.dat", "xgboost"),
     ],
-    ids=["a pickle with HDF5 behind it", "a tar whose first member is HDF5"],
 )
-def test_a_file_two_rules_each_read_part_of_stays_undecided(tmp_path: Path, content: bytes) -> None:
-    (tmp_path / "bundle").write_bytes(content)
+def test_a_tar_whose_first_member_is_hdf5_passes_once_both_were_read(
+    tmp_path: Path, name: str, member: str
+) -> None:
+    """The HDF5 library opens such a tar as a file with a userblock."""
+    hdf5 = _HDF5 + b'...{"class_name": "Dense"}...' + bytes(64)
+    (tmp_path / name).write_bytes(_tar({member: hdf5, "README": b"hello\n"}))
+
+    both = _run(tmp_path, PickleOpcodeRule(), KerasLambdaRule())
+    keras_only = _run(tmp_path, KerasLambdaRule())
+    pickles_only = _run(tmp_path, PickleOpcodeRule())
+
+    assert (both.findings, both.coverage_shortfall) == ((), ())
+    assert [gap.name for gap in keras_only.coverage_shortfall] == ["pickle"]
+    assert [gap.name for gap in pickles_only.coverage_shortfall] == ["keras-hdf5"]
+
+
+@pytest.mark.parametrize(
+    ("name", "gate", "gaps"),
+    [
+        ("model.bin", GateOutcome.INDETERMINATE, ["pickle"]),
+        ("x.dat", GateOutcome.FAIL, []),
+    ],
+)
+def test_a_file_that_is_a_tar_and_a_gzip_of_one_is_cleared_only_where_both_are_read(
+    tmp_path: Path, name: str, gate: GateOutcome, gaps: list[str]
+) -> None:
+    """The block is a valid v7 tar header and a gzip header whose extra field skips the rest."""
+    inner = gzip.compress(_tar({"model.pkl": _SYSTEM}), mtime=0)
+    hdf5 = _HDF5 + b'...{"class_name": "Dense"}...' + bytes(64)
+    skipped = 2048 - 12
+    block = bytearray(b"\x1f\x8b\x08\x04" + inner[4:10] + struct.pack("<H", skipped))
+    block += bytes(512 - len(block))
+    block[100:108], block[124:136] = b"0000644\0", b"%011o\0" % len(hdf5)
+    block[148:156] = b" " * 8
+    block[148:156] = b"%06o\0 " % sum(block)
+    data = bytes(block) + hdf5.ljust(512, b"\0")
+    (tmp_path / name).write_bytes(data[: skipped + 12].ljust(skipped + 12, b"\0") + inner[10:])
+    with tarfile.open(tmp_path / name) as archive:
+        assert archive.getmembers(), "the file is no tar, so this measures nothing"
+    assert gzip.decompress((tmp_path / name).read_bytes())[:9] == b"model.pkl"
 
     result = _run(tmp_path, PickleOpcodeRule(), KerasLambdaRule(), ChatTemplateRule())
 
-    assert not result.findings
-    assert gate_outcome(result, Policy()) is GateOutcome.INDETERMINATE
+    assert gate_outcome(result, Policy()) is gate
+    assert [gap.name for gap in result.coverage_shortfall] == gaps
 
 
-def test_hdf5_whose_second_read_fails_is_still_read_and_left_unmarked(
+def test_hdf5_whose_second_read_fails_is_still_read_and_leaves_the_rest_unread(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(handle: IO[bytes]) -> bool:
@@ -526,7 +588,8 @@ def test_hdf5_whose_second_read_fails_is_still_read_and_left_unmarked(
     findings = list(KerasLambdaRule().run(ArtifactTarget(tmp_path), ctx))
 
     assert [finding.severity.name for finding in findings] == ["HIGH"]
-    assert ctx.examined_paths() == set()
+    assert ctx.examined_formats() == {(str(tmp_path / "model.bin"), "keras-hdf5")}
+    assert {form for _, form in ctx.unread_formats()} == {"gguf", "pickle", "zip"}
 
 
 def test_a_directory_declared_past_the_end_of_the_file_is_not_found() -> None:

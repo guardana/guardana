@@ -28,6 +28,16 @@ from guardana.core.taxonomy import (
 )
 from guardana.rules._base import ArtifactRule
 from guardana.rules.supply_chain import _samples
+from guardana.rules.supply_chain._forms import (
+    GGUF,
+    KERAS,
+    KERAS_HDF5,
+    KERAS_MEMBERS,
+    PICKLE,
+    PYTORCH,
+    SHARED_SUFFIXES,
+    ZIP,
+)
 from guardana.rules.supply_chain._leads import lead_verdict, unread_component, unscanned_verdict
 from guardana.rules.supply_chain._reading import (
     LFS_POINTER_REASON,
@@ -67,7 +77,7 @@ _HDF5_SUFFIXES = (".h5", ".hdf5")
 # tf_keras loads any HDF5 file as a model whatever it is called, so these names, which
 # other formats share, are read when the signature sits where the HDF5 library looks for
 # it: the names loaders open by content, no suffix included, and those HDF5 is saved under.
-_HDF5_SNIFFED_SUFFIXES = (".bin", ".sav", ".p", ".model", ".dat", "", ".hdf", ".weights", ".tf")
+_HDF5_SNIFFED_SUFFIXES = (*SHARED_SUFFIXES, ".hdf", ".weights", ".tf")
 # An unzipped Keras model is a directory holding `config.json`; one beside any of
 # Keras' own files is read, while a lone `config.json` belongs to anything.
 _DIRECTORY_CONFIG = "config.json"
@@ -642,12 +652,17 @@ class KerasLambdaRule(ArtifactRule):
         )
 
     def run(self, target: Target, ctx: RuleContext) -> Iterable[Finding]:
-        """Parse Keras configs structurally; scan HDF5 models for the class markers."""
+        """Parse Keras configs structurally; scan HDF5 models for the class markers.
+
+        Only the config of a `.keras` archive is read here, and only the HDF5 data of a file
+        judged by its content: the archive's other members, and whatever else such a file opens
+        as, are named unread.
+        """
         if not isinstance(target, FileReader):
             return
         for path in target.iter_files((".keras",)):
             yield from self._scan_keras(path, ctx)
-            ctx.examined(path)
+            ctx.examined(path, KERAS, unread=(KERAS_MEMBERS,))
         for path in _directory_configs(target):
             config = _read_json_file(path)
             yield from self._scan_config(path, config, ctx, "not a readable Keras config")
@@ -656,11 +671,10 @@ class KerasLambdaRule(ArtifactRule):
             yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
             ctx.examined(path)
         for path in target.iter_files(_HDF5_SNIFFED_SUFFIXES):
-            signature, head, opens_otherwise = _hdf5_signature_or_loader_head(path)
+            signature, head, others = _hdf5_signature_or_loader_head(path)
             if signature:
                 yield from self._byte_scan(path, ctx, fallback_reason=None, hdf5=True)
-                if not opens_otherwise:
-                    ctx.examined(path)
+                ctx.examined(path, KERAS_HDF5, unread=others)
             elif head is not None:
                 yield self._unscanned(path, head, ctx)
                 ctx.examined(path)
@@ -1000,15 +1014,14 @@ def _loader_head(data: bytes, *, cut: bool) -> str | None:
     return None
 
 
-def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None, bool]:
-    """Whether HDF5 opens `path`, why a loader reads its first bytes, and if it opens otherwise.
+def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None, tuple[str, ...]]:
+    """Whether HDF5 opens `path`, why a loader reads its first bytes, and what else it opens as.
 
     A signature past the read bound still counts: the byte scan then reports the file
     as read only in part instead of passing over it. Without one, a name `pickle_opcode`
     does not read by content is judged by its first bytes here, from the same open. Under
-    a name it does read, HDF5 behind a pickle, an archive or a GGUF header, or beside a zip
-    found by its end record, is not counted as examined here, since a run counts a file
-    whichever rule marks it.
+    a name it does read, the formats the HDF5 data is behind or in front of are named, or
+    every one of them when the file cannot be read again.
     """
     named = file_suffix(path.name).lower() in _PICKLE_UNREAD_SUFFIXES
     found = False
@@ -1017,22 +1030,27 @@ def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None, bool]:
             size = os.fstat(handle.fileno()).st_size
             found = find_hdf5_signature(handle, size) is not None
             if found and named:
-                return True, None, False
+                return True, None, ()
             if not found and not named:
-                return False, None, False
+                return False, None, ()
             handle.seek(0)
             head = handle.read(HEAD_MAX_BYTES + 1)
             loader_head = _loader_head(head, cut=len(head) > HEAD_MAX_BYTES)
             if found:
-                gguf = head.startswith(_GGUF_MAGIC)
-                return True, None, gguf or loader_head is not None or opens_by_its_end(handle)
+                zipped = head.startswith(_ZIP_HEADS)
+                seen = (
+                    (GGUF, head.startswith(_GGUF_MAGIC)),
+                    (PYTORCH if zipped else PICKLE, loader_head is not None),
+                    (ZIP, not zipped and opens_by_its_end(handle)),
+                )
+                return True, None, tuple(name for name, opens in seen if opens)
     except OSError:
         if found:
-            return True, None, True
+            return True, None, (GGUF, PICKLE, ZIP)
         # Nothing else reads these names by content, so one that is no regular file or
         # cannot be opened is reported here rather than passed over.
-        return False, _UNREAD_FILE if named else None, False
-    return False, loader_head, False
+        return False, _UNREAD_FILE if named else None, ()
+    return False, loader_head, ()
 
 
 def _read_json_file(path: Path) -> object:
