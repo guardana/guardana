@@ -3,12 +3,15 @@
 import importlib.metadata
 import importlib.resources
 import keyword
+import os
 import re
+import stat
 from pathlib import Path
 from typing import Annotated
 
 import typer
 import yaml
+from guardana.cli._paths import inspect_or_exit, uninspected
 from guardana.cli.exit_codes import ExitCode
 from guardana.core import __version__ as core_version
 from guardana.core.pack import EXTENSION_API_VERSION, MANIFEST_NAME
@@ -127,10 +130,16 @@ def _check_name(name: str) -> _Names:
     )
 
 
-def _check_directory(target: Path) -> None:
-    if not target.is_dir():
+_NO_PACK = "no pack was written"
+
+
+def _check_directory(target: Path, found: os.stat_result) -> None:
+    if not stat.S_ISDIR(found.st_mode):
         raise _refuse(f"{target} is not a directory; --dir names where the pack goes")
-    occupied = sorted(p.name for p in target.iterdir() if p.name not in _IGNORED_WHEN_EMPTY)
+    try:
+        occupied = sorted(p.name for p in target.iterdir() if p.name not in _IGNORED_WHEN_EMPTY)
+    except OSError as exc:
+        raise _refuse(f"{uninspected(target, exc)}, so {_NO_PACK}") from exc
     if occupied:
         raise _refuse(
             f"{target} is not empty ({', '.join(occupied[:_NAMED_IN_A_REFUSAL])}"
@@ -171,8 +180,9 @@ def new_pack(
         raise _refuse(f"unknown shape(s) {', '.join(unknown)}; use {', '.join(_SHAPES)}")
 
     target = dir if dir is not None else Path(name)
-    if target.exists():
-        _check_directory(target)
+    found = inspect_or_exit(target, _NO_PACK)
+    if found is not None:
+        _check_directory(target, found)
 
     package = target / "src" / names.module
     catalog = package / "catalog"

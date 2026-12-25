@@ -22,6 +22,7 @@ from guardana.cli._contracts import (
 from guardana.cli._exit import refuse_invalid_profile, refuse_unenforceable_budget
 from guardana.cli._formats import FORMAT_HELP
 from guardana.cli._outputs import select_outputs, warn_without_a_reporter
+from guardana.cli._paths import is_directory, refuse_an_uninspectable_destination
 from guardana.cli._plugins import (
     AllowPluginOption,
     PluginsOption,
@@ -34,7 +35,6 @@ from guardana.cli._reporting import installed_reporter_or_check, submit_safely
 from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._run_meta import build_manifest, detect_deployment, target_identity
 from guardana.cli._sidecar import (
-    is_directory,
     refuse_writing_over_an_input,
     refuse_writing_over_named_inputs,
     same_file,
@@ -136,6 +136,8 @@ def analyze_trace(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface pl
     refuse_writing_over_named_inputs(output, named)
     _refuse_writing_the_trace_beside(write_trace, output)
     _refuse_writing_the_trace_over(write_trace, [*((None, path) for path in inputs), *named])
+    refuse_an_uninspectable_destination(output, "the report")
+    refuse_an_uninspectable_destination(write_trace, "the trace")
     installed_reporter = installed_reporter_or_check(reporter)
     prof = resolve_profile(profile, preset)
     named_by_profile = profile_file_inputs(prof)

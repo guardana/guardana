@@ -226,7 +226,7 @@ class Verification:
             _remove_earlier_exchanges(path, sidecar, None if partner else earlier, partner)
             return
         if partner is not None or (
-            sidecar.is_file() and not sidecar.is_symlink() and earlier is None
+            _is_file(sidecar) and not sidecar.is_symlink() and earlier is None
         ):
             whose = f"{partner} recorded" if partner else f"no run saved at {path} recorded"
             raise FileExistsError(
@@ -272,7 +272,7 @@ def _staged(destination: Path, data: bytes) -> Path:
 
 def _set_aside(path: Path) -> Path | None:
     """Rename the file or link at `path` to a name beside it and return that, or None."""
-    if not (path.is_file() or path.is_symlink()):
+    if not _is_file_or_link(path):
         return None
     aside = path.with_name(f".{path.name}.{secrets.token_hex(8)}.earlier")
     path.replace(aside)
@@ -298,7 +298,7 @@ def _remove_earlier_exchanges(
         warnings.warn(
             f"kept {sidecar}: it holds the exchanges {partner} recorded", UserWarning, stacklevel=3
         )
-    elif sidecar.is_file() or sidecar.is_symlink():
+    elif _is_file_or_link(sidecar):
         warnings.warn(
             f"kept {sidecar}: no run saved at {path} before this one recorded it, so it is "
             f"not an earlier run's exchanges",
@@ -316,6 +316,16 @@ def _digest_of(path: Path) -> str | None:
         return None
 
 
+def _is_file(path: Path) -> bool:
+    """Whether `path` is a regular file; False for a path that cannot be inspected."""
+    return os.path.isfile(path)  # noqa: PTH113 — never raises
+
+
+def _is_file_or_link(path: Path) -> bool:
+    """Whether a regular file or any link is at `path`; False when that cannot be told."""
+    return _is_file(path) or os.path.islink(path)  # noqa: PTH114 — never raises
+
+
 def recorded_by_partner(run: Path) -> Path | None:
     """Return the other saved run sharing `run`'s sidecar when it records exactly its bytes.
 
@@ -323,7 +333,7 @@ def recorded_by_partner(run: Path) -> Path | None:
     one of them recorded are never the other's to replace or remove.
     """
     partner = run.with_name(run.stem if run.suffix == ".json" else f"{run.name}.json")
-    if exchanges_path(partner) != exchanges_path(run) or not partner.is_file():
+    if exchanges_path(partner) != exchanges_path(run) or not _is_file(partner):
         return None
     try:
         if run.exists() and partner.samefile(run):
@@ -340,7 +350,7 @@ def exchanges_recorded_by(run: Path) -> str | None:
     a file's name never makes it a run's exchanges. None otherwise.
     """
     sidecar = exchanges_path(run)
-    if not (run.is_file() and sidecar.is_file()):
+    if not (_is_file(run) and _is_file(sidecar)):
         return None
     try:
         record = load_report(run).manifest.exchanges
@@ -498,11 +508,13 @@ class Verifier:
         `relative_to` rewrites file paths in findings, observations and the listing
         relative to that directory, as the CLI does against its working directory; left
         out, they stay where they are, a relative one spelled with `/`. A path that does
-        not exist raises `FileNotFoundError`:
-        a scan of a typo would find nothing and pass.
+        not exist raises `FileNotFoundError`: a scan of a typo would find nothing and pass.
+        One that cannot be inspected raises the `OSError` that says why.
         """
-        if not path.exists():
-            raise FileNotFoundError(f"{path} does not exist, so there is nothing to scan")
+        try:
+            path.stat()
+        except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
+            raise FileNotFoundError(f"{path} does not exist, so there is nothing to scan") from exc
         target = ArtifactTarget(path, excludes=self.profile.path_excludes)
         reference = relativize(target.ref, relative_to)
         return self._verify(

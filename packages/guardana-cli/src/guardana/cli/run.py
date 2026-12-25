@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -9,6 +10,7 @@ import typer
 from guardana.cli._atomic import write_whole
 from guardana.cli._formats import ReportFormat
 from guardana.cli._outputs import earlier_run_kept, remove_earlier_exchanges
+from guardana.cli._paths import refuse_an_uninspectable_destination
 from guardana.cli._sidecar import refuse_writing_over_an_input, same_file
 from guardana.core.formats._stream import read_regular
 from guardana.core.manifest import RunManifest
@@ -226,6 +228,7 @@ def migrate(
             err=True,
         )
         raise typer.Exit(code=_INVALID_USAGE)
+    refuse_an_uninspectable_destination(output, "the run")
     try:
         data = read_regular(path, MAX_REPORT_BYTES)
         if len(data) > MAX_REPORT_BYTES:
@@ -364,7 +367,7 @@ def _exchanges_to_copy(path: Path, destination: Path, digest: str | None) -> byt
             err=True,
         )
         return None
-    if not (beside.exists() or beside.is_symlink()):
+    if not os.path.lexists(beside):
         return kept
     there = _exchanges_bytes(beside)
     if there is not None and _digest_of(there) == digest:

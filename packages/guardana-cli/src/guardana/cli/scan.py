@@ -13,6 +13,7 @@ from guardana.cli._outputs import (
     select_outputs,
     warn_without_a_reporter,
 )
+from guardana.cli._paths import inspect_or_exit, refuse_an_uninspectable_destination
 from guardana.cli._plugins import (
     AllowPluginOption,
     NoPluginsOption,
@@ -93,16 +94,9 @@ def _refuse_a_target_that_is_not_there(path: Path) -> None:
     A path that cannot be inspected, such as one inside a folder this user may not
     enter, is refused the same way: whether it exists is unknown, and nothing was read.
     """
-    try:
-        path.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        problem = f"{path} does not exist, so there is nothing to scan"
-    except OSError as exc:
-        problem = f"{path} cannot be inspected ({exc.strerror or exc}), so nothing was scanned"
-    else:
-        return
-    typer.echo(f"error: {problem}", err=True)
-    raise typer.Exit(code=ExitCode.INVALID_USAGE)
+    if inspect_or_exit(path, "nothing was scanned") is None:
+        typer.echo(f"error: {path} does not exist, so there is nothing to scan", err=True)
+        raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
 def _path_to_scan(path: Path | None) -> Path:
@@ -240,6 +234,8 @@ def scan(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is t
         [path, baseline, profile, *rules, ignore_file_of(path)],
         rule_flag_inputs(rules),
     )
+    refuse_an_uninspectable_destination(output, "the report")
+    refuse_an_uninspectable_destination(write_baseline, "the baseline")
     installed_reporter = installed_reporter_or_check(reporter)
     refuse_installed_output_beside("--write-baseline", write_baseline, format, installed_reporter)
     collector = installed_reporter is None and bool(reporter)

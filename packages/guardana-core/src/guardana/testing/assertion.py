@@ -170,10 +170,16 @@ def _profile_for(profile: Profile | Path | None, preset: str | None) -> Profile:
 def _existing(path: Path) -> Path:
     """Refuse a path that is not there: a scan of it would look at nothing and pass."""
     __tracebackhide__ = _HIDDEN
-    if not path.exists():
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError, ValueError):
         raise ValueError(
             f"{path} does not exist, so there is nothing to verify. A path that is not "
             f"there yields no files, and a run that looked at nothing must not report a "
             f"pass. Pass a Target for a live model or an agent"
-        )
+        ) from None
+    except OSError as exc:
+        raise ValueError(
+            f"{path} cannot be inspected ({exc.strerror or exc}), so nothing was verified"
+        ) from exc
     return path

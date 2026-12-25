@@ -31,7 +31,7 @@ guardana monitor (--url <base-url> --model <name> | --target <scheme://locator>)
 | `--trials INTEGER` | `1` (or `trials:` in the profile) | Independent attempts per case in every cycle, for rules that grade a sampled reply — same meaning as on `probe`, see [`usage-probe.md`](usage-probe.md#repeated-trials). A cycle costs its requests times this |
 | `--profile PATH` | none (built-in default profile) | Path to a `guardana.yaml` policy file |
 | `--preset [ci\|pre-training\|monitor\|release]` | none | Named policy preset (mutually exclusive with `--profile`); `--preset monitor` fails on HIGH **and** on inconclusive — see [`profiles.md`](profiles.md#named-presets---preset) |
-| `--rules PATH` | none | Directory or file of custom YAML rules; repeatable. Combined with the profile's `rules.paths` — see [`writing-rules.md`](writing-rules.md). A malformed rule file is a warning, never an abort. |
+| `--rules PATH` | none | Directory or file of custom YAML rules; repeatable. Combined with the profile's `rules.paths` — see [`writing-rules.md`](writing-rules.md). A malformed rule file is a warning, never an abort. A path that cannot be inspected or a directory that cannot be listed is refused with exit `3`. |
 | `--reporter TEXT` | none | Forward each **alert's** findings and the gate the watch reached for its cycle to a collector, e.g. `server://https://collector.example.com`; an [installed reporter](outputs.md) needs a saved run, so `<name>://` is refused with exit `3` |
 | `--ai-system TEXT` | none | Which AI system this watch verifies, e.g. `support-agent`, sent with each forwarded alert. Never guessed. |
 | `--environment TEXT` | none | Where it runs, e.g. `production`. Never guessed from a branch name. |

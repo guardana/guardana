@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from guardana.cli._paths import inspect_or_exit
 from guardana.cli.exit_codes import ExitCode
 
 _ENDPOINT_TEMPLATE = """\
@@ -72,7 +73,7 @@ def new_rule(
 
     name = id.rsplit(".", 1)[-1]
     path = dir / f"{name}.yaml"
-    if path.exists():
+    if inspect_or_exit(path, "no rule was written") is not None:
         typer.echo(f"error: {path} already exists; refusing to overwrite.", err=True)
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 

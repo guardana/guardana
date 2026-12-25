@@ -6,9 +6,11 @@ producer recorded, and those bounds belong on the operator's screen rather than 
 document they have not read.
 """
 
+import stat
 from pathlib import Path
 
 import typer
+from guardana.cli._paths import inspect_or_exit
 from guardana.cli.exit_codes import ExitCode
 from guardana.core._path_spelling import portable_ref
 from guardana.core.report import CheckError, ScanResult
@@ -26,10 +28,11 @@ def load_trace_or_exit(path: Path, dialect: Dialect | None) -> TraceRead:
     run over one reports "no findings" and exits `0` — a mistyped path gating a build
     on nothing at all, which is the worst shape of false green this project has.
     """
-    if not path.exists():
+    found = inspect_or_exit(path, "no trace was read")
+    if found is None:
         typer.echo(f"error: {path} does not exist, so there is no trace to analyse", err=True)
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
-    if path.is_dir():
+    if stat.S_ISDIR(found.st_mode):
         typer.echo(f"error: {path} is a directory; pass one JSONL trace file", err=True)
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     try:

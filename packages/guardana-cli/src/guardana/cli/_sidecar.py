@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import typer
+from guardana.cli._paths import is_directory, is_file
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.recording import Recording
 from guardana.core.report import ReportLoadError, load_report
@@ -22,17 +23,20 @@ def same_file(path: Path, other: Path) -> bool:
     """
     try:
         return path.samefile(other)
-    except OSError:
-        # `Path.resolve` raises for a link that loops before Python 3.13; `realpath` never does.
-        return Path(os.path.realpath(path)) == Path(os.path.realpath(other))
+    except (OSError, ValueError):
+        return _followed(path) == _followed(other)
 
 
-def is_directory(path: Path) -> bool:
-    """Whether `path` is a directory; False for a path that cannot be inspected."""
+def _followed(path: Path) -> Path:
+    """Return where `path` leads as far as its links can be followed.
+
+    Before Python 3.13 `Path.resolve` raises for a link that loops and `realpath` for one
+    that cannot be read; later versions stop at the link, as this does.
+    """
     try:
-        return path.is_dir()
-    except OSError:
-        return False
+        return Path(os.path.realpath(path))
+    except (OSError, ValueError):
+        return path if path.parent == path else _followed(path.parent) / path.name
 
 
 def refuse_writing_over_an_input(
@@ -111,7 +115,7 @@ def runs_beside(recording: Path) -> tuple[Path, ...]:
     return tuple(
         run
         for run in candidates
-        if run.name in names and run.is_file() and same_file(exchanges_path(run), recording)
+        if run.name in names and is_file(run) and same_file(exchanges_path(run), recording)
     )
 
 

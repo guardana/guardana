@@ -7,10 +7,12 @@ the run ends, so an interrupted run leaves "did not finish" behind and never las
 
 import json
 import shutil
+import stat
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
+from guardana.cli._paths import inspect_or_exit, uninspected
 from guardana.report.junit import unfinished_document
 
 MARKER = "guardana-artifact.json"
@@ -27,11 +29,12 @@ def claim(directory: Path, recipe: str) -> None:
     """Put a placeholder in `directory` saying the run has not finished.
 
     Raises `ArtifactRefusedError` for a directory with files and no marker, or a path
-    that is not a plain directory.
+    that is not a plain directory, and exits `3` for one that cannot be inspected.
     """
-    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+    found = inspect_or_exit(directory, "the run did not start", follow_links=False)
+    if found is not None and not stat.S_ISDIR(found.st_mode):
         raise ArtifactRefusedError(f"{directory} is not a plain directory the run can replace")
-    foreign = _not_written_by_a_run(directory) if directory.exists() else []
+    foreign = _not_written_by_a_run(directory) if found is not None else []
     if foreign:
         raise ArtifactRefusedError(
             f"{directory} holds files Guardana did not write ({', '.join(foreign[:5])}); "
@@ -70,13 +73,22 @@ def publish(directory: Path, files: Mapping[str, str], status: str) -> None:
 
 def _not_written_by_a_run(directory: Path) -> list[str]:
     """Name every entry the directory's index does not list, so a run never deletes it."""
-    present = sorted(entry.name for entry in directory.iterdir())
+    try:
+        present = sorted(entry.name for entry in directory.iterdir())
+    except OSError as exc:
+        raise ArtifactRefusedError(
+            f"{uninspected(directory, exc)}, so the run did not start"
+        ) from exc
     if not present:
         return []
     try:
         index = json.loads((directory / MARKER).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         return present
+    except OSError as exc:
+        raise ArtifactRefusedError(
+            f"{uninspected(directory / MARKER, exc)}, so the run did not start"
+        ) from exc
     listed = index.get("files") if isinstance(index, dict) else None
     if not isinstance(listed, list):
         return present

@@ -1,9 +1,14 @@
+import os
 from pathlib import Path
 
 import typer
 from guardana.cli._contracts import name_profile_contract_rules
+from guardana.cli._paths import uninspected
+from guardana.cli.exit_codes import ExitCode
 from guardana.core.profile import Profile
 from guardana.core.registry import Registry, yaml_rule_files
+
+_NO_RULES = "so the rules it names cannot load"
 
 
 def load_custom_rules(
@@ -25,7 +30,11 @@ def load_custom_rules(
     must not take down the whole scan — but it is no longer only a warning either.
     The registry keeps it, the result carries it, and the gate fails on it: a rule
     you configured and that never loaded is a gate you think you have and do not.
+
+    A path nothing can be told about exits `3` first, as `refuse_uninspectable_rules` says.
     """
+    paths = [Path(p) for p in profile.rule_paths] + extra_paths
+    refuse_uninspectable_rules(paths)
     for anchored, in_cwd in _only_in_the_working_directory(profile):
         typer.echo(
             f"warning: rules.paths entry {anchored} does not exist; rule paths are read "
@@ -33,12 +42,24 @@ def load_custom_rules(
             f"loaded — write the entry relative to {profile.source}",
             err=True,
         )
-    paths = [Path(p) for p in profile.rule_paths] + extra_paths
     outcome = registry.load_yaml_rule_dirs(paths)
     for error in outcome.errors:
         typer.echo(f"warning: could not load rule — {error.source}: {error.reason}", err=True)
     name_profile_contract_rules(registry, profile, warn=not refuses_contracts)
     return tuple(dict.fromkeys(outcome.loaded))
+
+
+def refuse_uninspectable_rules(paths: list[Path]) -> None:
+    """Exit `3` for a rule path that cannot be inspected or a directory that cannot be listed.
+
+    Which rules it names is unknown then, unlike a missing path or a file that does not load.
+    """
+    for path in paths:
+        try:
+            yaml_rule_files(path)
+        except OSError as exc:
+            typer.echo(f"error: {uninspected(path, exc)}, {_NO_RULES}", err=True)
+            raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 
 def _only_in_the_working_directory(profile: Profile) -> list[tuple[Path, Path]]:
@@ -57,7 +78,7 @@ def _only_in_the_working_directory(profile: Profile) -> list[tuple[Path, Path]]:
             as_written = anchored.relative_to(beside)
         except ValueError:
             continue
-        if not anchored.exists() and as_written.exists():
+        if not anchored.exists() and os.path.exists(as_written):  # noqa: PTH110 — never raises
             pairs.append((anchored, as_written))
     return pairs
 
@@ -74,11 +95,14 @@ def rule_path_problems(profile: Profile, registry: Registry) -> list[str]:
     loadable: list[Path] = []
     for entry in profile.rule_paths:
         path = Path(entry)
+        try:
+            files = yaml_rule_files(path)
+        except OSError as exc:
+            problems.append(f"rules.paths entry {uninspected(path, exc)}, {_NO_RULES}")
+            continue
         if not path.exists():
-            problems.append(
-                f"rules.paths entry {path} does not exist, so the rules it names cannot load"
-            )
-        elif not yaml_rule_files(path):
+            problems.append(f"rules.paths entry {path} does not exist, {_NO_RULES}")
+        elif not files:
             problems.append(
                 f"rules.paths entry {path} holds no .yaml or .yml rule file; files in its "
                 f"subdirectories are not read"

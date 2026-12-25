@@ -1,3 +1,4 @@
+import stat
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import replace
@@ -58,6 +59,13 @@ from guardana.cli._outputs import (
     select_outputs,
     warn_without_a_reporter,
 )
+from guardana.cli._paths import (
+    inspect_or_exit,
+    is_directory,
+    is_file,
+    is_link,
+    refuse_an_uninspectable_destination,
+)
 from guardana.cli._plugins import (
     AllowPluginOption,
     PluginsOption,
@@ -72,7 +80,6 @@ from guardana.cli._run_meta import calibrations_or_exit, detect_deployment, dete
 from guardana.cli._safety_flags import parse_impact
 from guardana.cli._sidecar import (
     digest_of,
-    is_directory,
     refuse_writing_over_named_inputs,
     same_file,
 )
@@ -337,6 +344,7 @@ def probe(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface, target mo
     ]
     refuse_writing_over_named_inputs(output, named_inputs)
     _refuse_a_pin_over_an_input(write_mcp_pin, named_inputs)
+    _refuse_uninspectable_paths(output, write_mcp_pin, mcp_pin)
     seeded = _fixtures(fixtures, elsewhere=target is not None or mcp is not None or a2a is not None)
     if seeded is not None:
         refuse_writing_over_named_inputs(
@@ -588,6 +596,16 @@ def _refuse_a_pin_over_an_input(pin: Path | None, named: Iterable[tuple[str, Pat
             raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
+def _refuse_uninspectable_paths(
+    output: Path | None, write_mcp_pin: Path | None, mcp_pin: Path | None
+) -> None:
+    """Exit `3` for a path the probe uses only once it has contacted the target."""
+    refuse_an_uninspectable_destination(output, "the report")
+    refuse_an_uninspectable_destination(write_mcp_pin, "the pin")
+    if mcp_pin is not None:
+        inspect_or_exit(mcp_pin, "the server cannot be compared with it")
+
+
 def _given(flags: dict[str, object]) -> list[str]:
     return [name for name, value in flags.items() if value is not None]
 
@@ -743,7 +761,10 @@ def _keeping(
         )
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     replaces = earlier_run_kept(output)
-    if sidecar.is_file() and not sidecar.is_symlink() and replaces is None:
+    found = inspect_or_exit(
+        sidecar, "this run's exchanges cannot be kept there", follow_links=False
+    )
+    if found is not None and stat.S_ISREG(found.st_mode) and replaces is None:
         typer.echo(
             f"error: {sidecar} holds exchanges no run saved at {output} recorded, and keeping "
             f"this run's beside it would replace them — choose another --output",
@@ -856,7 +877,7 @@ def _write_exchanges(
             )
         return
     path = exchanges_path(output)
-    if path.is_file() and not path.is_symlink() and digest_of(path) != replaces:
+    if is_file(path) and not is_link(path) and digest_of(path) != replaces:
         typer.echo(
             f"error: {path} changed while the probe ran and no run saved at {output} records "
             f"it, so it was kept and this run's exchanges were not written",

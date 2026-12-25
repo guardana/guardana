@@ -291,6 +291,8 @@ def _output(raw: object, path: Path, where: str) -> Path:
     """Resolve the artifact directory: a subdirectory beside the recipe, never the recipe's own."""
     if not isinstance(raw, str) or not raw.strip():
         raise RecipeError(f"{where}: output.directory must be a relative directory name")
+    if "\0" in raw:
+        raise RecipeError(f"{where}: output.directory {raw!r} holds a null character")
     relative = PurePosixPath(raw)
     if relative.is_absolute() or Path(raw).is_absolute() or ".." in relative.parts:
         raise RecipeError(f"{where}: output.directory must stay beside the recipe, not {raw!r}")
@@ -1039,6 +1041,8 @@ def _text(raw: Mapping[str, Any], key: str, where: str) -> str:
     value = raw.get(key)
     if not isinstance(value, str) or not value.strip():
         raise RecipeError(f"{where}: `{key}` must be a non-empty string")
+    if "\0" in value:
+        raise RecipeError(f"{where}: `{key}` {value!r} holds a null character")
     return value
 
 

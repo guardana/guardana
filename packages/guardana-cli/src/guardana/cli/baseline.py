@@ -10,6 +10,12 @@ from typing import Annotated
 import typer
 from guardana.cli._atomic import write_whole
 from guardana.cli._exit import refuse_invalid_profile
+from guardana.cli._paths import (
+    inspect_or_exit,
+    is_directory,
+    is_file,
+    refuse_an_uninspectable_destination,
+)
 from guardana.cli._plugins import (
     AllowPluginOption,
     PluginsOption,
@@ -20,7 +26,7 @@ from guardana.cli._plugins import (
 from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._profile_files import profile_file_inputs
 from guardana.cli._rules_loading import load_custom_rules
-from guardana.cli._sidecar import is_directory, kept_by_a_run, same_file
+from guardana.cli._sidecar import kept_by_a_run, same_file
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode, code_for
 from guardana.core.gate import GateOutcome, open_questions, refused_by
@@ -91,7 +97,7 @@ def _path_target(path: Path | None, excludes: tuple[str, ...]) -> ArtifactTarget
     """Build a baseline's legacy path target without accepting a missing tree."""
     if path is None:
         raise typer.BadParameter("pass a path to scan, or --target scheme://locator")
-    if not path.exists():
+    if inspect_or_exit(path, "nothing was scanned") is None:
         raise typer.BadParameter(f"{path} does not exist, so there is nothing to scan")
     return ArtifactTarget(path, excludes=excludes)
 
@@ -173,7 +179,7 @@ def refuse_a_report_over_a_scanned_file(
         (written, _reads_as_a_saved_run),
         (exchanges_path(written), kept_by_a_run),
     ):
-        if not target.is_file():
+        if not is_file(target):
             continue
         listed = next((Path(file) for file in scope.files if same_file(target, Path(file))), None)
         if listed is None or earlier(target):
@@ -271,6 +277,7 @@ def create(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is
     refuse_a_baseline_over_an_input(
         "--output", output, [(None, path), (None, profile), (None, ignore_file_of(path))]
     )
+    refuse_an_uninspectable_destination(output, "the baseline")
     prof = resolve_profile(profile, preset)
     refuse_a_baseline_over_an_input("--output", output, profile_file_inputs(prof))
     resolved = resolve_trust(plugins, allow_plugin, prof)

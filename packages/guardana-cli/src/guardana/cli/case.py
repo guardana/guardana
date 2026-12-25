@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from guardana.cli._paths import inspect_or_exit
 from guardana.cli._plugins import resolve_trust
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.dataset import DatasetCase, DatasetError, read_dataset_text, render_case
@@ -187,7 +188,9 @@ def _terminal() -> bool:
 
 def _writable_suite(path: Path) -> SuiteFile:
     """Open the suite at `path`, refusing one Guardana may not or cannot rewrite."""
-    if path.suffix not in {".yaml", ".yml"} or not path.is_file():
+    found = inspect_or_exit(path, "nothing was written")
+    regular = found is not None and stat.S_ISREG(found.st_mode)
+    if path.suffix not in {".yaml", ".yml"} or not regular:
         raise _Refused(f"{path} is not a YAML suite file")
     if _installed(path):
         raise _Refused(

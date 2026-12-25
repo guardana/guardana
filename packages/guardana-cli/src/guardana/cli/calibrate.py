@@ -13,6 +13,7 @@ from guardana.cli._exit import (
     refuse_invalid_profile,
     refuse_unenforceable_budget,
 )
+from guardana.cli._paths import refuse_an_uninspectable_destination
 from guardana.cli._plugins import (
     AllowPluginOption,
     PluginsOption,
@@ -89,6 +90,7 @@ def calibrate_command(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI fl
         raise typer.BadParameter(
             f"must be a number from 0 to 1, got {max_ece}", param_hint="'--max-ece'"
         )
+    refuse_an_uninspectable_destination(record, "the measurement")
     prof = resolve_profile(profile, None)
     resolved = resolve_trust(plugins, allow_plugin, prof)
     registry = Registry.discover(resolved.trust)

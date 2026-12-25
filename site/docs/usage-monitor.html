@@ -298,7 +298,7 @@
 <tr>
 <td><code>--rules PATH</code></td>
 <td>none</td>
-<td>Directory or file of custom YAML rules; repeatable. Combined with the profile's <code>rules.paths</code> — see <a href="writing-rules.html"><code>writing-rules.md</code></a>. A malformed rule file is a warning, never an abort.</td>
+<td>Directory or file of custom YAML rules; repeatable. Combined with the profile's <code>rules.paths</code> — see <a href="writing-rules.html"><code>writing-rules.md</code></a>. A malformed rule file is a warning, never an abort. A path that cannot be inspected or a directory that cannot be listed is refused with exit <code>3</code>.</td>
 </tr>
 <tr>
 <td><code>--reporter TEXT</code></td>

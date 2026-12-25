@@ -196,12 +196,23 @@ def read_profile_calibrations(profile: Profile) -> ProfileCalibrations:
     read: set[Path] = set()
     for raw_path in profile.calibration_paths:
         path = Path(raw_path)
-        if not path.exists():
+        try:
+            path.stat()
+        except (FileNotFoundError, NotADirectoryError, ValueError):
             problems.append(
                 f"{path} does not exist, so the calibrations it names cannot be recorded"
             )
             continue
-        resolved = path.resolve()
+        except OSError as exc:
+            problems.append(
+                f"{path} cannot be inspected ({exc.strerror or exc}), so the calibrations it "
+                f"names cannot be recorded"
+            )
+            continue
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path.absolute()
         if resolved in read:
             continue
         read.add(resolved)

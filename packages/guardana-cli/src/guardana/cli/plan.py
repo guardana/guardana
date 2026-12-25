@@ -43,6 +43,7 @@ from guardana.cli._mcp_run import (
     registry_entry_from,
     require_chat_endpoint,
 )
+from guardana.cli._paths import inspect_or_exit
 from guardana.cli._plugins import (
     AllowPluginOption,
     NoPluginsOption,
@@ -811,6 +812,7 @@ def _plan_scan_path(path: Path | None, excludes: tuple[str, ...]) -> ArtifactTar
     """Build the legacy file target for a plan."""
     if path is None:
         raise typer.BadParameter("pass a path to scan, or --target scheme://locator")
+    inspect_or_exit(path, "nothing was planned")
     return ArtifactTarget(path, excludes=excludes)
 
 
