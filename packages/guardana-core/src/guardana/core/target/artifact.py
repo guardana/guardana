@@ -46,6 +46,18 @@ def _is_link(path: Path) -> bool:
     return os.path.islink(path)  # noqa: PTH114
 
 
+def _is_file(path: Path) -> bool:
+    return os.path.isfile(path)  # noqa: PTH113
+
+
+def _real_root(root: Path) -> str:
+    """Return where `root` leads; its own path when a link in it cannot be read."""
+    try:
+        return os.path.realpath(root)
+    except OSError:
+        return os.path.abspath(root)  # noqa: PTH100
+
+
 _MISSING_LINK = "a symlink whose target does not exist is not read; fix the link or exclude it"
 _UNTOLD_LINK = (
     "a symlink whose target cannot be inspected is not read; give the scan access to its "
@@ -58,7 +70,8 @@ def _refused_link(link: Path, real_root: str) -> str | None:
     """Why a symlinked file is not read, or `None` when it resolves to a file inside the root.
 
     A link resolves on the scanning machine, not where the artifact ships, so a target
-    outside the root is not part of what is scanned.
+    outside the root is not part of what is scanned. A link that opens and cannot itself
+    be read says nothing of where its target is, so it is not read either.
     """
     try:
         link.stat()
@@ -66,7 +79,11 @@ def _refused_link(link: Path, real_root: str) -> str | None:
         return _MISSING_LINK
     except OSError as error:
         return _MISSING_LINK if error.errno == errno.ELOOP else _UNTOLD_LINK
-    real = os.path.realpath(link)
+    try:
+        # Without `strict` the path of an unreadable link stands for its target, inside the root.
+        real = os.path.realpath(link, strict=True)
+    except OSError:
+        return _UNTOLD_LINK
     try:
         inside = os.path.commonpath((real_root, real)) == real_root
     except ValueError:
@@ -94,7 +111,7 @@ def _read_ignore_file(root: Path) -> tuple[tuple[str, ...], str | None]:
     """
     path = root / IGNORE_FILE
     if _is_link(path):
-        refused = _refused_link(path, os.path.realpath(root))
+        refused = _refused_link(path, _real_root(root))
         if refused is not None:
             return (), refused
     try:
@@ -139,7 +156,7 @@ class ArtifactTarget(Target):
         ignore_path = root / IGNORE_FILE
         ignore_file = str(ignore_path)
         self._unread: dict[Path, UnreadSource] = {}
-        if root.is_file():
+        if _is_file(root):
             self._excludes: tuple[ExcludePattern, ...] = ()
         else:
             ignored, refused = _read_ignore_file(root)
@@ -243,7 +260,7 @@ class ArtifactTarget(Target):
         anyway, and what a bounded, name-only search of the skipped directories found.
         """
         files = tuple(str(path) for path in self._listing())
-        if self._root.is_file():
+        if _is_file(self._root):
             return FileScope(files=files, excludes=self._excludes, skipped_models=SkippedModels())
         return FileScope(
             files=files,
@@ -290,11 +307,11 @@ class ArtifactTarget(Target):
         return self._files
 
     def _walk(self) -> Iterator[Path]:
-        if self._root.is_file():
+        if _is_file(self._root):
             yield self._root
             return
         matches: list[Path] = []
-        real_root = os.path.realpath(self._root)
+        real_root = _real_root(self._root)
         # A directory the target's own ignore file excludes is still walked, keyed to
         # the pattern, because a model file beneath it is scanned whatever it says.
         hidden: dict[Path, str] = {}
@@ -381,8 +398,8 @@ class ArtifactTarget(Target):
         `inherited` is the ignore-file pattern that excluded a directory above `path`. A
         link is judged as a model by its name, and its first bytes are read only once it is
         known to lead to a file inside `real_root`; one whose target cannot be inspected is
-        judged as a file that cannot be opened. Python source the ignore file excludes goes
-        to `sources`, to be judged by the package roots once the walk is done.
+        never opened, and judged as a file that cannot be. Python source the ignore file
+        excludes goes to `sources`, to be judged by the package roots once the walk is done.
         """
         # Imported here because the inventory imports this package.
         from guardana.core.inventory import (  # noqa: PLC0415
@@ -396,7 +413,8 @@ class ArtifactTarget(Target):
         if pattern is None:
             return True
         link = _is_link(path)
-        opens = not link or _refused_link(path, real_root) in (None, _UNTOLD_LINK)
+        refused = _refused_link(path, real_root) if link else None
+        opens = None if refused == _UNTOLD_LINK else refused is None
         if not read_by_model_loaders(path, siblings, self._holds_model, by_name=link, opens=opens):
             if named_as_python_source(path):
                 sources.append((path, pattern))

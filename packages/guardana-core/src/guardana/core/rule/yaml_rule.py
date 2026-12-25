@@ -217,7 +217,7 @@ def load_yaml_rules(path: Path) -> list[Rule]:
         # A FIFO named as a rule file would block a plain read until a writer appeared.
         with io.BufferedReader(open_regular_raw(path)) as handle:
             raw = load_yaml(handle.read().decode("utf-8"))
-    except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
+    except (yaml.YAMLError, OSError, ValueError) as exc:
         # Surface as RuleLoadError so Registry.load_yaml_rule_dirs keeps its
         # never-raises contract for malformed or unreadable user rule files.
         raise RuleLoadError(f"invalid rule file {path}: {exc}") from exc

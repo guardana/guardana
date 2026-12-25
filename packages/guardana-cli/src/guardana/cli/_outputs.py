@@ -14,6 +14,7 @@ import typer
 from guardana.cli._exit import exit_with, print_debug_traceback
 from guardana.cli._formats import OutputFormat, format_name, is_built_in_format, resolve_format
 from guardana.cli._output import emit
+from guardana.cli._paths import is_file, is_link
 from guardana.cli._plugins import admission_forms
 from guardana.cli._reporting import split_reporter
 from guardana.cli._sidecar import digest_of
@@ -439,7 +440,7 @@ def remove_earlier_exchanges(
         typer.echo(f"warning: kept {sidecar}: it holds the exchanges {partner} recorded", err=True)
         return
     if owned is None or digest_of(sidecar) != owned:
-        if sidecar.is_file() or sidecar.is_symlink():
+        if is_file(sidecar) or is_link(sidecar):
             typer.echo(
                 f"warning: kept {sidecar}: no run saved at {output} before this one recorded "
                 f"it, so it is not an earlier run's exchanges",

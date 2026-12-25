@@ -34,10 +34,18 @@ def relativize(ref: str, base: Path | None) -> str:
         return portable_ref(ref)
     path_str, line = split_ref(ref)
     try:
-        rel = Path(path_str).resolve().relative_to(base.resolve())
-    except (ValueError, OSError):
+        rel = _followed(Path(path_str)).relative_to(_followed(base))
+    except ValueError:
         return portable_ref(ref)
     return f"{rel.as_posix()}:{line}" if line is not None else rel.as_posix()
+
+
+def _followed(path: Path) -> Path:
+    """Resolve `path` as far as its links can be read, keeping the names that cannot be."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):  # RuntimeError: a link that loops, before Python 3.13
+        return path if path.parent == path else _followed(path.parent) / path.name
 
 
 def _relativize_shortfall(gap: CoverageShortfall, base: Path | None) -> CoverageShortfall:
@@ -65,7 +73,7 @@ Anywhere else the root is an inner segment of another path, which is not under i
 def _without_root(text: str, base: Path) -> str:
     """Remove `base` as a leading directory from every path `text` spells out."""
     roots = {str(base), str(base.absolute())}
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, RuntimeError):
         roots.add(str(base.resolve()))
     # Longest first: `/var/x/` sits inside `/private/var/x/`, and removing the shorter
     # spelling first would leave `/private` in front of every path.

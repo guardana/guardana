@@ -13,6 +13,7 @@ from guardana.cli._exit import refuse_invalid_profile, refuse_unenforceable_budg
 from guardana.cli._formats import FORMAT_HELP
 from guardana.cli._output import refuse_incomparable_output
 from guardana.cli._outputs import select_outputs
+from guardana.cli._paths import refuse_an_uninspectable_destination
 from guardana.cli._plugins import (
     AllowPluginOption,
     PluginsOption,
@@ -116,6 +117,7 @@ def grade(  # noqa: PLR0913, PLR0917 — Typer surface
     refuse_writing_over_an_input(output, [recording], what="the recording being graded")
     refuse_writing_over_an_input(output, [profile, *rules])
     refuse_writing_over_named_inputs(output, rule_flag_inputs(rules))
+    refuse_an_uninspectable_destination(output, "the report")
     prof = resolve_profile(profile, preset)
     refuse_writing_over_named_inputs(output, profile_file_inputs(prof))
     prof = replace(

@@ -18,6 +18,7 @@ import typer
 from guardana.cli._atomic import write_whole
 from guardana.cli._evaluators import wire_config_evaluators
 from guardana.cli._exit import refuse_invalid_profile, refuse_unenforceable_budget
+from guardana.cli._paths import refuse_an_uninspectable_destination
 from guardana.cli._plugins import (
     AllowPluginOption,
     PluginsOption,
@@ -83,6 +84,7 @@ def run_fixtures(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; t
     """
     refuse_writing_over_an_input(write_corpus, [profile, *rules])
     refuse_writing_over_named_inputs(write_corpus, rule_flag_inputs(rules))
+    refuse_an_uninspectable_destination(write_corpus, "the corpus")
     prof = resolve_profile(profile, None)
     refuse_writing_over_named_inputs(write_corpus, profile_file_inputs(prof))
     resolved = resolve_trust(plugins, allow_plugin, prof)

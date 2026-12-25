@@ -13,7 +13,7 @@ status: stable
 guardana rules
 ```
 
-Pass `--rules <dir>` to include YAML rules, as with `scan` and `probe`. Files that fail to load produce a warning.
+Pass `--rules <dir>` to include YAML rules, as with `scan` and `probe`. Files that fail to load produce a warning. A path that cannot be inspected causes exit `3`.
 
 ## Flags
 

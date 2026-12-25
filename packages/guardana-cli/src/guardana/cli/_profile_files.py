@@ -17,6 +17,7 @@ from guardana.cli._contracts import (
     name_contract_rules,
     read_contracts,
 )
+from guardana.cli._paths import is_directory
 from guardana.cli._rules_loading import rule_path_problems
 from guardana.core._yaml import load_yaml
 from guardana.core.dataset import DatasetError, resolve_dataset_path
@@ -108,7 +109,7 @@ def profile_file_inputs(profile: Profile) -> tuple[NamedFile, ...]:
     """
     named: list[NamedFile] = []
     for entry in profile.rule_paths:
-        for file in yaml_rule_files(Path(entry)):
+        for file in _rule_files(Path(entry)):
             named.append(("the profile's rules.paths", file))
             named.extend(
                 ("a dataset a rule in rules.paths reads", data) for data in _datasets(file)
@@ -130,11 +131,22 @@ def rule_flag_inputs(rules: Iterable[Path]) -> tuple[NamedFile, ...]:
     """Name every rule file the `--rules` flags make a run read, and the datasets they read."""
     named: list[NamedFile] = []
     for path in rules:
-        flag = "--rules" if not path.is_dir() else f"--rules {path}"
-        for file in yaml_rule_files(path):
+        flag = "--rules" if not is_directory(path) else f"--rules {path}"
+        for file in _rule_files(path):
             named.append((flag, file))
             named.extend((f"a dataset a rule under {flag} reads", data) for data in _datasets(file))
     return tuple(named)
+
+
+def _rule_files(path: Path) -> list[Path]:
+    """List the rule files at `path`; a path that cannot be read stands for itself.
+
+    Loading the rules refuses such a path, so nothing is written over what it may hold.
+    """
+    try:
+        return yaml_rule_files(path)
+    except OSError:
+        return [path]
 
 
 def _datasets(rule_file: Path) -> tuple[Path, ...]:
@@ -148,7 +160,7 @@ def _datasets(rule_file: Path) -> tuple[Path, ...]:
         # loader refuses it and records the error.
         with io.BufferedReader(open_regular_raw(rule_file)) as handle:
             raw = load_yaml(handle.read().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):
         return ()
     declared = raw if isinstance(raw, list) else [raw]
     values: list[object] = []

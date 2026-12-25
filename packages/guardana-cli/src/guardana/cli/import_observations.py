@@ -20,6 +20,7 @@ from guardana.cli._outputs import (
     refuse_installed_reporter,
     warn_without_a_reporter,
 )
+from guardana.cli._paths import inspect_or_exit, refuse_an_uninspectable_destination
 from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._profile_files import profile_file_inputs
 from guardana.cli._reporting import check_reporter_url, submit_safely
@@ -97,6 +98,7 @@ def import_observations(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI 
     """
     refuse_installed_reporter(reporter, IMPORT_REFUSAL)
     refuse_writing_over_an_input(output, [results, profile])
+    refuse_an_uninspectable_destination(output, "the report")
     check_reporter_url(reporter)
     prof = resolve_profile(profile, preset)
     refuse_writing_over_named_inputs(output, profile_file_inputs(prof))
@@ -185,7 +187,7 @@ def _declared_target(read: ObservationRead, privacy: RedactionPolicy) -> str | N
 
 def _read_or_exit(path: Path, dialect: ObservationDialect | None) -> ObservationRead:
     """Read the results file, or exit `3` naming what was wrong with it."""
-    if not path.exists():
+    if inspect_or_exit(path, "nothing was imported") is None:
         typer.echo(f"error: {path} does not exist, so there is nothing to import", err=True)
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     try:

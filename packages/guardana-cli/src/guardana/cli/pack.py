@@ -17,6 +17,7 @@ from typing import Annotated
 import typer
 import yaml
 from guardana.cli._atomic import write_whole
+from guardana.cli._paths import inspect_or_exit
 from guardana.cli._plugins import (
     AllowPluginOption,
     PluginsOption,
@@ -196,6 +197,7 @@ def lock(
     several distributions install one output name) so what this build registers is
     unproven · `3` the lock or an installed pack's manifest could not be read.
     """
+    inspect_or_exit(path, "no lock was read or written")
     resolved = resolve_trust(plugins, allow_plugin, resolve_profile(profile, None))
     # `_installed(registry)` reads this registry. Writing a lock from one that trust
     # emptied would persist a false "rules: {}" for a pack that registers plenty;

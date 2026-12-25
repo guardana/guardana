@@ -26,7 +26,7 @@ guardana scan [PATH] [OPTIONS]
 | `--plugins [all\|builtins\|allowlist\|disabled]` | `builtins`, or the profile's `plugins:` | Which installed plugins (entry-point rules/evaluators/targets) to load — the primary plugin-trust control. `builtins` keeps Guardana's own reviewed rules while refusing third-party ones; `disabled` is YAML-only safe mode. See [`SECURITY.md`](../SECURITY.md). |
 | `--allow-plugin TEXT` | none | Distribution to trust; repeatable. Only valid together with `--plugins allowlist`. |
 | `--no-plugins` | off | **Deprecated** alias for `--plugins disabled`, kept for pipelines that already set it. Prefer `--plugins`. |
-| `--rules PATH` | none | Directory or file of custom YAML rules; repeatable. Combined with the profile's `rules.paths` — see [`writing-rules.md`](writing-rules.md). A malformed rule file is a warning, never an abort. |
+| `--rules PATH` | none | Directory or file of custom YAML rules; repeatable. Combined with the profile's `rules.paths` — see [`writing-rules.md`](writing-rules.md). A malformed rule file is a warning, never an abort. A path that cannot be inspected or a directory that cannot be listed is refused with exit `3`. |
 | `--baseline PATH` | none | Baseline file: findings it lists are **waived** — still reported (as `WAIVED`), but they no longer fail the gate. A *new* finding elsewhere still does. See [Baselining](#baselining-existing-findings). |
 | `--write-baseline PATH` | none | Write a baseline waiving every current finding to `PATH`, then exit 0. Add a reason to each entry before committing it. Over an incomplete run it writes nothing and exits `2` — see [Baselining](#baselining-existing-findings). It produces no report, so `--output` or any `--reporter` beside it is refused with exit `3` before anything is sent. A `PATH` naming the scanned file, `--profile`, a `--rules` file or a rule file in a `--rules` directory or under the profile's `rules.paths`, `.guardanaignore`, or any file the scan read that is not an earlier baseline is also refused with exit `3`; writing the baseline again over itself works. The file is written whole through a temporary file and a rename, and a `PATH` that cannot be written exits `3`. |
 | `--reporter TEXT` | none | Forward findings to a collector, e.g. `server://https://collector.example.com/findings`, or to an [installed reporter](outputs.md) as `<name>://<locator>` |
@@ -59,7 +59,7 @@ Three things keep a file out of a directory scan:
   walked. This is the policy you chose, and it may exclude any file, a model file included.
 - **`.guardanaignore`** at the root of the scanned directory: one glob pattern per line,
   blank lines and `#` comments skipped, matched the same way. The file ships with the
-  target, so whoever controls the target writes it. The scan reads `.guardanaignore` as UTF-8 text only if it is a regular file of at most 1 MiB (1,048,576 bytes) inside the scanned directory. A missing `.guardanaignore` means an empty policy. A symbolic link that resolves outside the directory or has no target, a FIFO, a device, a directory, or a file that exceeds the limit, contains invalid UTF-8 or cannot be opened supplies no exclude patterns and is reported as a source the scan cannot read (exit `2` under the default `fail_on_error`). It excludes ordinary files, but never a
+  target, so whoever controls the target writes it. The scan reads `.guardanaignore` as UTF-8 text only if it is a regular file of at most 1 MiB (1,048,576 bytes) inside the scanned directory. A missing `.guardanaignore` means an empty policy. A symbolic link that resolves outside the directory, has no target or cannot itself be read, a FIFO, a device, a directory, or a file that exceeds the limit, contains invalid UTF-8 or cannot be opened supplies no exclude patterns and is reported as a source the scan cannot read (exit `2` under the default `fail_on_error`). It excludes ordinary files, but never a
   file a model loader reads: a file the scan observes as a model (every row of the table
   under [model files no rule reads](#model-files-no-rule-reads), an unzipped Keras model's
   `config.json` and `metadata.json` included), an archive or compressed file (`.zip`,
@@ -109,19 +109,20 @@ every file. The run is `indeterminate` (exit `2`) under every preset, and
 single-file path is never empty. A third-party file target (`--target scheme://locator`)
 that lists no file is the same shortfall.
 
-A scan does not follow a symlinked directory, and does not list a symlink whose target
-does not exist. It also does not list or read a symlinked file whose target, after every
-link is followed, lies outside the scanned directory, because a link resolves on the
-machine that scans, not where the artifact ships. Each one it meets is recorded as a source
-it could not read, naming the link, so the run records an error (exit `2` under the default
+A scan does not follow a symlinked directory, and does not list a symlink whose target does
+not exist. It also does not list or read a symlinked file whose target, after every link is
+followed, lies outside the scanned directory, because a link resolves on the machine that
+scans, not where the artifact ships. The scan also skips a link it cannot itself read
+because it cannot tell where the link leads. Each one it meets is recorded as a source it
+could not read, naming the link, so the run records an error (exit `2` under the default
 `fail_on_error`). Scan the link's target directly, or exclude the link with
 `rules.paths_exclude`. A link the profile's `rules.paths_exclude` removes, or a directory
 link named like a directory every scan skips, is not reported. A file link is judged by its
 name alone: `.guardanaignore` excludes it unless it is named as a file a model loader reads.
-`.guardanaignore` cannot suppress a directory link's error. A
-symlinked file whose target lies inside the scanned directory is listed and read, the
-scanned directory itself may be reached through a symlink, and a single file named on the
-command line is read even when it is a symlink.
+`.guardanaignore` cannot suppress a directory link's error. A symlinked file whose target
+lies inside the scanned directory is listed and read, the scanned directory itself may be
+reached through a symlink, and a single file named on the command line is read even when it
+is a symlink.
 
 ## Python files the scan cannot read
 

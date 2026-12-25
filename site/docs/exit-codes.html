@@ -338,6 +338,10 @@ says, and names every such pattern
 </code></pre>
 <p>A selection the policy narrows to nothing with every pattern matched — each rule
 excluded, or for another kind of target — still runs no rule and exits <code>2</code>.</p>
+<p>If a file, rule path or destination named on the command line or in the profile's
+<code>rules.paths</code> cannot be inspected, such as one inside a directory that can be listed but
+not entered or a link that leads back to itself, the command exits <code>3</code> before doing any
+work. A path that does not exist keeps the meaning each command gives it.</p>
 <p><strong><code>7</code> is honest partiality.</strong> Ctrl-C is neither a pass nor a completed failure.
 Nothing the command had not yet written is written afterwards, and the code says
 the run did not finish. Stopping <code>guardana monitor</code> with Ctrl-C exits <code>7</code> too, even

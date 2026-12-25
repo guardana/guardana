@@ -115,6 +115,11 @@ error: rules.include contains unmatched patterns: "guardana.supply_chain.code_ex
 A selection the policy narrows to nothing with every pattern matched — each rule
 excluded, or for another kind of target — still runs no rule and exits `2`.
 
+If a file, rule path or destination named on the command line or in the profile's
+`rules.paths` cannot be inspected, such as one inside a directory that can be listed but
+not entered or a link that leads back to itself, the command exits `3` before doing any
+work. A path that does not exist keeps the meaning each command gives it.
+
 **`7` is honest partiality.** Ctrl-C is neither a pass nor a completed failure.
 Nothing the command had not yet written is written afterwards, and the code says
 the run did not finish. Stopping `guardana monitor` with Ctrl-C exits `7` too, even

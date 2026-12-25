@@ -395,7 +395,7 @@ def read_by_model_loaders(
     holds_a_model: Callable[[Path], bool],
     *,
     by_name: bool = False,
-    opens: bool = True,
+    opens: bool | None = True,
 ) -> bool:
     """Whether a model loader reads `path`, which the scanned target may then not exclude.
 
@@ -403,8 +403,9 @@ def read_by_model_loaders(
     opens by content whose first bytes it reads or the scan cannot open, and a file read with
     the model beside it, when `holds_a_model` says that directory holds one. `siblings` are the
     lower-cased names beside `path`; `by_name` judges a model by the name alone, and `opens`
-    says the scan reads what `path` leads to, so its first bytes may be read. Python source
-    below a package root is judged once the walk is done, by `package_roots`.
+    says the scan reads what `path` leads to, so its first bytes may be read, and None that
+    nothing tells what it leads to, which is judged as a file the scan cannot open. Python
+    source below a package root is judged once the walk is done, by `package_roots`.
     """
     name = path.name.lower()
     suffix = file_suffix(name)
@@ -412,6 +413,8 @@ def read_by_model_loaders(
         return True
     model = named_like_model(name) if by_name else counts_as_model(path, siblings)
     if model or (opens and _may_load_by_content(path, suffix)):
+        return True
+    if opens is None and (suffix in _CONTENT_READ_SUFFIXES or suffix in _SNIFFED_SUFFIXES):
         return True
     directory = loaded_with_model_in(path)
     return directory is not None and holds_a_model(directory)

@@ -129,13 +129,21 @@ def resolve_dataset_path(raw: str, rule_file: Path) -> Path:
             f"{rule_file}: dataset {raw!r} is an absolute path; name it relative to the "
             f"rule file's directory"
         )
-    base = rule_file.parent.resolve()
-    lexical = Path(os.path.normpath(base / raw))
+    try:
+        base = rule_file.parent.resolve()
+        lexical = Path(os.path.normpath(base / raw))
+        try:
+            # Strict, because some Python versions pass over a link they cannot read and
+            # opening the path would still follow it.
+            resolved = lexical.resolve(strict=True)
+        except (FileNotFoundError, NotADirectoryError):
+            resolved = lexical.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:  # RuntimeError: a loop, before 3.13
+        raise DatasetError(f"{rule_file}: dataset {raw!r} cannot be inspected: {exc}") from exc
     if not lexical.is_relative_to(base):
         raise DatasetError(
             f"{rule_file}: dataset {raw!r} climbs outside the rule file's directory {base}"
         )
-    resolved = lexical.resolve()
     if not resolved.is_relative_to(base):
         raise DatasetError(
             f"{rule_file}: dataset {raw!r} is a symbolic link to {resolved}, outside the "

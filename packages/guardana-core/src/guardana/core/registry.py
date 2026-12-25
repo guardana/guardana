@@ -1,5 +1,7 @@
 import copy
+import os
 import re
+import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -372,7 +374,11 @@ class Registry:
         loaded: list[str] = []
         errors: list[CheckError] = []
         for path in paths:
-            files = yaml_rule_files(path)
+            try:
+                files = yaml_rule_files(path)
+            except OSError as exc:
+                errors.append(CheckError.from_exception(str(path), "load", exc))
+                continue
             if not files:
                 # A directory someone configured that holds no rule file loads nothing,
                 # and a run without the checks it was told to add must not look complete.
@@ -568,7 +574,7 @@ def _resolved(path: Path) -> Path:
     """
     try:
         return path.resolve()
-    except OSError:
+    except (OSError, RuntimeError, ValueError):  # RuntimeError: a loop, before Python 3.13
         return path
 
 
@@ -580,15 +586,27 @@ def yaml_rule_files(path: Path) -> list[Path]:
 
     Every entry named as a rule file except a real subdirectory is returned, a broken
     link or a special file included, so one that cannot load is reported rather than
-    missing from the run without a trace.
+    missing from the run without a trace. Raises `OSError` for a path that cannot be
+    inspected and a directory that cannot be listed, since which files it holds is unknown;
+    a path that is not there is returned as itself.
     """
-    if not path.is_dir():
+    try:
+        directory = stat.S_ISDIR(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        directory = False
+    if not directory:
         return [path]
     return sorted(
         p
         for p in path.iterdir()
-        if p.name.lower().endswith((".yaml", ".yml")) and (p.is_symlink() or not p.is_dir())
+        if p.name.lower().endswith((".yaml", ".yml")) and not _subdirectory(p)
     )
+
+
+def _subdirectory(entry: Path) -> bool:
+    """Whether `entry` is a directory and no link to one; False when that cannot be told."""
+    # The `Path` forms raise on some versions for an entry of a directory that may only be listed.
+    return os.path.isdir(entry) and not os.path.islink(entry)  # noqa: PTH112, PTH114
 
 
 def name_rule_ids(registry: Registry, rule_ids: Iterable[str]) -> None:

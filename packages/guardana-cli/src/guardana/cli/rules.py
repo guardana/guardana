@@ -12,6 +12,7 @@ from guardana.cli._plugins import (
     warn_about_load_errors,
 )
 from guardana.cli._profile import resolve_profile
+from guardana.cli._rules_loading import refuse_uninspectable_rules
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.registry import Registry
 from guardana.core.rule import Rule
@@ -63,10 +64,12 @@ def rules(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is 
 
     Exit `0` at least one rule was listed · `2` nothing was — a restrictive
     `--plugins` mode or an empty `--rules` set can empty the registry, and that
-    must never read as a clean, deliberately empty catalogue.
+    must never read as a clean, deliberately empty catalogue · `3` a `--rules` path
+    cannot be inspected.
     """
     resolved = resolve_trust(plugins, allow_plugin, resolve_profile(profile, None))
     registry = Registry.discover(resolved.trust)
+    refuse_uninspectable_rules(rules)
     registry.load_yaml_rule_dirs(rules)
     # Includes entry-point failures, not just YAML: this command exists to confirm
     # a pack was picked up, so a pack that failed to import must not be an empty

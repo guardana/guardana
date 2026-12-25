@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -27,6 +28,7 @@ from guardana.cli._errors import (
 )
 from guardana.cli._evaluators import judge_endpoint, wire_config_evaluators
 from guardana.cli._exit import exit_with, refuse_invalid_profile, refuse_unenforceable_budget
+from guardana.cli._paths import is_directory, is_file, is_link
 from guardana.cli._plugins import hint_refused_plugins, resolve_trust
 from guardana.cli._profile import resolve_profile
 from guardana.cli._profile_files import profile_file_inputs
@@ -330,7 +332,14 @@ def _mark_refused_in_place(
     finds a file it does not list. A rewritten marker lists the refusal before anything is
     removed and exactly what remains at the end.
     """
-    if directory.is_symlink() or not directory.is_dir() or not (directory / MARKER).is_file():
+    try:
+        plain = stat.S_ISDIR(directory.lstat().st_mode)
+        if not plain or not stat.S_ISREG((directory / MARKER).stat().st_mode):
+            return
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as exc:
+        typer.echo(f"warning: could not mark {directory} as refused: {exc}", err=True)
         return
     marking = not _read_by_the_recipe(directory / MARKER, inputs, warn=True)
     listed = [name for name in _indexed_files(directory) if name != MARKER]
@@ -426,7 +435,7 @@ def _inside(path: Path, directory: Path) -> bool:
     """Whether `path` is `directory` or lies under it, through a symlink or another case too."""
     try:
         resolved = path.resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         resolved = path.absolute()
     return any(same_file(ancestor, directory) for ancestor in (resolved, *resolved.parents))
 
@@ -440,7 +449,7 @@ def _refuse_unreadable(path: Path, reason: str) -> None:
     not parse could read any file there, so nothing is touched.
     """
     directory = artifact_directory_of(path)
-    if not path.is_file() or path.name not in _indexed_files(directory):
+    if not is_file(path) or path.name not in _indexed_files(directory):
         return
     named = paths_named_leniently(path)
     if named is None:
@@ -469,7 +478,7 @@ def _indexed_files(directory: Path) -> list[str]:
 
 
 def _a_directory(path: Path) -> bool:
-    return path.is_dir() and not path.is_symlink()
+    return is_directory(path) and not is_link(path)
 
 
 def _plain_name(name: str) -> bool:
