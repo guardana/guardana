@@ -109,11 +109,23 @@ While iterating, plain `uv run pytest` (or a single file) is what you want —
 `--cov` is deliberately *not* in `addopts`, because measuring one file's
 coverage against a whole-project threshold would fail for no good reason.
 
-You don't have to remember all six. `pre-commit` runs the fast ones (ruff,
-lockfile, hygiene, `detect-private-key`) on every commit and the slow ones
-(mypy, import-linter, pytest, dogfood) on every push, so a red build never
-leaves your machine. The pre-push hooks are the same commands CI runs — that
-parity is the point.
+You don't have to remember all six checks. Install the Git hooks with
+`pre-commit`. On each commit they run `ruff`, lockfile and hygiene checks, and
+`detect-private-key`. On each push they run `mypy`, `import-linter`, `pytest`
+with coverage, the per-area coverage floors check and a scan of Guardana's own
+source, in that order.
+
+Without a PostgreSQL server, `pytest` skips the collector tests that need one.
+`pre-commit` hides output from passing hooks, so you won't see the skips. The
+push stops at the per-area coverage floors check because collector files fall
+below their minimum coverage. The message mentions only coverage. If only the
+PostgreSQL client tools (`pg_dump`) are missing, the backup/restore test skips
+and the push goes through.
+
+CI sets two variables that turn these skips into failures. The hooks set
+neither. To require both the server and client tools locally, run
+`GUARDANA_REQUIRE_POSTGRES=1 GUARDANA_REQUIRE_PG_TOOLS=1 git push`.
+If the server is missing, `pytest` fails and tells you how to start one.
 
 ### Why `scan packages` and not `scan .`
 
