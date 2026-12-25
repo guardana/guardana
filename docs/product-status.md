@@ -139,14 +139,21 @@ again. `grade` sends nothing to the collector.
 
 A text, configuration or JSON file read only by the secret scan or the MCP manifest scan stays unverified if it cannot be opened or exceeds the 16 MiB read bound. The result is visible but does not count as a coverage gap or change the exit code.
 
-### A Keras scan can pass with unread members
+### Some files the scan cannot open need `pickle_opcode`
 
-A profile that runs `keras_lambda` without `pickle_opcode` can count a `.keras` as examined
-after reading `config.json` and still end clean. The other members, including the root
-`model.weights.npz`, stay unread with no coverage shortfall. Keep both rules in profiles that
-scan Keras models.
+If a profile runs `chat_template` or `keras_lambda` without `pickle_opcode`, it gets
+no result for a `.bin`, `.sav`, `.p`, `.model`, `.dat` or suffixless file the scan
+cannot open. Include `pickle_opcode` to report these files, as the default profile
+and every preset do.
 
-If a profile runs `chat_template` or `keras_lambda` without `pickle_opcode`, it gets no result for a `.bin`, `.sav`, `.p`, `.model`, `.dat` or suffixless file the scan cannot open. Include `pickle_opcode` to report these files, as the default profile and every preset do.
+### A report can count for a format the rule does not read
+
+When a rule reports on a model file without saying what it reads, the file counts as
+read in its listed format even if the rule does not read that format. For example,
+if a profile runs `remote_code_config` without `keras_lambda`, a `medium` lead on the
+`config.json` of an unzipped Keras model counts, and the run can pass without any
+rule reading the model's layers. The default profile runs `keras_lambda` and is
+unaffected ([#545](https://github.com/guardana/guardana/issues/545)).
 
 ### Protocol coverage is narrow on purpose
 
@@ -431,7 +438,7 @@ Four channels, because "nothing to report" has four meanings:
 | `findings` | A check ran and found something | Fix it, or waive it with a reason |
 | `unverified` | A check ran and honestly could not reach a verdict | Investigate why — an empty reply, a judge reply that could not be read, a capability gap |
 | `errors` | A check **never ran** | Treat as a broken gate, not as a clean result |
-| `coverage shortfall` | Coverage the run needed was missing: evidence you **demanded** (a dimension your policy requires, or one your security contract needs), a model file the scan observed that no running rule read, a model or notebook a rule could not read, a target that held no file, or a rule that graded none of its cases (or fewer than `fail_on.min_graded_share`) | Instrument the producer, stop demanding it, run the rule that reads the file or exclude it, check the scanned path, or find out why the cases went ungraded. No `fail_on_*` setting makes this a pass |
+| `coverage shortfall` | Coverage the run needed was missing: evidence you **demanded** (a dimension your policy requires, or one your security contract needs), a model file the scan observed or a format of one that no running rule read, a model or notebook a rule could not read, a target that held no file, or a rule that graded none of its cases (or fewer than `fail_on.min_graded_share`) | Instrument the producer, stop demanding it, run the rule that reads the file or exclude it, check the scanned path, or find out why the cases went ungraded. No `fail_on_*` setting makes this a pass |
 
 A run that reports zero findings and three errors has not told you the system is
 clean. It has told you it could not look.

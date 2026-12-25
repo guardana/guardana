@@ -178,8 +178,11 @@ class _RuleOutcome:
     raised: type[BaseException] | None = None
     """The class of the exception `error` was built from, None when no exception was."""
 
-    examined: frozenset[str] = frozenset()
-    """The files this rule examined in its own format, those it reported on included."""
+    examined: frozenset[tuple[str, str | None]] = frozenset()
+    """Each file this rule read, with the format it read; None for the whole file."""
+
+    unread: frozenset[tuple[str, str]] = frozenset()
+    """Each file this rule left a format of unread, with that format."""
 
     shortfalls: tuple[CoverageShortfall, ...] = ()
     """The coverage this rule reported it could not get, through `RuleContext.shortfall`."""
@@ -201,6 +204,37 @@ class _RuleOutcome:
     def ran(self) -> bool:
         """Whether the rule completed — an errored, cut-off or not-offered rule did not."""
         return self.error is None and self.stopped_by is None and self.skipped is None
+
+    @property
+    def reported_on(self) -> frozenset[str]:
+        """The files a finding or an unverified result of this rule names."""
+        return frozenset(split_ref(f.target_ref)[0] for f in (*self.findings, *self.unverified))
+
+
+@dataclass(frozen=True, slots=True)
+class _FilesRead:
+    """What the rules of one run read of the files it lists, and what they left unread."""
+
+    examined: set[tuple[str, str | None]] = field(default_factory=set)
+    reported_on: set[str] = field(default_factory=set)
+    unread: set[tuple[str, str]] = field(default_factory=set)
+
+    def add(self, outcome: _RuleOutcome) -> None:
+        """Take one rule's reading: what it read only when it completed, what it left always.
+
+        A rule that saw a format and then failed still saw it, so dropping what it left
+        unread would let the file pass as covered by the rules that never looked for it. A
+        rule that said what it read of a file said what its report is about, so the report
+        stands for nothing else.
+        """
+        self.unread.update(outcome.unread)
+        if outcome.ran:
+            self.examined.update(outcome.examined)
+            self.reported_on.update(outcome.reported_on - {path for path, _ in outcome.examined})
+
+    def covers(self, path: str, model_format: str) -> bool:
+        """Whether a completed rule read `path` whole or in this format."""
+        return (path, None) in self.examined or (path, model_format) in self.examined
 
 
 def pre_run_errors(
@@ -362,7 +396,7 @@ class Runner:
         # pairing by position would then attribute results to the wrong rules.
         ran: list[str] = []
         executed: list[str] = []
-        examined: set[str] = set()
+        read = _FilesRead()
         assessments: list[Assessment] = []
         by_rule: dict[str, tuple[Assessment, ...]] = {}
         refused: set[str] = set()
@@ -383,6 +417,7 @@ class Runner:
             # Kept from a rule that did not finish too: a control that failed before the
             # rule stopped failed, and the stop alone would not say which item it was.
             reported.extend(outcome.shortfalls)
+            read.add(outcome)
             if outcome.stopped_by is not None:
                 stopped_by = _outranking(stopped_by, outcome.stopped_by)
                 if outcome.error is not None:
@@ -395,7 +430,6 @@ class Runner:
                 skipped.append(outcome.skipped)
             else:
                 ran.append(outcome.rule_id)
-                examined.update(outcome.examined)
             # Carried from an errored or cut-off suite too: it concluded that it did not
             # finish, over every case it planned, and dropping that decline would leave the
             # cases it never sent unaccounted for. The rule still stays out of `rules_run`.
@@ -442,7 +476,7 @@ class Runner:
                 *empty_target(target, scope),
                 *incomplete_recording(target),
                 *ungraded_cases(by_rule, self.profile.policy.fail_on.min_graded_share, refused),
-                *_unexamined_components(target, observations, examined),
+                *_unexamined_components(target, observations, read),
                 *reported,
             ),
             stopped_by=stopped_by,
@@ -556,7 +590,9 @@ class Runner:
             calibrations=self.calibrations,
         )
         subject = target.for_rule(rule.meta.id) if isinstance(target, RuleScoped) else target
-        return _unanswered(self._run_rule(rule, subject, ctx), target, ctx)
+        outcome = _unanswered(self._run_rule(rule, subject, ctx), target, ctx)
+        # Taken here, not where each outcome is built, so none of a rule's exits loses it.
+        return replace(outcome, examined=ctx.examined_formats(), unread=ctx.unread_formats())
 
     def _run_rule(self, rule: Rule, target: Target, ctx: RuleContext) -> _RuleOutcome:
         """Run `rule` against `target`, keeping what it produced before any failure."""
@@ -618,14 +654,12 @@ class Runner:
                 raised=type(exc),
                 shortfalls=ctx.shortfalls(),
             )
-        reported = {split_ref(f.target_ref)[0] for f in (*findings, *unverified)}
         return _RuleOutcome(
             rule.meta.id,
             tuple(findings),
             tuple(unverified),
             ctx.recorded(),
             suite=ctx.concluded(),
-            examined=ctx.examined_paths() | reported,
             shortfalls=ctx.shortfalls(),
         )
 
@@ -683,12 +717,13 @@ def _not_run(
 ) -> _RuleOutcome:
     """Record a rule that found nothing to run on as a skip, or as an error once it reported.
 
-    A rule that already yielded a finding or recorded a measurement, a shortfall or a
-    suite's conclusion has examined something, so its claim that there was nothing to
-    examine is its error, and what it reported is kept.
+    A rule that already yielded a finding or recorded a measurement, a shortfall, a format
+    left unread or a suite's conclusion has examined something, so its claim that there was
+    nothing to examine is its error, and what it reported is kept.
     """
     findings, unverified = produced
-    if findings or unverified or ctx.recorded() or ctx.shortfalls() or ctx.concluded():
+    left_open = ctx.shortfalls() or ctx.unread_formats()
+    if findings or unverified or ctx.recorded() or left_open or ctx.concluded():
         reason = (
             NOT_OFFERED_AFTER_REPORTING
             if isinstance(exc, NotOffered)
@@ -1074,28 +1109,32 @@ _NAMED_UNEXAMINED = 3
 
 
 def _unexamined_components(
-    target: Target, observations: Sequence[Observation], examined: Collection[str]
+    target: Target, observations: Sequence[Observation], read: _FilesRead
 ) -> tuple[CoverageShortfall, ...]:
     """Return one shortfall per model format the run observed and no completed rule read.
 
-    Only a file target is asked: an endpoint's model is the thing every rule talks to,
-    not a file one of them has to open.
+    Those are the format each model file is listed under, which a report on the file counts
+    for too, and each format a rule saw in a file and left unread, which only a rule that
+    read it clears. Only a file target is asked for the first: an endpoint's model is the
+    thing every rule talks to, not a file one of them has to open.
     """
-    if not isinstance(target, FileReader):
-        return ()
-    unread: dict[str, list[str]] = {}
-    for observation in observations:
-        if observation.kind is ObservationKind.MODEL and observation.ref not in examined:
-            unread.setdefault(observation.attributes.get("format", "unknown"), []).append(
-                observation.ref
-            )
+    models = [
+        (observation.ref, observation.attributes.get("format", "unknown"))
+        for observation in observations
+        if observation.kind is ObservationKind.MODEL and isinstance(target, FileReader)
+    ]
+    needed = [(path, listed) for path, listed in models if path not in read.reported_on]
+    unread: dict[str, dict[str, None]] = {}
+    for path, model_format in (*needed, *sorted(read.unread)):
+        if not read.covers(path, model_format):
+            unread.setdefault(model_format, {})[path] = None
     return tuple(
         CoverageShortfall(
             kind=ShortfallKind.UNEXAMINED_COMPONENT,
             name=model_format,
             detail=(
                 f"{len(refs)} {model_format} model component(s) that no rule which ran reads: "
-                f"{', '.join(refs[:_NAMED_UNEXAMINED])}"
+                f"{', '.join(list(refs)[:_NAMED_UNEXAMINED])}"
                 f"{' and more' if len(refs) > _NAMED_UNEXAMINED else ''} — whether they are "
                 f"safe is unknown; exclude them from the scan or add a rule that reads "
                 f"{model_format}"

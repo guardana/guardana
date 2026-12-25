@@ -528,7 +528,7 @@ def test_a_keras_name_on_a_fifo_never_blocks_the_scan(tmp_path: Path) -> None:
     assert results == [[]]
 
 
-def test_a_keras_file_is_never_marked_examined_by_this_rule(tmp_path: Path) -> None:
+def test_a_keras_file_has_its_members_marked_read_and_its_config_unread(tmp_path: Path) -> None:
     # Its config is the Keras rule's to clear: marked here, a profile without that rule
     # would count an unread config as examined.
     for name, content in {
@@ -542,7 +542,9 @@ def test_a_keras_file_is_never_marked_examined_by_this_rule(tmp_path: Path) -> N
     findings = list(PickleOpcodeRule().run(ArtifactTarget(tmp_path), ctx))
 
     assert _critical_details(findings), "nothing was read, so this measures nothing"
-    assert not [path for path in ctx.examined_paths() if path.endswith(".keras")]
+    names = {"clean.keras", "npz.keras", "payload.keras"}
+    assert ctx.examined_formats() == {(str(tmp_path / name), "keras-members") for name in names}
+    assert ctx.unread_formats() == {(str(tmp_path / name), "keras") for name in names}
 
 
 def test_a_full_scan_reports_the_npz_weights_payload(tmp_path: Path) -> None:

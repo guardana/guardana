@@ -726,6 +726,25 @@ reading bytes for secrets says nothing about whether the model is safe to load.<
     yield from self._scan(path)
     ctx.examined(path)
 </code></pre>
+<p><strong>Say when you read only one format of a file.</strong> <code>RuleContext.examined(path, format=None, unread=())</code>
+accepts <code>format</code> and <code>unread</code> (<code>Added in Guardana Unreleased</code>). <code>ctx.examined(path)</code>
+says you read everything a loader opens in the file, so existing rules need no change.
+<code>ctx.examined(path, &quot;gguf&quot;)</code> says you read only <code>gguf</code>. In <code>unread</code>, name each other
+format you see or cannot rule out and do not read. Use the model's inventory <code>format</code>
+names plus <code>zip</code> and <code>keras-members</code>. <code>unread</code> requires <code>format</code>. An empty name, a
+single string as <code>unread</code> or the same name in <code>format</code> and <code>unread</code> raises an error
+and makes the rule fail.</p>
+<p>Each unread format needs a rule that runs and reads it. A finding on the file does
+not cover it. Without a call to <code>ctx.examined</code> for that file, a finding or an
+unverified result counts for the format the run lists the file under. If you name
+the format you read, your report counts only for that format. What you leave unread
+counts even if your rule then fails. What you read counts only if it completes.</p>
+<pre><code class="language-python">for path in target.iter_files((&quot;.bin&quot;, &quot;.dat&quot;)):
+    formats = formats_in(path)  # what you see in the file or cannot rule out
+    if &quot;gguf&quot; in formats:
+        yield from self._scan(path)
+        ctx.examined(path, &quot;gguf&quot;, unread=formats - {&quot;gguf&quot;})
+</code></pre>
 <p><strong>Say when a precondition of the check did not hold.</strong> A rule whose own control failed —
 a seeded item that never answered — calls <code>ctx.shortfall(CoverageShortfall(...))</code> with a
 kind from <code>guardana.core.report.shortfall</code>. The run carries it into <code>coverage_shortfall</code>,

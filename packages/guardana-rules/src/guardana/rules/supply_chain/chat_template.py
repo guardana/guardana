@@ -23,6 +23,7 @@ from guardana.core.taxonomy import (
 from guardana.core.testing import build_gguf
 from guardana.rules._base import ArtifactRule
 from guardana.rules.supply_chain import _samples
+from guardana.rules.supply_chain._forms import GGUF, KERAS_HDF5, PICKLE, SHARED_SUFFIXES, ZIP
 from guardana.rules.supply_chain._jinja_gadgets import Gadget, jinja_gadgets
 from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
 from guardana.rules.supply_chain._reading import (
@@ -45,9 +46,6 @@ _PAST_THE_BOUND = f"the file is larger than the {MAX_SCAN_BYTES}-byte read bound
 # templates (`tokenizer.chat_template.tool_use`), which llama.cpp loads as readily.
 _GGUF_TEMPLATE_KEY = "tokenizer.chat_template"
 _GGUF_MAGIC = b"GGUF"
-# Names the inventory lists as a GGUF model by their first bytes: llama.cpp opens a GGUF by
-# its header, not its name, so such a file carries the template a `.gguf` does.
-_GGUF_SNIFFED_SUFFIXES = (".bin", ".sav", ".p", ".model", ".dat", "")
 _CONFIG_NAMES = frozenset({"tokenizer_config.json", "chat_template.json", "processor_config.json"})
 _CONFIG_KEY = "chat_template"
 _TEMPLATE_STEM = "chat_template"
@@ -115,21 +113,20 @@ class ChatTemplateRule(ArtifactRule):
     def run(self, target: Target, ctx: RuleContext) -> Iterable[Finding]:
         """Scan every carrier of a chat template: GGUF metadata, tokenizer config, `.jinja`.
 
-        GGUF metadata is read from a `.gguf` and from a name judged by content that starts
-        with the GGUF magic; such a name counts as examined only when nothing else in the file
-        opens. A `.jinja` counts when it is named `chat_template*` or sits in
-        `additional_chat_templates/`, where transformers finds its named templates.
+        GGUF metadata is read from a `.gguf` and, since llama.cpp opens a GGUF by its header,
+        from a name judged by content that starts with the GGUF magic; whatever else such a
+        file opens as is named unread. A `.jinja` counts when it is named `chat_template*` or
+        sits in `additional_chat_templates/`, where transformers finds its named templates.
         """
         if not isinstance(target, FileReader):
             return
         for path in target.iter_files((".gguf",)):
             yield from self._scan_gguf(path, ctx)
             ctx.examined(path)
-        for path in target.iter_files(_GGUF_SNIFFED_SUFFIXES):
+        for path in target.iter_files(SHARED_SUFFIXES):
             if _starts_as_gguf(path):
                 yield from self._scan_gguf(path, ctx)
-                if not _opens_otherwise(path):
-                    ctx.examined(path)
+                ctx.examined(path, GGUF, unread=_other_formats(path))
         for path in target.iter_files(_TEMPLATE_SUFFIXES):
             if _is_template_file(path):
                 yield from self._scan_template_file(path, ctx)
@@ -241,22 +238,25 @@ def _starts_as_gguf(path: Path) -> bool:
     return head is not None and head[0] == _GGUF_MAGIC
 
 
-def _opens_otherwise(path: Path) -> bool:
-    """Whether a GGUF under a name judged by content may also open as something a loader runs.
+def _other_formats(path: Path) -> tuple[str, ...]:
+    """Name what a GGUF under a name judged by content also opens as, or may.
 
     That is a pickle or tar in its first bytes, HDF5 behind a userblock, or a zip found by its
-    end record. A run counts a file as examined whichever rule marks it, so such a file is
-    left for the rule that reads that form, or reported unread.
+    end record; all three when the file cannot be read again.
     """
     try:
         with io.BufferedReader(open_regular(path)) as handle:
             head = handle.read(HEAD_MAX_BYTES + 1)
-            if loader_reads(head[:HEAD_MAX_BYTES], cut=len(head) > HEAD_MAX_BYTES) is not False:
-                return True
+            pickled = loader_reads(head[:HEAD_MAX_BYTES], cut=len(head) > HEAD_MAX_BYTES)
             size = handle.seek(0, io.SEEK_END)
-            return find_hdf5_signature(handle, size) is not None or opens_by_its_end(handle)
+            seen = (
+                (PICKLE, pickled is not False),
+                (KERAS_HDF5, find_hdf5_signature(handle, size) is not None),
+                (ZIP, opens_by_its_end(handle)),
+            )
     except OSError:
-        return True
+        return PICKLE, KERAS_HDF5, ZIP
+    return tuple(name for name, opens in seen if opens)
 
 
 def _is_template_file(path: Path) -> bool:

@@ -48,6 +48,16 @@ from guardana.rules.supply_chain._compressed import (
     inflate,
     tar_codec,
 )
+from guardana.rules.supply_chain._forms import (
+    GGUF,
+    KERAS,
+    KERAS_HDF5,
+    KERAS_MEMBERS,
+    PICKLE,
+    PYTORCH,
+    SHARED_SUFFIXES,
+    ZIP,
+)
 from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
 from guardana.rules.supply_chain._npy import (
     NPY_MAGIC,
@@ -1330,10 +1340,9 @@ def _is_zip(path: Path) -> bool:
 
 
 def _opens_as_hdf5(path: Path) -> bool:
-    """Whether the HDF5 library also opens `path`, so it is left for the rule that reads HDF5.
+    """Whether the HDF5 library also opens `path`, behind a userblock of whatever comes first.
 
-    A run counts a file as examined whichever rule marks it, and a Keras loader opens HDF5
-    behind a userblock whatever comes first.
+    That form is for the rule that reads HDF5; a file that cannot be read again may hold it.
     """
     try:
         with io.BufferedReader(open_regular(path)) as handle:
@@ -1393,6 +1402,7 @@ def _left_unread(report: "_FileReport", *, by_content: bool) -> bool:
     maybe_a_model = not by_content or may_be_a_file(report.path)
     if maybe_a_model:
         report.unscanned(_UNREADABLE)
+        report.unopened = True
     return maybe_a_model
 
 
@@ -3377,6 +3387,16 @@ class _FileReport:
     opened: bool = False
     """Whether a reading listed this archive's members."""
 
+    unopened: bool = False
+    """Whether the file could not be opened and was reported so, all of it unread."""
+
+    tar_listed: bool = False
+    """Whether the file's first bytes are a tar, compressed or not, whose members were listed."""
+
+    zip_behind: bool = False
+    """Whether an end record was found behind bytes that are no zip, and what it ends was
+    looked into."""
+
     bounds: _Bounds = field(default_factory=_Bounds)
     allowance: _Allowance = field(default_factory=_Allowance)
 
@@ -3732,16 +3752,14 @@ class PickleOpcodeRule(ArtifactRule):
             else:
                 report = _FileReport(path, ctx)
                 read = yield from self._scan(report, by_content=True)
-                if (read or report.counted) and not _opens_as_hdf5(path):
-                    ctx.examined(path)
+                self._mark(report, read=read)
         for path in target.iter_files(_COMPRESSED_SUFFIXES):
             yield from self._scan_compressed_name(path, ctx)
         for path in target.iter_files(_HEAD_READ_SUFFIXES):
             yield from self._scan_head_read(path, ctx)
         for path in target.iter_files((_KERAS_SUFFIX,)):
-            # Never marked examined here: its config is the Keras rule's to clear, and a
-            # profile without that rule must not pass a config nothing read.
-            yield from self._scan_keras(_FileReport(path, ctx, keras=True))
+            if (yield from self._scan_keras(_FileReport(path, ctx, keras=True))):
+                ctx.examined(path, KERAS_MEMBERS, unread=(KERAS,))
         yield from self._scan_unpacked_packages(target, ctx)
 
     def _scan_unpacked_packages(self, target: FileReader, ctx: RuleContext) -> Iterator[Finding]:
@@ -3778,8 +3796,43 @@ class PickleOpcodeRule(ArtifactRule):
         """Scan a file whose name says nothing of its format; count it when it held a model."""
         report = _FileReport(path, ctx, head_only=True)
         read = yield from self._scan(report, by_content=True)
-        if (read or report.counted) and not _opens_as_hdf5(path):
+        self._mark(report, read=read)
+
+    @staticmethod
+    def _mark(report: _FileReport, *, read: bool) -> None:
+        """Mark what was read of a file judged by its content, and name what it also opens as.
+
+        `read` says its first bytes were a model this rule read. A file that held none is marked
+        only for the archive at its start or the zip behind it that was looked into; any other
+        is left alone, so that a license or a data file is not listed as examined.
+        """
+        path, ctx = report.path, report.ctx
+        read = read or report.counted
+        if report.unopened:
             ctx.examined(path)
+            return
+        if report.suffix not in SHARED_SUFFIXES:
+            if read and not _opens_as_hdf5(path):
+                ctx.examined(path)
+            return
+        # A header can be crafted to open as a tar and as a compressed file at once, and a tar
+        # inside the latter is looked for only under a name read by its head.
+        tar = report.tar_listed and (report.head_only or not compressed(report.magic))
+        zipped = report.opened and report.magic.startswith((_ZIP_MAGIC, _EMPTY_ZIP_MAGIC))
+        done = ((PICKLE, read or tar), (PYTORCH, read or zipped), (ZIP, report.zip_behind))
+        formats = [name for name, was_read in done if was_read]
+        if not formats:
+            return
+        # The run lists a file by its first format, so HDF5 needs looking for only behind
+        # another model.
+        gguf = report.magic.startswith(_GGUF_MAGIC)
+        seen = ((KERAS_HDF5, (read or gguf) and _opens_as_hdf5(path)), (GGUF, gguf))
+        others = tuple(name for name, opens in seen if opens)
+        if read and not others:
+            ctx.examined(path)
+            return
+        for name in formats:
+            ctx.examined(path, name, unread=others)
 
     def _scan(
         self, report: _FileReport, *, by_content: bool = False
@@ -3803,33 +3856,36 @@ class PickleOpcodeRule(ArtifactRule):
         yield from self._report(report)
         return read
 
-    def _scan_keras(self, report: _FileReport) -> Iterator[Finding]:
+    def _scan_keras(self, report: _FileReport) -> Generator[Finding, None, bool]:
         """Scan a `.keras` archive for what a load may unpickle and report it; see `_read_keras`."""
         try:
-            self._read_keras(report)
+            read = self._read_keras(report)
         except Exception:
             # Kept for the same reason as in `_scan`: what was gathered is as real as ever.
             yield from self._report(report)
             raise
         yield from self._report(report)
+        return read
 
-    def _read_keras(self, report: _FileReport) -> None:
+    def _read_keras(self, report: _FileReport) -> bool:
         """Read a `.keras` archive's members as a plain zip's, its npz weights opened.
 
         A file that does not start as a zip is also read by its first bytes, as the stream
         `torch.load` or `pickle.load` would read, whether or not zip data is found from its
-        end; one that holds neither, or cannot be read, is left to the Keras rule.
+        end. Its config is for the Keras rule. Return whether the file could be read; one that
+        could not is left to that rule to report.
         """
         sniffed = report.head(_MAGIC_SNIFF_BYTES)
         if sniffed is None:
-            return
+            return False
         magic = report.magic = sniffed[0]
         if magic.startswith((_ZIP_MAGIC, _EMPTY_ZIP_MAGIC)):
             self._scan_zip(report)
-            return
+            return True
         if report.is_zip():
             self._scan_zip(report)
         self._read_unarchived(report, magic, by_content=True)
+        return True
 
     def _report(self, report: _FileReport) -> Iterator[Finding]:
         critical = self._critical(report)
@@ -3876,9 +3932,8 @@ class PickleOpcodeRule(ArtifactRule):
         before it, and `torch.export.load` and `torch.hub` open it with `zipfile` when torch's
         reader refuses it, so its members are read and reported, or the file is reported
         unread when only torch's zip reader would find them. `found` says whether the end
-        record was already found, None to look for it. Never counted as examined on this
-        account: the inventory lists such a file by its first bytes, and what they hold is for
-        the rule that reads that form.
+        record was already found, None to look for it. This reads the zip and nothing else: what
+        the bytes before it hold is for the rule that reads that form.
         """
         if found is None:
             try:
@@ -3889,6 +3944,7 @@ class PickleOpcodeRule(ArtifactRule):
                 return
         if not found:
             return
+        report.zip_behind = True
         if report.is_zip():
             self._scan_zip(report, torch_refuses=not report.torch_finds_directory())
         else:
@@ -4118,7 +4174,7 @@ class PickleOpcodeRule(ArtifactRule):
         entries = listing.members
         heads = _StreamedHeads(report.bounds.peeks)
         unpeeked = heads.peeks.past
-        report.opened = True
+        report.opened = report.tar_listed = True
         chosen = past = 0
         peeked = exhausted = False
         while (entry := self._next_listed(archive, exhausted=exhausted)) is not None:
@@ -4821,7 +4877,7 @@ class PickleOpcodeRule(ArtifactRule):
         """Scan the members of the open tar `archive`, whose listing bounds were checked."""
         torch_named = report.file_name.endswith(_TORCH_TAR_NAMES)
         listing = TarListing.read(archive)
-        report.opened = True
+        report.opened = report.tar_listed = True
         report.bounds.entries += len(listing.members)
         unread = [
             entry.name

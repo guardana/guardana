@@ -18,7 +18,7 @@ class ShortfallKind(StrEnum):
     """Contracts were loaded and not one of them was about this execution."""
 
     UNEXAMINED_COMPONENT = "unexamined_component"
-    """A model component the run observed and no rule that completed read."""
+    """A model file, or one format it opens as, that no rule that completed read."""
 
     INCOMPLETE_RECORDING = "incomplete_recording"
     """A graded recording whose origin run stopped before every reply was received."""

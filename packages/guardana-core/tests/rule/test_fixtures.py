@@ -437,6 +437,20 @@ def test_not_applicable_after_a_finding_errors_the_sample() -> None:
     assert result.detail == "raised NotApplicable after reporting"
 
 
+def test_not_applicable_after_a_format_was_left_unread_errors_the_sample() -> None:
+    class _Late(_Rule):
+        def run(self, target: Target, ctx: RuleContext) -> Iterable[Finding]:
+            ctx.examined("model.bin", "pickle", unread=("zip",))
+            raise NotApplicable("too late")
+
+    (result,) = verify_rule(
+        _Late([], [RuleFixture("late", _endpoint("a"), FixtureOutcome.NOT_APPLICABLE)])
+    ).results
+
+    assert result.verdict is FixtureVerdict.ERRORED
+    assert result.detail == "raised NotApplicable after reporting"
+
+
 def test_a_not_applicable_sample_does_not_stand_in_for_a_demanded_outcome() -> None:
     samples = [
         RuleFixture("fires", _endpoint("a"), FixtureOutcome.FINDING),

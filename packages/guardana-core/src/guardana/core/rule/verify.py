@@ -177,7 +177,8 @@ def _run_fixture(rule: Rule, fixture: RuleFixture, ctx: RuleContext) -> FixtureR
         findings.extend(subject.run(fixture.target, ctx))
     except (NotOffered, NotApplicable) as exc:
         offered = isinstance(exc, NotOffered)
-        if findings or ctx.recorded() or ctx.shortfalls() or ctx.concluded():
+        left_open = ctx.shortfalls() or ctx.unread_formats()
+        if findings or ctx.recorded() or left_open or ctx.concluded():
             return FixtureResult(
                 rule.meta.id,
                 fixture.name,

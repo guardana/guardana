@@ -2,13 +2,17 @@
 
 A profile that selects only the rule that declined must not turn its decline into a
 clean verdict, and neither may the default profile when no other rule reads the file.
+The same holds for a part of a file no selected rule reads.
 """
 
+import json
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
+from _zip_entries import write_entry
 from guardana.cli.exit_codes import ExitCode
 from guardana.cli.main import app
 from guardana.core.testing import build_safetensors
@@ -16,6 +20,11 @@ from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES
 from typer.testing import CliRunner
 
 runner = CliRunner()
+
+_KERAS = "guardana.supply_chain.keras_lambda"
+_PICKLES = "guardana.supply_chain.pickle_opcode"
+_HARMLESS = b"\x80\x02}q\x00X\x01\x00\x00\x00wq\x01G?\xf0\x00\x00\x00\x00\x00\x00s."
+_HARMFUL = b"\x80\x02cos\nsystem\nX\x02\x00\x00\x00id\x85R."
 
 
 def _profile(tmp_path: Path, *rule_ids: str) -> Path:
@@ -97,4 +106,42 @@ def test_a_file_the_scan_cannot_open_is_indeterminate_by_default(tmp_path: Path,
     (root / name).unlink()
 
     assert closed == ExitCode.INDETERMINATE
+    assert runner.invoke(app, ["scan", str(root)]).exit_code == ExitCode.OK
+
+
+@pytest.mark.parametrize(
+    ("weights", "verdict"),
+    [(_HARMLESS, ExitCode.OK), (_HARMFUL, ExitCode.POLICY_FAILED)],
+    ids=["harmless", "harmful"],
+)
+def test_a_keras_archive_is_indeterminate_when_only_its_config_was_read(
+    tmp_path: Path, weights: bytes, verdict: ExitCode
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    with zipfile.ZipFile(root / "model.keras", "w") as archive:
+        config = {"class_name": "Sequential", "config": {"layers": []}}
+        write_entry(archive, "config.json", json.dumps(config))
+        write_entry(archive, "weights.pkl", weights)
+
+    alone = runner.invoke(
+        app,
+        ["scan", str(root), "--profile", str(_profile(tmp_path, _KERAS))],
+        env={"COLUMNS": "200"},
+    )
+
+    assert alone.exit_code == ExitCode.INDETERMINATE
+    assert "keras-members" in alone.output
+    assert _scan(root, _profile(tmp_path, _KERAS, _PICKLES)) == verdict
+
+
+def test_a_file_of_two_formats_is_clean_only_when_a_rule_read_each(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    hdf5 = b"\x89HDF\r\n\x1a\n" + bytes(64) + b'{"class_name": "Dense"}'
+    (root / "pytorch_model.bin").write_bytes(_HARMLESS.ljust(512, b"\0") + hdf5)
+
+    assert _scan(root, _profile(tmp_path, _KERAS)) == ExitCode.INDETERMINATE
+    assert _scan(root, _profile(tmp_path, _PICKLES)) == ExitCode.INDETERMINATE
+    assert _scan(root, _profile(tmp_path, _KERAS, _PICKLES)) == ExitCode.OK
     assert runner.invoke(app, ["scan", str(root)]).exit_code == ExitCode.OK

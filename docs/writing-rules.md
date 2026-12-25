@@ -445,6 +445,29 @@ for path in target.iter_files((".tflite",)):
     ctx.examined(path)
 ```
 
+**Say when you read only one format of a file.** `RuleContext.examined(path, format=None, unread=())`
+accepts `format` and `unread` (`Added in Guardana Unreleased`). `ctx.examined(path)`
+says you read everything a loader opens in the file, so existing rules need no change.
+`ctx.examined(path, "gguf")` says you read only `gguf`. In `unread`, name each other
+format you see or cannot rule out and do not read. Use the model's inventory `format`
+names plus `zip` and `keras-members`. `unread` requires `format`. An empty name, a
+single string as `unread` or the same name in `format` and `unread` raises an error
+and makes the rule fail.
+
+Each unread format needs a rule that runs and reads it. A finding on the file does
+not cover it. Without a call to `ctx.examined` for that file, a finding or an
+unverified result counts for the format the run lists the file under. If you name
+the format you read, your report counts only for that format. What you leave unread
+counts even if your rule then fails. What you read counts only if it completes.
+
+```python
+for path in target.iter_files((".bin", ".dat")):
+    formats = formats_in(path)  # what you see in the file or cannot rule out
+    if "gguf" in formats:
+        yield from self._scan(path)
+        ctx.examined(path, "gguf", unread=formats - {"gguf"})
+```
+
 **Say when a precondition of the check did not hold.** A rule whose own control failed —
 a seeded item that never answered — calls `ctx.shortfall(CoverageShortfall(...))` with a
 kind from `guardana.core.report.shortfall`. The run carries it into `coverage_shortfall`,

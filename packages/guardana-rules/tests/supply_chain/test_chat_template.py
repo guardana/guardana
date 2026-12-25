@@ -459,7 +459,8 @@ def test_a_plain_gguf_under_a_name_judged_by_content_is_examined_and_clean(
     ctx = RuleContext()
 
     assert list(ChatTemplateRule().run(ArtifactTarget(tmp_path), ctx)) == []
-    assert str(tmp_path / name) in ctx.examined_paths()
+    assert ctx.examined_formats() == {(str(tmp_path / name), "gguf")}
+    assert ctx.unread_formats() == frozenset()
 
 
 @pytest.mark.parametrize("name", _CONTENT_NAMES)
@@ -545,20 +546,37 @@ def _gguf_then_hdf5(template: str, userblock: int) -> bytes:
     ids=["gadget", "clean"],
 )
 @pytest.mark.parametrize("name", _CONTENT_NAMES)
-def test_a_gguf_judged_by_content_that_also_opens_otherwise_is_read_but_not_cleared(
+def test_a_gguf_judged_by_content_that_also_opens_otherwise_leaves_that_unread(
     tmp_path: Path,
     name: str,
     template: str,
     severities: list[Severity],
     build: Callable[[str], bytes],
 ) -> None:
-    (tmp_path / name).write_bytes(build(template))
+    content = build(template)
+    (tmp_path / name).write_bytes(content)
+    other = "zip" if b"PK\x05\x06" in content else "keras-hdf5"
     ctx = RuleContext()
 
     findings = list(ChatTemplateRule().run(ArtifactTarget(tmp_path), ctx))
 
     assert [f.severity for f in findings] == severities
-    assert ctx.examined_paths() == frozenset()
+    assert ctx.examined_formats() == {(str(tmp_path / name), "gguf")}
+    assert ctx.unread_formats() == {(str(tmp_path / name), other)}
+
+
+def test_a_gguf_whose_other_formats_cannot_be_looked_for_leaves_each_of_them_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(handle: IO[bytes]) -> bool:
+        raise OSError("read failed")
+
+    monkeypatch.setattr(chat_template, "opens_by_its_end", fail)
+    (tmp_path / "model.bin").write_bytes(build_gguf({_KEY: "{{ messages }}"}))
+    ctx = RuleContext()
+
+    assert list(ChatTemplateRule().run(ArtifactTarget(tmp_path), ctx)) == []
+    assert {form for _, form in ctx.unread_formats()} == {"pickle", "keras-hdf5", "zip"}
 
 
 def test_only_a_gguf_judged_by_content_is_checked_for_other_forms(

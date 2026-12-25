@@ -144,7 +144,7 @@ with `.guardanaignore` or `rules.paths_exclude`.
 of named templates); a `.jinja` or `.j2` file whose name starts with `chat_template`; and
 every `.jinja` or `.j2` file in an `additional_chat_templates/` directory. Transformers 5
 loads these directory files as named templates and uses `default` ahead of the rest.
-`chat_template` reads GGUF metadata from `.gguf` files and from files that start with `GGUF` and have a `.bin`, `.sav`, `.p`, `.model` or `.dat` suffix or no suffix. The rule does not count one of the latter as examined if its first 64 KiB cannot rule out a pickle stream that imports a callable or a tar archive, if it has an HDF5 signature at an offset the HDF5 library checks, or if it has a zip end record signature within the search range of `zipfile` or `miniz` (`torch`'s zip reader). It still reports any gadget it finds, and the run reports the file as an unexamined component unless another rule reads it. The rule reports a file as not scanned if a metadata key contains a NUL byte ("GGUF metadata key holds a NUL byte") or a key appears twice ("GGUF metadata holds the same key twice"), which loaders resolve differently, or if `tokenizer.chat_template` or `tokenizer.chat_template.<name>` holds a value other than a string ("<key> is not stored as a string"). A GGUF saved under a name the table below does not list, such as `model.Q4_K_M`, is neither listed nor read, so the run can end clean even if llama.cpp opens the file.
+`chat_template` reads GGUF metadata from `.gguf` files and from files that start with `GGUF` and have a `.bin`, `.sav`, `.p`, `.model` or `.dat` suffix or no suffix. For one of the latter files, the rule counts only the GGUF metadata as read and names `pickle` as unread if the first 64 KiB cannot rule out a pickle stream that imports a callable or a tar archive, `keras-hdf5` if the file has an HDF5 signature at an offset the HDF5 library checks, and `zip` if it has a zip end record signature within the search range of `zipfile` or `miniz` (`torch`'s zip reader). It still reports any gadget it finds. The run needs a rule that reads each named format. See [files that open as several formats](#files-that-open-as-several-formats). The rule reports a file as not scanned if a metadata key contains a NUL byte ("GGUF metadata key holds a NUL byte") or a key appears twice ("GGUF metadata holds the same key twice"), which loaders resolve differently, or if `tokenizer.chat_template` or `tokenizer.chat_template.<name>` holds a value other than a string ("<key> is not stored as a string"). A GGUF saved under a name the table below does not list, such as `model.Q4_K_M`, is neither listed nor read, so the run can end clean even if llama.cpp opens the file.
 
 `remote_code_config` reads every `*config.json`. A Hub kernel repository named in
 `_attn_implementation_internal` or `_attn_implementation` is `critical`. Transformers sets
@@ -158,9 +158,10 @@ A kernel named in the documented `attn_implementation` field is a `medium` lead.
 
 Every model file the scan observes must be read by a rule that ran. One that no rule
 read is a coverage shortfall named `unexamined_component`, one per format, so the run
-is `indeterminate` (exit `2`) and never clean. There is no switch: exclude the file
-with `rules.paths_exclude`, which the saved run then records, or install a rule that reads
-the format. `.guardanaignore` does not exclude a model file.
+is `indeterminate` (exit `2`) and never clean. The same holds for each format of a
+[file that opens as several formats](#files-that-open-as-several-formats). There is no
+switch: exclude the file with `rules.paths_exclude`, which the saved run then records, or
+install a rule that reads the format. `.guardanaignore` does not exclude a model file.
 
 A model or notebook a rule tried to read and could not is a shortfall of the same kind,
 named by its file: a pickle, archive or graph that does not parse, an archive member named
@@ -328,8 +329,9 @@ A zip found by its end record behind other bytes does not change the inventory e
 A protocol 2 to 5 `PROTO` header is enough to list it as a pickle model component. For
 protocols 0 and 1 without `PROTO`, only streams that import a callable with `GLOBAL` or
 `INST` within the first 64 KiB are listed. `pickle_opcode` also reads streams without such
-imports. `pickle_opcode` counts the component as examined once it reads the file, even if
-every unpickler rejects the byte immediately after the header as an invalid opcode.
+imports. `pickle_opcode` counts the `pickle` in the file as read once it reads the file,
+even if every unpickler rejects the byte immediately after the header as an invalid
+opcode.
 A `.dat`, a file with no suffix or a file named only by a codec costs `pickle_opcode` one
 read of its first 64 KiB. The rule reads on for a pickle, a compressed pickle, an NPY
 array or an archive holding a model. If `pickle_opcode` cannot open the file, it reports it as "not scanned" and records an `unexamined_component` shortfall. Files with no suffix include `Dockerfile`, `LICENSE`, a name that ends in a dot (`weights.`) and dotfiles without an extension (`.pkl`). Other readable files, including Git LFS pointers and 7z archives, get no result from this check. Neither do FIFOs, devices, directories or links that lead to no file. Each file `pickle_opcode` reads
@@ -339,14 +341,6 @@ open file. `zipfile` probes only files that hold a zip end record. The `keras_la
 HDF5 signature check costs one read of up to 8 bytes at each signature offset. A `.bin`, `.sav`, `.p`, `.model` or `.dat` file or a file with no suffix also costs `chat_template` one read of its first four bytes. If the file starts with `GGUF`, the rule reads its metadata and makes one read of up to its first 64 KiB, one read of up to 8 KiB at each HDF5 signature offset (0, then 512 and each doubling up to the file's size), and one read of up to its last 69,654 bytes.
 A zip or tar under such a name is read like a plain
 `.zip` or `.tar`. The inventory reads each plain archive once per scan without extracting members, using a zip's end records and central directory or a tar's headers and decompressing compressed tars up to the first member named as a model, the end or the bound. `pickle_opcode` reads the archive separately.
-
-For files read by content, `keras_lambda` reads HDF5 behind a pickle, an NPY array, an
-archive, a compressed stream or a GGUF header, or alongside a zip that a loader can open
-by its end record, without marking the file as examined. `pickle_opcode` also leaves a
-file it reads by content unmarked as examined if it contains HDF5 behind a userblock,
-and `chat_template` leaves these files to the other rules. A run counts a file as
-examined if any rule marks it. A file that opens as two forms is a coverage shortfall
-(exit `2`) if the profile omits the rule for one form or if all rules run and find nothing.
 
 Zstandard (zstd) data is never decompressed, on any Python version: such a
 file whose first bytes are a zstd frame or a zstd skippable frame is a coverage shortfall.
@@ -459,11 +453,10 @@ scanned in one result per archive with their count and the first member's name. 
 include bzip2 and LZMA, which `zipfile` can decompress without bounding the bytes returned by a
 single read, and Zstandard. The rule reports arrays as not scanned starting with the array that
 takes total decompressed npz bytes past 64 MiB or past the remaining portion of the archive's
-512 MiB bound, whichever is lower. Only `keras_lambda` counts a `.keras` as examined by reading
-its config. A profile that omits `keras_lambda` reports the file as an unexamined component. A
-profile that runs `keras_lambda` but omits `pickle_opcode` can count the file as examined and
-end clean, with the other members, including the root `model.weights.npz`, unread and no
-coverage shortfall. Keep both rules in a profile that scans Keras models.
+512 MiB bound, whichever is lower. `keras_lambda` reads the config of a `.keras` archive and
+`pickle_opcode` reads the other members, including the root `model.weights.npz`. A profile that
+omits either rule ends `indeterminate` with a shortfall that names `keras` for the config or
+`keras-members` for the other members. Keep both rules in a profile that scans Keras models.
 
 Under names judged by content, the rule reads on for a pickle of any protocol, a stream still
 parsing as a pickle at the end of the block, an array or an archive. Under archive names, it
@@ -553,7 +546,8 @@ record, as loaded by `torch.export.load` for its older format. If the two reader
 read different central directories, the file is reported as not scanned because "zip
 readers would disagree on its members". If `zipfile` cannot open the zip, the reason is
 "a zip end record lies where torch's zip reader finds one, but the zip does not open;
-not scanned". Reading a zip behind other bytes does not count the file as examined.
+not scanned". Reading a zip behind other bytes counts only for the `zip` in the file, not
+for the bytes in front of it.
 A member stored with two different sizes or whose local header disagrees with its
 directory entry is a coverage shortfall, as is a pickle read that crosses the end of a
 frame. A `.zip` is found by its end record wherever the zip data starts, and is refused as not
@@ -637,7 +631,8 @@ file holds instead. A model with no built-in rule is a coverage shortfall
 too, so a scan holding one ends `indeterminate` (exit `2`) rather than clean. A rule left
 out by the profile reads nothing, so a profile that excludes
 `guardana.supply_chain.pickle_opcode` leaves every pickle unread. A third-party rule
-counts a file as read by reporting on it, or by calling `ctx.examined(path)`
+counts a file as read by reporting on it or by calling `ctx.examined(path)`. It can also
+name the one format it reads with `ctx.examined(path, "gguf")`
 ([writing rules](writing-rules.md)).
 
 Guardana dogfoods itself in CI by scanning its own source, which must stay
@@ -654,6 +649,31 @@ Note the path: in this repository, `guardana scan .` exits `1` by design —
 [`examples/vulnerable-model/`](../examples/vulnerable-model/) is deliberately
 malicious so the quickstart has something real to find. CI therefore scans
 `packages`, not `.`.
+
+### Files that open as several formats
+
+A file with a `.bin`, `.sav`, `.p`, `.model` or `.dat` suffix or no suffix can open
+as several formats at once, for example as HDF5 data behind a pickle or a zip behind a
+GGUF model. Each built-in rule reads its own formats and names any other format it
+sees or cannot rule out. A file with one format counts as read in full once the rule
+for that format reads it. If rules read every format and find nothing, the run passes.
+
+| Format | What it is | Built-in rule that reads it |
+| --- | --- | --- |
+| `pickle` | Anything a loader reads from the first byte that is not a zip, including a pickle, a tar, an NPY array or a compressed file | `pickle_opcode` |
+| `pytorch` | A zip that starts at the first byte | `pickle_opcode` |
+| `zip` | A zip behind other bytes, found by its end record | `pickle_opcode` |
+| `keras-hdf5` | HDF5 data, at the first byte or behind other bytes | `keras_lambda` |
+| `gguf` | A GGUF model, of which the rule reads the metadata | `chat_template` |
+| `keras` | The config of a `.keras` archive | `keras_lambda` |
+| `keras-members` | The other members of a `.keras` archive, including the root `model.weights.npz` | `pickle_opcode` |
+| `ggml` | A GGML model | None |
+
+If the profile omits the rule for one of the file's formats, the run is
+`indeterminate` (exit `2`). The `unexamined_component` shortfall names the unread
+format. A finding on the file does not count as reading its other formats. A `.zip` or
+`.tar` archive that is also HDF5 counts as read by no built-in rule, and the shortfall
+names `zip-archive` or `tar-archive`.
 
 ## Example output with findings (`--format human`, the default)
 

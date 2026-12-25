@@ -134,7 +134,8 @@ class RuleContext:
 
     _assessments: list[Assessment] = field(default_factory=list, repr=False)
     _conclusions: list["SuiteSummary"] = field(default_factory=list, repr=False)
-    _examined: set[str] = field(default_factory=set, repr=False)
+    _examined: set[tuple[str, str | None]] = field(default_factory=set, repr=False)
+    _unread: set[tuple[str, str]] = field(default_factory=set, repr=False)
     _shortfalls: list[CoverageShortfall] = field(default_factory=list, repr=False)
 
     def fresh(self) -> "RuleContext":
@@ -178,20 +179,57 @@ class RuleContext:
         """Return the last conclusion `conclude` was given; None for a rule that is no suite."""
         return self._conclusions[-1] if self._conclusions else None
 
-    def examined(self, path: Path | str) -> None:
-        """Record that this rule read `path` in its own format and reached a conclusion.
+    def examined(
+        self,
+        path: Path | str,
+        format: str | None = None,  # noqa: A002 — the word a report and the inventory use for it
+        unread: Iterable[str] = (),
+    ) -> None:
+        """Record that this rule read `path` and reached a conclusion, on all of it or one format.
 
-        Called by a rule that understands a component — a pickle, an ONNX graph — once
-        it parsed the file or reported on it, never by a rule that merely reads every
-        file for something else. A model component the run observed and no completed
-        rule examined is a coverage shortfall; a file this rule reported on counts
-        without the call.
+        Without `format`, the rule read everything a loader opens in the file. With it, only
+        that format: a word the inventory lists files under, such as `pickle`, or `zip` for a
+        zip found by its end record and `keras-members` for what a `.keras` holds beside its
+        config. `unread` names each other format the rule saw in the file, or could not rule
+        out, and did not read.
+
+        Called by a rule that understands a component — a pickle, an ONNX graph — once it
+        parsed the file or reported on it, never by a rule that merely reads every file for
+        something else. A model component is covered when a completed rule read the whole
+        file, or read the format the run lists it under and every format some rule left
+        unread; anything else is a coverage shortfall. A file this rule reported on counts
+        as read in its listed format without the call.
         """
-        self._examined.add(str(path))
+        if isinstance(unread, str):
+            raise TypeError(f"`unread` takes several format names, not the one string {unread!r}")
+        left = frozenset(unread)
+        if any(not name.strip() for name in (left if format is None else left | {format})):
+            raise ValueError(f"{path}: the name of a format cannot be empty")
+        if left and format is None:
+            raise ValueError(f"{path}: name the `format` that was read beside what is `unread`")
+        if format in left:
+            raise ValueError(f"{path}: {format!r} cannot be both read and unread")
+        self._examined.add((str(path), format))
+        self._unread.update((str(path), name) for name in left)
 
     def examined_paths(self) -> frozenset[str]:
         """Every path `examined` was given."""
-        return frozenset(self._examined)
+        return frozenset(path for path, _format in self._examined)
+
+    def examined_formats(self) -> frozenset[tuple[str, str | None]]:
+        """Every path `examined` was given with the format that was read, None for all of them.
+
+        A path this rule left a format of unread is never listed with None, even when it was
+        also given without a format.
+        """
+        partly = {path for path, _format in self._unread}
+        return frozenset(
+            (path, read) for path, read in self._examined if read is not None or path not in partly
+        )
+
+    def unread_formats(self) -> frozenset[tuple[str, str]]:
+        """Every path `examined` was given with each format it was told is unread."""
+        return frozenset(self._unread)
 
     def shortfall(self, gap: CoverageShortfall) -> None:
         """Report coverage this rule was asked for and could not get. The runner carries it.
