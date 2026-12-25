@@ -10,13 +10,13 @@
 #
 # Sub-technique titles carry their parent so a finding reads the way ATLAS presents it.
 scheme: MITRE-ATLAS
-version: "2026.11"
+version: "2026.12"
 title: MITRE ATLAS
 source: https://atlas.mitre.org/
-published: "2026-11-27"
+published: "2026-12-23"
 upstream:
-  file: https://raw.githubusercontent.com/mitre-atlas/atlas-data/v2026.11/dist/v6/ATLAS-2026.11.yaml
-  sha256: "e35c866d6a8758643a81c0bb78b83516d96d60eb4f0a7044379ea9e4d500d3ce"
+  file: https://raw.githubusercontent.com/mitre-atlas/atlas-data/v2026.12/dist/v6/ATLAS-2026.12.yaml
+  sha256: "bfb8d17d7f9759a56e72cb036815c3d9d167e30d7f49c1165ca8ef1580e7ffe8"
   format: "6.2.0"
 entries:
   - id: AML.T0010.005

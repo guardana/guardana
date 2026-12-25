@@ -155,10 +155,10 @@ def test_the_catalogue_listing_is_machine_readable() -> None:
     catalogues = {entry["framework"]: entry for entry in json.loads(result.output)}
 
     assert catalogues["MITRE-ATLAS"]["edition"] is None
-    assert catalogues["MITRE-ATLAS"]["version"] == "2026.11"
+    assert catalogues["MITRE-ATLAS"]["version"] == "2026.12"
     assert catalogues["MITRE-ATLAS"]["upstream"] == {
-        "file": "https://raw.githubusercontent.com/mitre-atlas/atlas-data/v2026.11/dist/v6/ATLAS-2026.11.yaml",
-        "sha256": "e35c866d6a8758643a81c0bb78b83516d96d60eb4f0a7044379ea9e4d500d3ce",
+        "file": "https://raw.githubusercontent.com/mitre-atlas/atlas-data/v2026.12/dist/v6/ATLAS-2026.12.yaml",
+        "sha256": "bfb8d17d7f9759a56e72cb036815c3d9d167e30d7f49c1165ca8ef1580e7ffe8",
         "format": "6.2.0",
     }
     withdrawn = {
@@ -206,7 +206,7 @@ def test_the_listing_marks_withdrawn_entries_and_the_file_they_came_from() -> No
     assert result.exit_code == 0, result.output
     assert "Publish Poisoned AI Agent Tool  (withdrawn in 2026.07)" in result.output
     assert (
-        "(format 6.2.0, sha256 e35c866d6a8758643a81c0bb78b83516d96d60eb4f0a7044379ea9e4d500d3ce)"
+        "(format 6.2.0, sha256 bfb8d17d7f9759a56e72cb036815c3d9d167e30d7f49c1165ca8ef1580e7ffe8)"
         in (result.output)
     )
 

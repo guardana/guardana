@@ -124,10 +124,10 @@ def test_the_atlas_catalogue_says_which_release_and_file_it_was_transcribed_from
     # and the format are recorded apart, with the exact file and its digest.
     atlas = next(catalog for catalog in catalogs() if catalog.framework == "MITRE-ATLAS")
 
-    assert atlas.version == "2026.11"
+    assert atlas.version == "2026.12"
     assert atlas.upstream is not None
     assert atlas.upstream.format == "6.2.0"
-    assert atlas.upstream.file.endswith("/v2026.11/dist/v6/ATLAS-2026.11.yaml")
+    assert atlas.upstream.file.endswith("/v2026.12/dist/v6/ATLAS-2026.12.yaml")
     assert ATLAS_T0018.title == "Manipulate AI Model Artifact"
     assert ATLAS_T0085.title == "Data from AI Services"
 
