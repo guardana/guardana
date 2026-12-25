@@ -152,7 +152,7 @@ def analyze_trace(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface pl
     with outputs:
         registry = Registry.discover(resolved.trust)
         hint_refused_plugins(registry, resolved)
-        load_custom_rules(registry, prof, rules)
+        load_custom_rules(registry, prof, rules, refuses_contracts=True)
         if target is not None and trace is not None:
             raise typer.BadParameter("pass either a trace file or --target, not both")
         if target is not None and dialect is not None:

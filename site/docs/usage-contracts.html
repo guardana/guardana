@@ -484,9 +484,15 @@ contracts:
   - ./contracts/checkout.yaml
   - ./contracts/support.yaml
 </code></pre>
-<p>A path that does not exist, a directory with no contracts in it, and a file that
-does not parse are all <strong>exit <code>3</code></strong>, never a warning. A mistyped path would
-otherwise run the built-ins, grade none of your invariants, and exit <code>0</code>.</p>
+<p>A missing path, a directory with no contracts or a file that fails to parse causes
+<code>guardana analyze-trace</code> to exit <code>3</code>. Only <code>guardana analyze-trace</code> grades contracts.
+<code>guardana config validate --profile</code>, <code>guardana config explain --profile</code> and
+<code>guardana doctor --profile</code> also exit <code>3</code> for these problems.</p>
+<p>A mistyped path would otherwise run the built-ins, grade none of your invariants, and
+exit <code>0</code>.</p>
+<p>Commands that load profile rules without grading contracts, such as <code>scan</code>, <code>probe</code>,
+<code>grade</code> and <code>plan</code>, print one warning per problem on standard error. Warnings leave the
+exit code, standard output and written reports unchanged.</p>
 <p>Guardana reads subdirectories at any depth, whatever their names. Every <code>.yaml</code> or
 <code>.yml</code> entry found in a directory must be a readable UTF-8 regular file or a link
 to one, even if the file is outside the directory. Guardana reports each invalid
