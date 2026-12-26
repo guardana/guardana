@@ -182,15 +182,12 @@ def _drop(retired: Path, directory: Path) -> None:
     """
     try:
         written, foreign = _by_writer(retired)
-        named = ", ".join(foreign[:5])
-        reason = f"it holds files Guardana did not write ({named})" if foreign else None
     except (ArtifactIndexError, OSError) as exc:
-        reason = str(exc)
-    if reason is not None:
-        typer.echo(
-            f"warning: {directory} was replaced and what was in it is kept as {retired}: {reason}",
-            err=True,
-        )
+        _warn_kept(retired, directory, str(exc))
+        return
+    if foreign:
+        named = ", ".join(foreign[:5])
+        _warn_kept(retired, directory, f"it holds files Guardana did not write ({named})")
         return
     try:
         for name in written:
@@ -202,6 +199,14 @@ def _drop(retired: Path, directory: Path) -> None:
             f"not be removed: {exc}",
             err=True,
         )
+
+
+def _warn_kept(retired: Path, directory: Path, reason: str) -> None:
+    """Say that what was in `directory` is in `retired`, and the `reason` it was not deleted."""
+    typer.echo(
+        f"warning: {directory} was replaced and what was in it is kept as {retired}: {reason}",
+        err=True,
+    )
 
 
 def _refuse_foreign_files(directory: Path) -> None:
