@@ -173,6 +173,10 @@ leaves out and how to read it back.
 
 ## See also
 
+- [`adopt-guardana.md`](adopt-guardana.md#evidence-checklist): what to keep with a saved run
+- [`adopt-guardana.md`](adopt-guardana.md#9-keep-evidence-and-gate-regressions): how a waiver
+  baseline and an accepted run differ, and
+  [the first cycle `guardana monitor` compares with](adopt-guardana.md#10-re-verify-on-a-schedule)
 - [`usage-run.md`](usage-run.md#the-document) — every field of the saved run
 - [`python-api.md`](python-api.md#read-a-saved-run-back) — `load_verification` and `Verification`
 - [`compatibility.md`](compatibility.md) — what stays stable, and from when
