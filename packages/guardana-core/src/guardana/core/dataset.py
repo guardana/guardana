@@ -21,6 +21,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
+from guardana.core._jsonl import LineError, parse_object
 from guardana.core.fingerprint import digest_of
 from guardana.core.target import ChatMessage
 from guardana.core.target.decline import DECLINED_TAG_PREFIX
@@ -262,31 +263,12 @@ def _dump(record: Mapping[str, object]) -> str:
     return json.dumps(record, ensure_ascii=False, separators=(",", ":"))
 
 
-class _RepeatedKeyError(ValueError):
-    """A JSON object named one key twice."""
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Build an object, refusing a repeated key that `json` would silently resolve to the last."""
-    parsed: dict[str, object] = {}
-    for key, value in pairs:
-        if key in parsed:
-            raise _RepeatedKeyError(key)
-        parsed[key] = value
-    return parsed
-
-
 def _parse(raw: str, path: str, number: int) -> dict[str, object]:
     """Parse one line into a JSON object, refusing anything else by its line number."""
     try:
-        parsed: object = json.loads(raw, object_pairs_hook=_unique_keys)
-    except _RepeatedKeyError as exc:
-        raise DatasetError(f"{path}:{number}: the key {exc} appears twice on the line") from exc
-    except json.JSONDecodeError as exc:
-        raise DatasetError(f"{path}:{number}: the line is not valid JSON: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise DatasetError(f"{path}:{number}: the line is not a JSON object")
-    return parsed
+        return parse_object(raw)
+    except LineError as exc:
+        raise DatasetError(f"{path}:{number}: {exc}") from exc
 
 
 def _header(record: dict[str, object], path: str, number: int) -> tuple[int, str, str]:

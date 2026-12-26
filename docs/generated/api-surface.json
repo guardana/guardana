@@ -3881,6 +3881,7 @@
   "constants": {
     "guardana.cli._artifact.ARTIFACT_SCHEMA_VERSION": 1,
     "guardana.cli.plan.PLAN_SCHEMA_VERSION": 4,
+    "guardana.core.calibration.corpus.CORPUS_SCHEMA_VERSION": 1,
     "guardana.core.calibration.store.STORE_SCHEMA_VERSION": 2,
     "guardana.core.contract.load.MIGRATABLE_VERSIONS": [],
     "guardana.core.contract.model.CONTRACT_SCHEMA_VERSION": 1,

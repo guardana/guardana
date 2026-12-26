@@ -86,7 +86,7 @@ def test_control_a_corpus_beside_the_profile_leaves_the_profile_as_it_was(tmp_pa
 
     assert code == 0
     assert (tmp_path / "guardana.yaml").read_text(encoding="utf-8") == _POLICY
-    assert (tmp_path / "mine.jsonl").read_text(encoding="utf-8").startswith('{"messages"')
+    assert (tmp_path / "mine.jsonl").read_text(encoding="utf-8").startswith('{"schema_version"')
 
 
 @pytest.mark.parametrize("named", ["guardana.yaml", "rules/r.yaml"])
@@ -94,4 +94,4 @@ def test_a_corpus_naming_a_file_the_command_reads_is_refused(tmp_path: Path, nam
     code = _corpus_to(tmp_path, tmp_path / named)
 
     kept = (tmp_path / named).read_text(encoding="utf-8")
-    assert (code, kept.startswith('{"messages"')) == (ExitCode.INVALID_USAGE, False), code
+    assert (code, kept.startswith('{"schema_version"')) == (ExitCode.INVALID_USAGE, False), code

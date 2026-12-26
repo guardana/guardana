@@ -64,6 +64,9 @@ GATED_BY: dict[str, str] = {
     "guardana.core.calibration.store.STORE_SCHEMA_VERSION": _TESTS.format(
         package="guardana-core", module="calibration/test_store_round_trip.py"
     ),
+    "guardana.core.calibration.corpus.CORPUS_SCHEMA_VERSION": _TESTS.format(
+        package="guardana-core", module="calibration/test_corpus_round_trip.py"
+    ),
     "guardana.core.diff.model.DIFF_SCHEMA_VERSION": _TESTS.format(
         package="guardana-core", module="test_write_only_documents_are_pinned.py"
     ),
