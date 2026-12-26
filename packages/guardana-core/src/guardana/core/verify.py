@@ -11,6 +11,7 @@ only a run that could not be carried out raises, with a `VerificationError`.
 from the command line compose the same steps in the same order.
 """
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -23,7 +24,7 @@ import weakref
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from urllib.error import URLError
 
 from guardana.core.budget import BudgetExhausted
@@ -80,6 +81,7 @@ from guardana.core.runner import (
     DEFAULT_ENDPOINT_CONCURRENCY,
     Runner,
     applicability_refusal,
+    empty_target,
     refuse_unmatched_includes,
     select_rules,
     target_failures,
@@ -100,6 +102,7 @@ from guardana.core.target.base import REQUESTED_CAPABILITIES
 from guardana.core.target.endpoint import EndpointTarget, secrets_sent_by
 from guardana.core.target.failure import FailureRemedies, describe_failure
 from guardana.core.target.recorded import RecordedTarget
+from guardana.core.target.scope import IGNORE_FILE, FileScope
 
 
 class VerificationError(Exception):
@@ -377,7 +380,44 @@ def load_verification(path: Path) -> Verification:
 def exchanges_path(run: Path) -> Path:
     """Where the exchanges a run kept are written beside it: `run.json` → `run.exchanges.jsonl`."""
     stem = run.stem if run.suffix == ".json" else run.name
-    return run.with_name(f"{stem}.exchanges.jsonl")
+    return run.parent / f"{stem}.exchanges.jsonl"
+
+
+def _only_what_it_replaces(
+    target: Target, scope: FileScope | None, replaces: Path | None
+) -> tuple[CoverageShortfall, ...]:
+    """Return the shortfall of a target that holds no file but the report the run will replace.
+
+    The report an earlier run left is not something a deployment holds, so a scan that found
+    nothing else to read concluded nothing, exactly as the run that wrote it did.
+    """
+    if replaces is None or scope is None or empty_target(target, scope):
+        return ()
+    written = (replaces, exchanges_path(replaces))
+    if any(
+        PurePath(path).name != IGNORE_FILE and not _is_one_of(Path(path), written)
+        for path in scope.files
+    ):
+        return ()
+    return (
+        CoverageShortfall(
+            kind=ShortfallKind.EMPTY_TARGET,
+            name=target.ref,
+            detail=(
+                f"{target.ref} holds no file to scan but the report this run replaces — check "
+                f"the path, or the excludes that removed every other file"
+            ),
+        ),
+    )
+
+
+def _is_one_of(path: Path, others: Sequence[Path]) -> bool:
+    """Whether `path` is one of the files `others` name; False for one that cannot be compared."""
+    for other in others:
+        with contextlib.suppress(OSError, ValueError):
+            if path.samefile(other):
+                return True
+    return False
 
 
 def _subjects_named_as(result: ScanResult, ref: str, reference: str) -> ScanResult:
@@ -494,7 +534,7 @@ class Verifier:
             self._prepared.append(registry)
         return self._prepared[0]
 
-    def scan(
+    def scan(  # noqa: PLR0913 — one keyword per fact the run records
         self,
         path: Path,
         *,
@@ -502,6 +542,7 @@ class Verifier:
         baseline: Baseline | None = None,
         source: RunSource | None = None,
         deployment: DeploymentRef | None = None,
+        replaces: Path | None = None,
     ) -> Verification:
         """Scan a file or directory with the artifact rules, as `guardana scan PATH` does.
 
@@ -510,6 +551,9 @@ class Verifier:
         out, they stay where they are, a relative one spelled with `/`. A path that does
         not exist raises `FileNotFoundError`: a scan of a typo would find nothing and pass.
         One that cannot be inspected raises the `OSError` that says why.
+        `replaces` names the file this run's report will be written over. The rules read it
+        like any other, but a target that holds nothing else holds nothing to scan. Each name
+        the target lists is looked up from the working directory to tell that file.
         """
         try:
             path.stat()
@@ -524,9 +568,10 @@ class Verifier:
             baseline=baseline,
             source=source,
             deployment=deployment,
+            replaces=replaces,
         )
 
-    def run(
+    def run(  # noqa: PLR0913 — one keyword per fact the run records
         self,
         target: Target,
         *,
@@ -534,6 +579,7 @@ class Verifier:
         baseline: Baseline | None = None,
         source: RunSource | None = None,
         deployment: DeploymentRef | None = None,
+        replaces: Path | None = None,
     ) -> Verification:
         """Run every applicable rule against `target` and return what the run concluded.
 
@@ -541,13 +587,14 @@ class Verifier:
         when it can plant one. A trace target is refused with `UnsupportedTargetError`:
         its unreadable records and its contracts are read by `guardana analyze-trace`.
         `relative_to` rewrites file paths in what the run found, never the target's own
-        reference, which a third-party target owns. The caller owns the target, and
-        closes it. A target runs once: a second run, or one started while the first is
-        under way, raises `TargetReusedError`, because its meter and whatever it cached
-        would describe both runs. A run refused before anything was sent, over its
-        calibrations, a budget or its profile, leaves the target free; a target that
-        cannot be weakly referenced is checked by its meter alone. A `rules.include`
-        pattern that matches no registered rule raises `ProfileError` before any rule runs.
+        reference, which a third-party target owns. `replaces` means what it does in
+        `scan`. The caller owns the target, and closes it. A target runs once: a second
+        run, or one started while the first is under way, raises `TargetReusedError`,
+        because its meter and whatever it cached would describe both runs. A run refused
+        before anything was sent, over its calibrations, a budget or its profile, leaves
+        the target free; a target that cannot be weakly referenced is checked by its meter
+        alone. A `rules.include` pattern that matches no registered rule raises
+        `ProfileError` before any rule runs.
         """
         return self._verify(
             target,
@@ -556,6 +603,7 @@ class Verifier:
             baseline=baseline,
             source=source,
             deployment=deployment,
+            replaces=replaces,
         )
 
     def grade(
@@ -588,6 +636,7 @@ class Verifier:
         baseline: Baseline | None,
         source: RunSource | None,
         deployment: DeploymentRef | None,
+        replaces: Path | None,
     ) -> Verification:
         if target.kind is TargetKind.TRACE:
             raise UnsupportedTargetError(
@@ -629,6 +678,13 @@ class Verifier:
             _release(target)
             raise
         withheld = self._learned(target, withheld)
+        result = replace(
+            result,
+            coverage_shortfall=(
+                *result.coverage_shortfall,
+                *_only_what_it_replaces(target, result.scope, replaces),
+            ),
+        )
         return self._finish(
             registry,
             result,

@@ -211,6 +211,8 @@ without guessing from a short id and names the successor of an entry the framewo
 
 - Python 3.11–3.14 and five separately installable distributions.
 - A SHA-pinned GitHub Action and generic JSON, SARIF, JUnit, and human output.
+- `guardana scan` replaces earlier SARIF and JUnit reports by matching their content
+  to the digest they carry and returns its own verdict.
 - CI examples for GitHub, GitLab, Jenkins, and Azure DevOps.
 - Multi-architecture CLI and collector containers. Their dependencies are the
   versions in `uv.lock`, installed by hash.

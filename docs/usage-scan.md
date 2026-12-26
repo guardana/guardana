@@ -107,7 +107,10 @@ every file. The run is `indeterminate` (exit `2`) under every preset, and
 `guardana plan scan` refuses the same path with exit `3`. Any other file counts, a
 `.DS_Store` included, because the scan listed it, not because a rule read it; a
 single-file path is never empty. A third-party file target (`--target scheme://locator`)
-that lists no file is the same shortfall.
+that lists no file is the same shortfall. A JSON, SARIF or JUnit report the scan is
+about to replace and its adjacent `<stem>.exchanges.jsonl` do not count. If nothing else
+remains, even when `rules.paths_exclude` and `.guardanaignore` exclude every other file,
+the scan reports `empty_target` and exits `2`.
 
 A scan does not follow a symlinked directory, and does not list a symlink whose target does
 not exist. It also does not list or read a symlinked file whose target, after every link is
@@ -1016,15 +1019,24 @@ guardana scan .  --format json --output run.json
 Prefer it to a shell redirect: PowerShell redirects write UTF-16, and the reader
 on the other end cannot parse that.
 
-A scan never writes its report over a file it scanned. If `--output` or its
-`<stem>.exchanges.jsonl` is a file the scan read, the command exits `3` after scanning
-and writes nothing. Two files are exempt by content, never by name: an earlier saved
-run, which `guardana scan . --format json --output run.json` replaces when run again,
-and exchanges that an adjacent saved run (`<stem>.json` or `<stem>`) records by digest.
-A recording named `customer.exchanges.jsonl` that no saved run records is refused
-like any other scanned file. A SARIF, JUnit or text report that an earlier scan wrote
-inside the scanned directory is not exempt. Remove it before scanning again or write
-the report outside the scanned directory.
+If `--output` or its `<stem>.exchanges.jsonl` is a file the scan read, the command exits
+`3` after scanning and writes nothing, with these exceptions. The scan recognises each
+exception by content, never by name. It replaces an earlier saved run when you repeat
+`guardana scan . --format json --output run.json` and exchanges that an adjacent saved
+run (`<stem>.json` or `<stem>`) records by digest. A recording named
+`customer.exchanges.jsonl` that no saved run records is refused like any other scanned
+file.
+
+The scan also replaces an earlier SARIF or JUnit report if its content still matches the
+digest it carries. Run `guardana scan . --format sarif --output r.sarif` again and the
+command returns the exit code of its own verdict. The scan reads the earlier report like
+any other file, and a finding in it counts.
+
+The scan refuses to replace a report whose digest does not match, a SARIF or JUnit
+report from Guardana `1.8.1` or earlier, which carries no digest, or a text report
+(`--format human`). Remove it before scanning again or write the report outside the
+scanned directory. For `r.sarif`, the error reads
+`error: --output r.sarif would replace r.sarif, which this scan read — if an earlier scan wrote it, remove it before scanning again; otherwise choose another --output`.
 
 **`--format json` is not optional here.** `--output` on its own writes whatever
 `--format` says, and that defaults to human text — a file named like a saved run

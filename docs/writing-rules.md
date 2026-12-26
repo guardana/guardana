@@ -446,7 +446,7 @@ for path in target.iter_files((".tflite",)):
 ```
 
 **Say when you read only one format of a file.** `RuleContext.examined(path, format=None, unread=())`
-accepts `format` and `unread` (`Added in Guardana Unreleased`). `ctx.examined(path)`
+accepts `format` and `unread` (`Added in Guardana 1.9.0`). `ctx.examined(path)`
 says you read everything a loader opens in the file, so existing rules need no change.
 `ctx.examined(path, "gguf")` says you read only `gguf`. In `unread`, name each other
 format you see or cannot rule out and do not read. Use the model's inventory `format`

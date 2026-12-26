@@ -15,6 +15,7 @@ from guardana.core.plugins import PluginMode, PluginTrust
 from guardana.core.registry import Registry
 from guardana.core.report import CheckError
 from guardana.core.target import (
+    ArtifactTarget,
     Capability,
     ChatMessage,
     EndpointTarget,
@@ -375,6 +376,29 @@ def test_scan_keeps_a_plugin_owned_locator_ref_verbatim(
     assert result.exit_code in (0, 2), result.output
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document["run"]["target"]["ref"] == f"{locator}:default"
+
+
+class _Tree(ArtifactTarget):
+    scheme = "acme-tree"
+
+    @classmethod
+    def from_locator(cls, locator: str, *, options: Mapping[str, str]) -> Self:
+        return cls(Path(locator))
+
+
+@pytest.mark.parametrize("format_name", ["sarif", "junit", "json"])
+def test_an_installed_target_holding_only_the_report_is_indeterminate_on_every_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format_name: str
+) -> None:
+    registry = Registry.discover(PluginTrust(mode=PluginMode.BUILTINS))
+    registry.register_target(_Tree)
+    monkeypatch.setattr(Registry, "discover", classmethod(lambda cls, trust=True: registry))
+    report = tmp_path / "report"
+    scan = ["scan", "--target", f"acme-tree://{tmp_path}", "--format", format_name]
+
+    codes = [runner.invoke(app, [*scan, "--output", str(report)]).exit_code for _ in range(3)]
+
+    assert codes == [2, 2, 2]
 
 
 _CANARY = "guardana.prompt.system_prompt_leak.canary"

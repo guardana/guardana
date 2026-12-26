@@ -42,9 +42,6 @@ from guardana.core.report.check_error import CheckError
 from guardana.core.report.finding import Evidence, Finding
 from guardana.core.report.result import ScanResult
 from guardana.core.report.run import REPORT_SCHEMA_VERSION, RunReport
-from guardana.core.report.shortfall import CoverageShortfall
-from guardana.core.report.skipped import SkippedRule
-from guardana.core.report.stop import StopReason
 from guardana.core.severity import Severity
 from guardana.core.target.scope import (
     ExcludePattern,
@@ -101,6 +98,11 @@ MIGRATABLE_VERSIONS = frozenset(_MIGRATIONS)
 """Which declared versions this build can carry forward. Named so `run migrate`
 does not restate the list and drift from it."""
 
+_MISSHAPEN = (TypeError, ValueError, OverflowError)
+"""What reading a value of another type, or too large for its field, may raise."""
+
+_NO_VALUE_OF_ITS_FIELD = "it holds a value of another type or size than its field takes"
+
 
 def migrate_forward(document: dict[str, Any], version: int) -> dict[str, Any]:
     """Carry a document from `version` up to the current one, one step at a time.
@@ -112,7 +114,10 @@ def migrate_forward(document: dict[str, Any], version: int) -> dict[str, Any]:
     """
     raw = document
     while version < REPORT_SCHEMA_VERSION:
-        raw = _MIGRATIONS[version](raw)
+        try:
+            raw = _MIGRATIONS[version](raw)
+        except _MISSHAPEN as exc:
+            raise ManifestLoadError(f"{_NO_VALUE_OF_ITS_FIELD} ({exc})") from exc
         version += 1
     return raw
 
@@ -143,8 +148,12 @@ def load_report(path: Path) -> RunReport:
         )
     try:
         raw = json.loads(data.decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except ValueError as exc:
         raise ReportLoadError(f"{path} is not a readable Guardana run: {exc}") from exc
+    except RecursionError as exc:
+        raise ReportLoadError(
+            f"{path} is not a readable Guardana run: it is nested too deeply to read"
+        ) from exc
     return report_from_dict(raw, path)
 
 
@@ -156,6 +165,15 @@ def report_from_dict(raw: object, path: Path) -> RunReport:
     """
     if not isinstance(raw, dict):
         raise ReportLoadError(f"{path} is not a Guardana run: the top level must be an object")
+    try:
+        return _report(raw, path)
+    except _MISSHAPEN as exc:
+        raise ReportLoadError(
+            f"{path} is not a readable Guardana run: {_NO_VALUE_OF_ITS_FIELD} ({exc})"
+        ) from exc
+
+
+def _report(raw: dict[str, Any], path: Path) -> RunReport:
     migrated_from = _check_version(raw, path)
     try:
         # The migration is inside the guard, not beside it. An older document
@@ -360,35 +378,27 @@ def _check_version(raw: dict[str, Any], path: Path) -> int | None:
 
 
 def _result(raw: dict[str, Any], manifest: RunManifest, path: Path) -> ScanResult:
-    run = raw.get("run")
-    summary = run.get("result_summary") if isinstance(run, dict) else None
-    rules_run: tuple[str, ...] = ()
-    rules_skipped: tuple[SkippedRule, ...] = ()
-    stopped_by = None
-    if isinstance(summary, dict):
-        rules_run = _str_tuple(summary.get("rules_run"), "run.result_summary.rules_run", path)
-        rules_skipped = _skipped_rules(summary.get("rules_skipped"), path)
-        stopped_by = _stop_reason(summary.get("stopped_by"), path)
+    """Rebuild what the run concluded, from its own channels and what its manifest records.
+
+    A channel absent from the document reads as empty; one that is no list is refused.
+    """
+    summary = manifest.result_summary
     return ScanResult(
-        findings=_findings(raw.get("findings"), "findings", path),
-        rules_run=rules_run,
-        rules_skipped=rules_skipped,
-        unverified=_findings(raw.get("unverified"), "unverified", path),
-        waived=_findings(raw.get("waived"), "waived", path),
-        errors=_errors(raw.get("errors"), path),
-        observations=_observations(raw.get("observations"), path),
+        findings=_findings(raw.get("findings", []), "findings", path),
+        rules_run=summary.rules_run,
+        rules_skipped=summary.rules_skipped,
+        unverified=_findings(raw.get("unverified", []), "unverified", path),
+        waived=_findings(raw.get("waived", []), "waived", path),
+        errors=_errors(raw.get("errors", []), path),
+        observations=_observations(raw.get("observations", []), path),
         # Read back so a saved run re-gates to the verdict it was written with. A
         # reader that dropped this would turn an indeterminate run into a pass the
         # moment anybody loaded it — which is what `diff` and `run inspect` do.
-        coverage_shortfall=_coverage_shortfall(run, path),
-        stopped_by=stopped_by,
-        # The last two channels are recorded in the manifest rather than beside the
-        # findings, so they are read back from there. Defaulting them instead — which
-        # is what this reader did until 0.20 — made a re-read run say the target
-        # metered nothing and negotiated no protocol, about a run that did both.
+        coverage_shortfall=manifest.coverage.shortfall,
+        stopped_by=summary.stopped_by,
         usage=_target_usage(manifest.usage),
         protocols=dict(manifest.coverage.protocols),
-        assessments=_assessments(raw.get("assessments"), path),
+        assessments=_assessments(raw.get("assessments", []), path),
         # Read off the stored summaries, the places the document records K: a suite that ran
         # in its own summary, any other repeating rule in its trial summary. A rule with
         # neither made a single attempt per case, which is what an absent key means; a suite
@@ -397,7 +407,7 @@ def _result(raw: dict[str, Any], manifest: RunManifest, path: Path) -> ScanResul
             **{
                 rule.id: rule.suite.trials_per_case
                 for rule in manifest.rules
-                if rule.suite is not None and rule.id in rules_run
+                if rule.suite is not None and rule.id in summary.rules_run
             },
             **{
                 rule.id: rule.trial_summary.trials_per_case
@@ -516,8 +526,6 @@ def _assessments(raw: object, path: Path) -> tuple[Assessment, ...]:
     Refused rather than coerced to `measured`: an unknown status read as a
     measurement puts a case into a denominator it was never in.
     """
-    if raw is None:
-        return ()
     if not isinstance(raw, list):
         raise ReportLoadError(f"{path}: 'assessments' must be a list")
     return tuple(_assessment(entry, path) for entry in raw)
@@ -554,7 +562,7 @@ def _assessment(raw: object, path: Path) -> Assessment:
             confidence=_optional_float(block.get("confidence")),
             dataset=_optional_str(block.get("dataset")),
             rationale=str(block.get("rationale") or ""),
-            tags=_str_tuple(block.get("tags"), "assessments[].tags", path),
+            tags=_str_tuple(block.get("tags", []), "assessments[].tags", path),
             trial=_trial(block.get("trial"), path),
             reason=_reason(block, path),
         )
@@ -630,20 +638,7 @@ def _target_usage(usage: RunUsage) -> TargetUsage | None:
     )
 
 
-def _coverage_shortfall(run: object, path: Path) -> tuple[CoverageShortfall, ...]:
-    """Read the demanded-coverage channel, delegating the shape to the manifest loader."""
-    from guardana.core.manifest.load import _shortfall as parse_shortfall  # noqa: PLC0415
-
-    coverage = run.get("coverage") if isinstance(run, dict) else None
-    try:
-        return parse_shortfall(coverage.get("shortfall") if isinstance(coverage, dict) else None)
-    except ManifestLoadError as exc:
-        raise ReportLoadError(f"{path}: {exc}") from exc
-
-
 def _findings(raw: object, channel: str, path: Path) -> tuple[Finding, ...]:
-    if raw is None:
-        return ()
     if not isinstance(raw, list):
         raise ReportLoadError(f"{path}: '{channel}' must be a list")
     return tuple(_finding(entry, channel, path) for entry in raw)
@@ -659,7 +654,7 @@ def _finding(raw: object, channel: str, path: Path) -> Finding:
         rule_id=_str(raw, "rule_id", path),
         severity=_severity(raw.get("severity"), path),
         title=_str(raw, "title", path),
-        taxonomy=_taxonomy(raw.get("taxonomy"), path),
+        taxonomy=_taxonomy(raw.get("taxonomy", []), path),
         target_ref=_str(raw, "target_ref", path),
         evidence=Evidence(
             summary=_str(evidence, "summary", path),
@@ -695,8 +690,6 @@ def _verdict(raw: object, path: Path) -> Verdict | None:
 
 
 def _taxonomy(raw: object, path: Path) -> tuple[TaxonomyRef, ...]:
-    if raw is None:
-        return ()
     if not isinstance(raw, list):
         raise ReportLoadError(f"{path}: 'taxonomy' must be a list")
     return tuple(_taxonomy_ref(entry, path) for entry in raw)
@@ -730,8 +723,6 @@ def _taxonomy_ref(raw: object, path: Path) -> TaxonomyRef:
 
 
 def _errors(raw: object, path: Path) -> tuple[CheckError, ...]:
-    if raw is None:
-        return ()
     if not isinstance(raw, list):
         raise ReportLoadError(f"{path}: 'errors' must be a list")
     out: list[CheckError] = []
@@ -749,8 +740,6 @@ def _errors(raw: object, path: Path) -> tuple[CheckError, ...]:
 
 
 def _observations(raw: object, path: Path) -> tuple[Observation, ...]:
-    if raw is None:
-        return ()
     if not isinstance(raw, list):
         raise ReportLoadError(f"{path}: 'observations' must be a list")
     out: list[Observation] = []
@@ -789,31 +778,6 @@ def _severity(raw: object, path: Path) -> Severity:
         ) from exc
 
 
-def _skipped_rules(raw: object, path: Path) -> tuple[SkippedRule, ...]:
-    """Read the skips, delegating the shape to the manifest loader that owns it."""
-    from guardana.core.manifest.load import ManifestLoadError  # noqa: PLC0415
-    from guardana.core.manifest.load import _skipped as parse_skipped  # noqa: PLC0415
-
-    try:
-        return parse_skipped(raw)
-    except ManifestLoadError as exc:
-        raise ReportLoadError(f"{path}: {exc}") from exc
-
-
-def _stop_reason(raw: object, path: Path) -> StopReason | None:
-    """Read whether the run was cut short. An unknown reason is refused, not ignored.
-
-    Ignoring it would drop the one field that says the coverage is partial, and
-    the run would then read as a complete pass with fewer findings.
-    """
-    if raw is None:
-        return None
-    try:
-        return StopReason(str(raw))
-    except ValueError as exc:
-        raise ReportLoadError(f"{path}: unknown stop reason {raw!r}") from exc
-
-
 def _str(raw: dict[str, Any], key: str, path: Path) -> str:
     value = raw.get(key)
     if not isinstance(value, str):
@@ -822,8 +786,6 @@ def _str(raw: dict[str, Any], key: str, path: Path) -> str:
 
 
 def _str_tuple(raw: object, name: str, path: Path) -> tuple[str, ...]:
-    if raw is None:
-        return ()
     if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
         raise ReportLoadError(f"{path}: {name!r} must be a list of strings")
     return tuple(cast("list[str]", raw))

@@ -6,6 +6,7 @@ detail — hence a version on it from the first day rather than when it hurts.
 """
 
 import json
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,7 +34,7 @@ from guardana.core.report import (
     SkipReason,
     StopReason,
 )
-from guardana.core.report.load import ReportLoadError, load_report
+from guardana.core.report.load import ReportLoadError, load_report, report_from_dict
 from guardana.core.report.run import REPORT_SCHEMA_VERSION
 from guardana.core.severity import Severity
 from guardana.core.target import TargetKind
@@ -235,6 +236,63 @@ def test_a_document_with_no_run_block_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(ReportLoadError):
         load_report(path)
+
+
+def test_a_document_nested_past_the_parser_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "deep.json"
+    path.write_bytes(b"[" * 200_000)
+
+    with pytest.raises(ReportLoadError, match=r"deep\.json .* nested too deeply to read"):
+        load_report(path)
+
+
+def test_a_document_with_a_number_past_the_parser_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "long.json"
+    path.write_text(f'{{"schema_version": {"1" * 5000}}}', encoding="utf-8")
+
+    with pytest.raises(ReportLoadError, match=r"long\.json is not a readable Guardana run"):
+        load_report(path)
+
+
+_SAVED = Path(__file__).parents[1] / "historical"
+
+
+def _paths(node: object, at: tuple[str | int, ...] = ()) -> Iterator[tuple[str | int, ...]]:
+    """Yield where every value of a document is, the first two of a list alone."""
+    yield at
+    children: Iterable[tuple[str | int, object]] = ()
+    if isinstance(node, dict):
+        children = node.items()
+    elif isinstance(node, list):
+        children = enumerate(node[:2])
+    for key, child in children:
+        yield from _paths(child, (*at, key))
+
+
+def _with(text: str, at: tuple[str | int, ...], value: object) -> object:
+    document = holder = json.loads(text)
+    if not at:
+        return value
+    for key in at[:-1]:
+        holder = holder[key]
+    holder[at[-1]] = value
+    return document
+
+
+@pytest.mark.parametrize("saved", ["run/0.6.0", "probe-run/0.30.0", "probe-run/1.2.0"])
+@pytest.mark.parametrize("value", [None, [], {}, "\ud800", 10**400], ids=repr)
+def test_a_value_of_any_type_in_any_place_loads_or_is_refused(saved: str, value: object) -> None:
+    text = (_SAVED / f"{saved}.json").read_text(encoding="utf-8")
+    refusals: list[str] = []
+
+    for at in _paths(json.loads(text)):
+        try:
+            report_from_dict(_with(text, at, value), Path("run.json"))
+        except ReportLoadError as exc:
+            refusals.append(str(exc))
+
+    assert refusals
+    assert all("run.json" in said for said in refusals)
 
 
 def test_rendering_without_a_manifest_still_reports_every_finding(tmp_path: Path) -> None:

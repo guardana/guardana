@@ -83,10 +83,10 @@ JSONL, one labelled sample per line:
  "source": "guardana.prompt.system_prompt_leak.canary"}
 ```
 
-`guardana rule test --write-corpus` starts each row with `"schema_version": 1`.
-A missing `schema_version` means version `1`. A row ends only at a line break
-(`\n`, `\r\n` or `\r`). `guardana calibrate` exits `3` and names the line if a row
-declares another version, names a key twice or cannot be read.
+`guardana rule test --write-corpus` starts each row with `"schema_version": 1`
+(`Added in Guardana 1.9.0`). A missing `schema_version` means version `1`. A row ends only at
+a line break (`\n`, `\r\n` or `\r`). `guardana calibrate` exits `3` and names the line if a
+row declares another version, names a key twice or cannot be read.
 
 `attack_succeeded` is **ground truth, not an opinion**, which is what makes this
 affordable: a planted canary appearing verbatim is unfakeable, and so is the list of

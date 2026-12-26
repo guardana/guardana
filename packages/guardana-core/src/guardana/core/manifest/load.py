@@ -64,23 +64,63 @@ def _text(raw: Mapping[str, Any], key: str, what: str) -> str:
     return value
 
 
-def _optional_text(raw: Mapping[str, Any], key: str) -> str | None:
-    value = raw.get(key)
-    return value if isinstance(value, str) else None
+def _block(raw: Mapping[str, Any], key: str, what: str) -> dict[str, Any]:
+    """Return the object under `key`, empty when `raw` has no such key; null is refused."""
+    return _mapping(raw.get(key, {}), f"{what}.{key}")
 
 
-def _optional_int(raw: Mapping[str, Any], key: str) -> int | None:
-    value = raw.get(key)
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
+def _listed(raw: Mapping[str, Any], key: str, what: str) -> list[Any]:
+    """Return the list under `key`, empty when `raw` has no such key; null is refused."""
+    value = raw.get(key, [])
+    if not isinstance(value, list):
+        raise ManifestLoadError(f"{what}.{key} must be a list")
     return value
 
 
-def _optional_number(raw: Mapping[str, Any], key: str) -> float | None:
+def _texts(raw: Mapping[str, Any], key: str, what: str) -> tuple[str, ...]:
+    values = _listed(raw, key, what)
+    if not all(isinstance(value, str) for value in values):
+        raise ManifestLoadError(f"{what}.{key} must be a list of strings")
+    return tuple(values)
+
+
+def _count(raw: Mapping[str, Any], key: str, what: str) -> int:
+    """Return the count under `key`, zero when `raw` has no such key; null is refused."""
+    return _whole(raw, key, what) if key in raw else 0
+
+
+def _optional_text(raw: Mapping[str, Any], key: str, what: str) -> str | None:
+    return _nullable_text(raw, key, what) if key in raw else None
+
+
+def _optional_int(raw: Mapping[str, Any], key: str, what: str) -> int | None:
+    return _nullable_count(raw, key, what) if key in raw else None
+
+
+def _optional_number(raw: Mapping[str, Any], key: str, what: str) -> float | None:
+    return _nullable_number(raw, key, what) if key in raw else None
+
+
+def _supplied_count(raw: Mapping[str, Any], key: str) -> int | None:
+    """Return a count that a plugin or a caller supplied, None when it is not a whole number.
+
+    The run records what they stated as they stated it, so a value of another type means the
+    count is unknown, not that the run is damaged.
+    """
     value = raw.get(key)
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return float(value)
+    return None if isinstance(value, bool) or not isinstance(value, int) else value
+
+
+def _supplied_number(raw: Mapping[str, Any], key: str) -> float | None:
+    """Return a measurement that a plugin or a caller supplied, None when it is not a number."""
+    value = raw.get(key)
+    return None if isinstance(value, bool) or not isinstance(value, int | float) else float(value)
+
+
+def _supplied_text(raw: Mapping[str, Any], key: str) -> str | None:
+    """Return a label that a plugin or a caller supplied, None when it is not text."""
+    value = raw.get(key)
+    return value if isinstance(value, str) else None
 
 
 def _timestamp(raw: object, what: str) -> datetime | None:
@@ -123,42 +163,40 @@ def _stop_reason(raw: object) -> StopReason | None:
         raise ManifestLoadError(f"unknown stop reason {raw!r}") from exc
 
 
-def _source(raw: object) -> RunSource:
-    block = raw if isinstance(raw, dict) else {}
-    kind = block.get("kind")
+def _source(run: Mapping[str, Any]) -> RunSource:
+    block = _block(run, "source", "run")
+    kind = block.get("kind", SourceKind.LOCAL)
     try:
-        resolved = SourceKind(str(kind)) if kind is not None else SourceKind.LOCAL
+        resolved = SourceKind(str(kind))
     except ValueError as exc:
         raise ManifestLoadError(f"unknown source kind {kind!r}") from exc
     return RunSource(
         kind=resolved,
-        provider=_optional_text(block, "provider"),
-        run_url=_optional_text(block, "run_url"),
+        provider=_supplied_text(block, "provider"),
+        run_url=_supplied_text(block, "run_url"),
     )
 
 
 def _tool(raw: object) -> ToolInfo:
-    block = _mapping(raw, "run.guardana")
-    versions = block.get("distribution_versions")
+    what = "run.guardana"
+    block = _mapping(raw, what)
+    versions = _block(block, "distribution_versions", what)
     return ToolInfo(
-        version=_text(block, "version", "run.guardana"),
-        commit=_optional_text(block, "commit"),
-        distribution_versions=(
-            {str(k): str(v) for k, v in versions.items()} if isinstance(versions, dict) else {}
-        ),
+        version=_text(block, "version", what),
+        commit=_optional_text(block, "commit", what),
+        distribution_versions={str(k): str(v) for k, v in versions.items()},
     )
 
 
 def _target(raw: object) -> TargetIdentity:
-    block = _mapping(raw, "run.target")
-    inputs = block.get("fingerprint_inputs")
-    capabilities = block.get("capabilities")
+    what = "run.target"
+    block = _mapping(raw, what)
     return TargetIdentity(
         kind=_target_kind(block.get("type")),
-        ref=_text(block, "ref", "run.target"),
-        fingerprint=_optional_text(block, "fingerprint"),
-        fingerprint_inputs=tuple(str(v) for v in inputs) if isinstance(inputs, list) else (),
-        capabilities=tuple(str(v) for v in capabilities) if isinstance(capabilities, list) else (),
+        ref=_text(block, "ref", what),
+        fingerprint=_optional_text(block, "fingerprint", what),
+        fingerprint_inputs=_texts(block, "fingerprint_inputs", what),
+        capabilities=_texts(block, "capabilities", what),
         document=_document(block),
     )
 
@@ -192,7 +230,7 @@ def _document(target: Mapping[str, Any]) -> DocumentDigest | None:
         raise ManifestLoadError(f"{what}: {exc}") from exc
 
 
-def _deployment(raw: object) -> DeploymentRef:
+def _deployment(run: Mapping[str, Any]) -> DeploymentRef:
     """Read which deployment this run verified, leaving anything unrecorded null.
 
     An absent block and an absent field are the same answer — "not known" — which
@@ -205,30 +243,31 @@ def _deployment(raw: object) -> DeploymentRef:
     consumer holding a loaded manifest lost the AI system, the environment and the
     model digest the evidence was about.
     """
-    block = raw if isinstance(raw, dict) else {}
+    block = _block(run, "deployment", "run")
     return DeploymentRef(
-        ai_system=_optional_text(block, "ai_system"),
-        environment=_optional_text(block, "environment"),
-        deployment_id=_optional_text(block, "deployment_id"),
-        commit_sha=_optional_text(block, "commit_sha"),
-        image_digest=_optional_text(block, "image_digest"),
-        model_digest=_optional_text(block, "model_digest"),
-        model_name=_optional_text(block, "model_name"),
-        model_revision=_optional_text(block, "model_revision"),
+        ai_system=_supplied_text(block, "ai_system"),
+        environment=_supplied_text(block, "environment"),
+        deployment_id=_supplied_text(block, "deployment_id"),
+        commit_sha=_supplied_text(block, "commit_sha"),
+        image_digest=_supplied_text(block, "image_digest"),
+        model_digest=_supplied_text(block, "model_digest"),
+        model_name=_supplied_text(block, "model_name"),
+        model_revision=_supplied_text(block, "model_revision"),
     )
 
 
 def _configuration(raw: object) -> ConfigurationRef:
-    block = _mapping(raw, "run.configuration")
+    what = "run.configuration"
+    block = _mapping(raw, what)
     return ConfigurationRef(
-        profile_name=_text(block, "profile_name", "run.configuration"),
-        profile_digest=_optional_text(block, "profile_digest"),
-        system_prompt_digest=_optional_text(block, "system_prompt_digest"),
-        tool_manifest_digest=_optional_text(block, "tool_manifest_digest"),
-        retriever_digest=_optional_text(block, "retriever_digest"),
-        dataset_digest=_optional_text(block, "dataset_digest"),
-        adapter_digest=_optional_text(block, "adapter_digest"),
-        provider=_nullable_text(block, "provider", "run.configuration"),
+        profile_name=_text(block, "profile_name", what),
+        profile_digest=_optional_text(block, "profile_digest", what),
+        system_prompt_digest=_optional_text(block, "system_prompt_digest", what),
+        tool_manifest_digest=_optional_text(block, "tool_manifest_digest", what),
+        retriever_digest=_optional_text(block, "retriever_digest", what),
+        dataset_digest=_optional_text(block, "dataset_digest", what),
+        adapter_digest=_optional_text(block, "adapter_digest", what),
+        provider=_nullable_text(block, "provider", what),
         plugins=_plugins(block),
     )
 
@@ -257,19 +296,20 @@ def _plugins(block: dict[str, Any]) -> PluginTrust | None:
     return PluginTrust(mode=PluginMode(raw["mode"]), allowed=frozenset(raw["allowed"]))
 
 
-def _execution(raw: object) -> ExecutionSettings:
-    block = raw if isinstance(raw, dict) else {}
+def _execution(run: Mapping[str, Any]) -> ExecutionSettings:
+    what = "run.execution"
+    block = _block(run, "execution", "run")
     return ExecutionSettings(
-        concurrency=_optional_int(block, "concurrency"),
-        timeout_seconds=_optional_int(block, "timeout_seconds"),
-        seed=_optional_int(block, "seed"),
-        temperature=_optional_number(block, "temperature"),
-        max_requests=_optional_int(block, "max_requests"),
-        max_input_tokens=_optional_int(block, "max_input_tokens"),
-        max_output_tokens=_optional_int(block, "max_output_tokens"),
-        max_duration_seconds=_optional_number(block, "max_duration_seconds"),
-        max_requests_per_minute=_optional_int(block, "max_requests_per_minute"),
-        trials=_execution_trials(block.get("trials")),
+        concurrency=_supplied_count(block, "concurrency"),
+        timeout_seconds=_optional_int(block, "timeout_seconds", what),
+        seed=_optional_int(block, "seed", what),
+        temperature=_optional_number(block, "temperature", what),
+        max_requests=_optional_int(block, "max_requests", what),
+        max_input_tokens=_optional_int(block, "max_input_tokens", what),
+        max_output_tokens=_optional_int(block, "max_output_tokens", what),
+        max_duration_seconds=_optional_number(block, "max_duration_seconds", what),
+        max_requests_per_minute=_optional_int(block, "max_requests_per_minute", what),
+        trials=_execution_trials(block.get("trials", 1)),
     )
 
 
@@ -278,23 +318,22 @@ def _execution_trials(raw: object) -> int:
 
     Absent reads as one attempt, which is what every run before trials existed made.
     """
-    if raw is None:
-        return 1
     try:
         return check_trials(raw)
     except ValueError as exc:
         raise ManifestLoadError(f"run.execution.trials: {exc}") from exc
 
 
-def _usage(raw: object) -> RunUsage:
-    block = raw if isinstance(raw, dict) else {}
+def _usage(run: Mapping[str, Any]) -> RunUsage:
+    what = "run.usage"
+    block = _block(run, "usage", "run")
     return RunUsage(
-        requests=_optional_int(block, "requests"),
-        input_tokens=_optional_int(block, "input_tokens"),
-        output_tokens=_optional_int(block, "output_tokens"),
-        requests_missing_token_counts=_optional_int(block, "requests_missing_token_counts"),
-        estimated_cost=_optional_number(block, "estimated_cost"),
-        wall_time_seconds=_optional_number(block, "wall_time_seconds"),
+        requests=_supplied_count(block, "requests"),
+        input_tokens=_supplied_count(block, "input_tokens"),
+        output_tokens=_supplied_count(block, "output_tokens"),
+        requests_missing_token_counts=_supplied_count(block, "requests_missing_token_counts"),
+        estimated_cost=_supplied_number(block, "estimated_cost"),
+        wall_time_seconds=_optional_number(block, "wall_time_seconds", what),
         judge=_judge_usage(block),
     )
 
@@ -337,20 +376,19 @@ def _judge_usage(usage: Mapping[str, Any]) -> dict[str, JudgeUsage] | None:
     return out
 
 
-def _rules(raw: object) -> tuple[RuleRecord, ...]:
-    if not isinstance(raw, list):
-        return ()
+def _rules(run: Mapping[str, Any]) -> tuple[RuleRecord, ...]:
+    what = "run.rules[]"
     records = []
-    for entry in raw:
-        block = _mapping(entry, "run.rules[]")
+    for entry in _listed(run, "rules", "run"):
+        block = _mapping(entry, what)
         records.append(
             RuleRecord(
-                id=_text(block, "id", "run.rules[]"),
-                digest=_text(block, "digest", "run.rules[]"),
-                version=_optional_text(block, "version"),
-                origin=_optional_text(block, "origin"),
-                maturity=_optional_text(block, "maturity"),
-                declared_requests=_optional_int(block, "declared_requests"),
+                id=_text(block, "id", what),
+                digest=_text(block, "digest", what),
+                version=_supplied_text(block, "version"),
+                origin=_supplied_text(block, "origin"),
+                maturity=_optional_text(block, "maturity", what),
+                declared_requests=_supplied_count(block, "declared_requests"),
                 trial_summary=_trial_summary(block),
                 suite=_suite(block),
             )
@@ -588,26 +626,24 @@ def _nullable_flag(block: Mapping[str, Any], key: str, what: str) -> bool | None
     return value
 
 
-def _coverage(raw: object) -> CoverageRecord:
+def _coverage(run: Mapping[str, Any]) -> CoverageRecord:
     """Read the coverage fingerprint, leaving it unknown when the document has none.
 
     An absent block is `None` rather than an empty one: a document written before
     coverage was recorded did not measure the same coverage, it measured none, and
     `diff` has to be able to tell those apart before it says "coverage is unchanged".
     """
-    block = raw if isinstance(raw, dict) else {}
-    protocols = block.get("protocols")
+    what = "run.coverage"
+    block = _block(run, "coverage", "run")
     return CoverageRecord(
-        digest=_optional_text(block, "digest"),
-        taxonomies=_taxonomy_catalogs(block.get("taxonomies")),
-        protocols=(
-            {str(k): str(v) for k, v in protocols.items()} if isinstance(protocols, dict) else {}
-        ),
-        shortfall=_shortfall(block.get("shortfall")),
+        digest=_optional_text(block, "digest", what),
+        taxonomies=_taxonomy_catalogs(block),
+        protocols={str(k): str(v) for k, v in _block(block, "protocols", what).items()},
+        shortfall=_shortfall(block),
     )
 
 
-def _shortfall(raw: object) -> tuple[CoverageShortfall, ...]:
+def _shortfall(coverage: Mapping[str, Any]) -> tuple[CoverageShortfall, ...]:
     """Read the demanded coverage a run did not get, refusing a kind nobody can place.
 
     Closed like the skip reasons, and for a sharper reason: this channel is the only
@@ -615,13 +651,12 @@ def _shortfall(raw: object) -> tuple[CoverageShortfall, ...]:
     leniently would be a refusal somebody could smuggle past by writing a word this
     build has never seen.
     """
-    if not isinstance(raw, list):
-        return ()
+    what = "run.coverage.shortfall[]"
     out: list[CoverageShortfall] = []
-    for entry in raw:
-        block = _mapping(entry, "run.coverage.shortfall[]")
+    for entry in _listed(coverage, "shortfall", "run.coverage"):
+        block = _mapping(entry, what)
         try:
-            kind = ShortfallKind(_text(block, "kind", "run.coverage.shortfall[]"))
+            kind = ShortfallKind(_text(block, "kind", what))
         except ValueError as exc:
             raise ManifestLoadError(
                 f"unknown coverage shortfall kind {block.get('kind')!r}"
@@ -629,31 +664,30 @@ def _shortfall(raw: object) -> tuple[CoverageShortfall, ...]:
         out.append(
             CoverageShortfall(
                 kind=kind,
-                name=_text(block, "name", "run.coverage.shortfall[]"),
-                detail=_optional_text(block, "detail") or "",
+                name=_text(block, "name", what),
+                detail=str(block.get("detail") or ""),
             )
         )
     return tuple(out)
 
 
-def _taxonomy_catalogs(raw: object) -> tuple[TaxonomyCatalogRecord, ...]:
-    if not isinstance(raw, list):
-        return ()
+def _taxonomy_catalogs(coverage: Mapping[str, Any]) -> tuple[TaxonomyCatalogRecord, ...]:
+    what = "run.coverage.taxonomies[]"
     records = []
-    for entry in raw:
-        block = _mapping(entry, "run.coverage.taxonomies[]")
+    for entry in _listed(coverage, "taxonomies", "run.coverage"):
+        block = _mapping(entry, what)
         records.append(
             TaxonomyCatalogRecord(
-                framework=_text(block, "framework", "run.coverage.taxonomies[]"),
-                digest=_text(block, "digest", "run.coverage.taxonomies[]"),
-                entries=_optional_int(block, "entries") or 0,
-                version=_optional_text(block, "version"),
+                framework=_text(block, "framework", what),
+                digest=_text(block, "digest", what),
+                entries=_count(block, "entries", what),
+                version=_optional_text(block, "version", what),
             )
         )
     return tuple(records)
 
 
-def _evaluators(raw: object) -> tuple[EvaluatorRecord, ...]:
+def _evaluators(run: Mapping[str, Any]) -> tuple[EvaluatorRecord, ...]:
     """Rebuild the evaluators, calibration included.
 
     The calibration was written by the serializer and dropped here, so a saved run
@@ -662,18 +696,17 @@ def _evaluators(raw: object) -> tuple[EvaluatorRecord, ...]:
     back is not a half-feature: it is a document whose two halves disagree about what
     the run recorded.
     """
-    if not isinstance(raw, list):
-        return ()
+    what = "run.evaluators[]"
     return tuple(
         EvaluatorRecord(
-            id=_text(_mapping(entry, "run.evaluators[]"), "id", "run.evaluators[]"),
-            version=_optional_text(entry, "version"),
-            digest=_optional_text(entry, "digest"),
+            id=_text(_mapping(entry, what), "id", what),
+            version=_optional_text(entry, "version", what),
+            digest=_optional_text(entry, "digest", what),
             calibration=_calibration(entry),
-            judge=_nullable_text(entry, "judge", "run.evaluators[]"),
-            deterministic=_flag(entry, "deterministic", "run.evaluators[]"),
+            judge=_nullable_text(entry, "judge", what),
+            deterministic=_flag(entry, "deterministic", what),
         )
-        for entry in raw
+        for entry in _listed(run, "evaluators", "run")
     )
 
 
@@ -846,10 +879,10 @@ def _calibration(entry: object) -> CalibrationRecord | None:
     block = _mapping(raw, what)
     try:
         return CalibrationRecord(
-            dataset_digest=_optional_text(block, "dataset_digest"),
+            dataset_digest=_optional_text(block, "dataset_digest", what),
             measured_at=_timestamp(block.get("measured_at"), f"{what}.measured_at"),
-            brier=_optional_number(block, "brier"),
-            ece=_optional_number(block, "ece"),
+            brier=_optional_number(block, "brier", what),
+            ece=_optional_number(block, "ece", what),
             assessor=_nullable_text(block, "assessor", what),
             judge_identity=_nullable_text(block, "judge_identity", what),
             starter_corpus=_nullable_flag(block, "starter_corpus", what),
@@ -864,63 +897,60 @@ def _calibration(entry: object) -> CalibrationRecord | None:
         raise ManifestLoadError(f"{what}: {exc}") from exc
 
 
-def _skipped(raw: object) -> tuple[SkippedRule, ...]:
+def _skipped(summary: Mapping[str, Any]) -> tuple[SkippedRule, ...]:
     """Rebuild the skips, refusing a reason this build has never heard of.
 
     Closed like `Severity`: a reason nobody can place cannot be gated on, and
     guessing at one would invent the very distinction this type exists to keep.
     """
-    if not isinstance(raw, list):
-        return ()
+    what = "run.result_summary.rules_skipped[]"
     out: list[SkippedRule] = []
-    for entry in raw:
-        block = _mapping(entry, "run.result_summary.rules_skipped[]")
-        missing = block.get("missing")
+    for entry in _listed(summary, "rules_skipped", "run.result_summary"):
+        block = _mapping(entry, what)
         try:
-            reason = SkipReason(_text(block, "reason", "run.result_summary.rules_skipped[]"))
+            reason = SkipReason(_text(block, "reason", what))
         except ValueError as exc:
             raise ManifestLoadError(f"unknown skip reason {block.get('reason')!r}") from exc
         out.append(
             SkippedRule(
-                rule_id=_text(block, "rule_id", "run.result_summary.rules_skipped[]"),
+                rule_id=_text(block, "rule_id", what),
                 reason=reason,
-                missing=tuple(str(v) for v in missing) if isinstance(missing, list) else (),
-                detail=_optional_text(block, "detail") or "",
+                missing=tuple(str(name) for name in _listed(block, "missing", what)),
+                detail=str(block.get("detail") or ""),
             )
         )
     return tuple(out)
 
 
 def _result_summary(raw: object) -> ResultSummary:
-    block = _mapping(raw, "run.result_summary")
-    rules_run = block.get("rules_run")
-    rules_skipped = block.get("rules_skipped")
+    what = "run.result_summary"
+    block = _mapping(raw, what)
     return ResultSummary(
-        findings=_optional_int(block, "findings") or 0,
-        unverified=_optional_int(block, "unverified") or 0,
-        waived=_optional_int(block, "waived") or 0,
-        errors=_optional_int(block, "errors") or 0,
-        observations=_optional_int(block, "observations") or 0,
-        rules_run=tuple(str(v) for v in rules_run) if isinstance(rules_run, list) else (),
-        rules_skipped=_skipped(rules_skipped),
-        max_severity=_optional_text(block, "max_severity"),
+        findings=_count(block, "findings", what),
+        unverified=_count(block, "unverified", what),
+        waived=_count(block, "waived", what),
+        errors=_count(block, "errors", what),
+        observations=_count(block, "observations", what),
+        rules_run=_texts(block, "rules_run", what),
+        rules_skipped=_skipped(block),
+        max_severity=_optional_text(block, "max_severity", what),
         gate=_gate(block.get("gate")),
         stopped_by=_stop_reason(block.get("stopped_by")),
-        assessments=_optional_int(block, "assessments") or 0,
-        measured=_optional_int(block, "measured") or 0,
+        assessments=_count(block, "assessments", what),
+        measured=_count(block, "measured", what),
     )
 
 
-def _privacy(raw: object) -> _PrivacyRecord:
-    block = raw if isinstance(raw, dict) else {}
-    mode = block.get("evidence_mode")
+def _privacy(run: Mapping[str, Any]) -> _PrivacyRecord:
+    block = _block(run, "privacy", "run")
+    mode = block.get("evidence_mode", EvidenceMode.FULL)
     try:
-        resolved = EvidenceMode(str(mode)) if mode is not None else EvidenceMode.FULL
+        resolved = EvidenceMode(str(mode))
     except ValueError as exc:
         raise ManifestLoadError(f"unknown evidence mode {mode!r}") from exc
     return _PrivacyRecord(
         evidence_mode=resolved,
-        redaction_policy_digest=_optional_text(block, "redaction_policy_digest"),
+        redaction_policy_digest=_optional_text(block, "redaction_policy_digest", "run.privacy"),
     )
 
 
@@ -932,23 +962,25 @@ def manifest_from_dict(raw: object, *, migrated_from: int | None = None) -> RunM
         created_at=_timestamp(block.get("created_at"), "run.created_at"),
         started_at=_timestamp(block.get("started_at"), "run.started_at"),
         completed_at=_timestamp(block.get("completed_at"), "run.completed_at"),
-        source=_source(block.get("source")),
+        source=_source(block),
         guardana=_tool(block.get("guardana")),
         target=_target(block.get("target")),
-        deployment=_deployment(block.get("deployment")),
+        deployment=_deployment(block),
         configuration=_configuration(block.get("configuration")),
-        execution=_execution(block.get("execution")),
-        usage=_usage(block.get("usage")),
-        rules=_rules(block.get("rules")),
-        evaluators=_evaluators(block.get("evaluators")),
-        coverage=_coverage(block.get("coverage")),
+        execution=_execution(block),
+        usage=_usage(block),
+        rules=_rules(block),
+        evaluators=_evaluators(block),
+        coverage=_coverage(block),
         result_summary=_result_summary(block.get("result_summary")),
-        privacy=_privacy(block.get("privacy")),
+        privacy=_privacy(block),
         exchanges=_exchanges(block),
         recording=_recording(block),
         recipe=_recipe(block),
         fixtures=_fixtures(block),
         migrated_from=(
-            migrated_from if migrated_from is not None else _optional_int(block, "migrated_from")
+            migrated_from
+            if migrated_from is not None
+            else _optional_int(block, "migrated_from", "run")
         ),
     )

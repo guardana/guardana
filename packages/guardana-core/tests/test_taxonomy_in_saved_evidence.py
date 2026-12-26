@@ -106,7 +106,7 @@ def test_a_malformed_taxonomy_is_refused_by_the_migration_not_quietly_emptied() 
     document = _document()
     document["findings"][0]["taxonomy"] = "LLM03"
 
-    with pytest.raises(ManifestLoadError, match="'taxonomy' must be a list"):
+    with pytest.raises(ManifestLoadError, match=r"findings\[\]\.taxonomy must be a list"):
         migrate_forward(document, 2)
 
 

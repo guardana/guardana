@@ -156,6 +156,13 @@ if a profile runs `remote_code_config` without `keras_lambda`, a `medium` lead o
 rule reading the model's layers. The default profile runs `keras_lambda` and is
 unaffected ([#545](https://github.com/guardana/guardana/issues/545)).
 
+### An earlier report can count as the only file in a folder
+
+A folder holding only an earlier report passes when `guardana scan` prints to standard
+output or writes to another path. `guardana plan scan`, `guardana scan --write-baseline`
+and `guardana baseline create` also count any report as a file, so the folder passes
+with these commands too.
+
 ### Protocol coverage is narrow on purpose
 
 MCP is spoken in `2026-07-28` and `2025-11-25`; a server answering in an older revision is

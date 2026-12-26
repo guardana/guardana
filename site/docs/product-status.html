@@ -374,6 +374,11 @@ if a profile runs <code>remote_code_config</code> without <code>keras_lambda</co
 <code>config.json</code> of an unzipped Keras model counts, and the run can pass without any
 rule reading the model's layers. The default profile runs <code>keras_lambda</code> and is
 unaffected (<a href="https://github.com/guardana/guardana/issues/545">#545</a>).</p>
+<h3 id="an-earlier-report-can-count-as-the-only-file-in-a-folder">An earlier report can count as the only file in a folder</h3>
+<p>A folder holding only an earlier report passes when <code>guardana scan</code> prints to standard
+output or writes to another path. <code>guardana plan scan</code>, <code>guardana scan --write-baseline</code>
+and <code>guardana baseline create</code> also count any report as a file, so the folder passes
+with these commands too.</p>
 <h3 id="protocol-coverage-is-narrow-on-purpose">Protocol coverage is narrow on purpose</h3>
 <p>MCP is spoken in <code>2026-07-28</code> and <code>2025-11-25</code>; a server answering in an older revision is
 reported as sharing no revision, never graded in one Guardana does not speak. Task ids are

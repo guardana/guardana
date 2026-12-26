@@ -436,7 +436,7 @@ drops userinfo and the fragment and replaces a query with a digest placeholder, 
 never put a credential in it any other way. The digest keeps two targets that differ
 only by a query apart; it does not hide a short or guessable value.
 
-Filter files by `file_suffix(path.name).lower()` (`Added in Guardana Unreleased`).
+Filter files by `file_suffix(path.name).lower()` (`Added in Guardana 1.9.0`).
 Import `file_suffix` from `guardana.core.target`. It returns the last suffix and
 preserves its case.
 

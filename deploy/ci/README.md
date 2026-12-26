@@ -37,9 +37,11 @@ counts the report as a file it examined and exits `0`; an empty directory exits
 `2`. If your CI only reads reports from the workspace, move the file there in a
 later step that runs even when the scan fails, so the scan's exit code still
 decides the job. Jobs that share a host need a file name each. `--output` creates
-the file after the scan, and exits `3` while a SARIF, JUnit or text report from an
-earlier run is still in the scanned directory: remove that one first, as the
-[`Jenkinsfile`](Jenkinsfile) does.
+the file after the scan and exits `3` without writing if the scan read that file,
+unless an earlier scan left it as a saved JSON run or as an unchanged SARIF or
+JUnit report with a matching content digest. Remove text reports, changed reports
+and SARIF or JUnit reports from `1.8.1` or earlier, which lack a digest, before the
+scan, as the [`Jenkinsfile`](Jenkinsfile) does.
 
 Three more details decide whether a pipeline built on this is honest:
 
