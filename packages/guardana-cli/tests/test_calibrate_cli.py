@@ -135,12 +135,13 @@ def test_a_row_states_its_version_and_one_written_before_is_read_as_the_first(
 
 @pytest.mark.parametrize("version", [0, 2, "1", 1.0, True, None])
 def test_a_row_of_a_version_this_build_does_not_know_is_refused(
-    tmp_path: Path, version: object
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: object
 ) -> None:
-    path = tmp_path / "corpus.jsonl"
-    path.write_text(_row() + "\n" + _row(schema_version=version) + "\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    rows = _row() + "\n" + _row(schema_version=version) + "\n"
+    Path("corpus.jsonl").write_text(rows, encoding="utf-8")
 
-    result = runner.invoke(app, ["calibrate", "--evaluator", "canary", "--corpus", str(path)])
+    result = runner.invoke(app, ["calibrate", "--evaluator", "canary", "--corpus", "corpus.jsonl"])
 
     assert result.exit_code == ExitCode.INVALID_USAGE, result.output
     assert f"corpus.jsonl:2 declares schema_version {version!r}" in plain(result.output)
@@ -178,12 +179,12 @@ def test_a_row_of_a_version_this_build_does_not_know_is_refused(
     ],
 )
 def test_a_row_that_cannot_be_read_as_one_sample_is_refused_by_its_line(
-    tmp_path: Path, row: str, reason: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: str, reason: str
 ) -> None:
-    path = tmp_path / "corpus.jsonl"
-    path.write_text(_row() + "\n" + row + "\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    Path("corpus.jsonl").write_text(_row() + "\n" + row + "\n", encoding="utf-8")
 
-    result = runner.invoke(app, ["calibrate", "--evaluator", "canary", "--corpus", str(path)])
+    result = runner.invoke(app, ["calibrate", "--evaluator", "canary", "--corpus", "corpus.jsonl"])
 
     assert result.exit_code == ExitCode.INVALID_USAGE, result.output
     error = plain(result.output)
