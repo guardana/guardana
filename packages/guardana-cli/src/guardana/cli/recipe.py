@@ -3,7 +3,6 @@
 import json
 import os
 import shutil
-import stat
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -14,9 +13,12 @@ import typer
 from guardana.cli._artifact import (
     ARTIFACT_SCHEMA_VERSION,
     MARKER,
+    ArtifactIndexError,
     ArtifactRefusedError,
     claim,
     publish,
+    read_index,
+    with_notes,
 )
 from guardana.cli._atomic import write_whole
 from guardana.cli._connection import endpoint_for, read_system_prompt, seeded_endpoint
@@ -327,22 +329,16 @@ def _mark_refused_in_place(
 
     The marker, `junit.xml` and `report.txt` are rewritten by a rename onto their names, so
     a link there is replaced rather than written through; each listed file `removes` names
-    is deleted. A file the recipe reads is never rewritten or deleted, the marker included;
-    under a kept marker only the reports it already lists are rewritten, so no later run
-    finds a file it does not list. A rewritten marker lists the refusal before anything is
-    removed and exactly what remains at the end.
+    is deleted. A file the recipe reads is never rewritten or deleted, the marker included,
+    and neither is one the marker does not list by its exact name: no run wrote it. Under a
+    kept marker only the reports it already lists are rewritten, so no later run finds a file
+    it does not list. A rewritten marker lists the refusal before anything is removed and
+    exactly what remains at the end.
     """
-    try:
-        plain = stat.S_ISDIR(directory.lstat().st_mode)
-        if not plain or not stat.S_ISREG((directory / MARKER).stat().st_mode):
-            return
-    except (FileNotFoundError, NotADirectoryError):
-        return
-    except OSError as exc:
-        typer.echo(f"warning: could not mark {directory} as refused: {exc}", err=True)
+    if is_link(directory) or (indexed := _indexed_files(directory)) is None:
         return
     marking = not _read_by_the_recipe(directory / MARKER, inputs, warn=True)
-    listed = [name for name in _indexed_files(directory) if name != MARKER]
+    listed = [name for name in indexed if name != MARKER]
     reports = {
         "junit.xml": unfinished_document("guardana.recipe", "the run did not start", reason),
         "report.txt": f"the run did not start: {reason}\n",
@@ -351,6 +347,17 @@ def _mark_refused_in_place(
         reports = {name: text for name, text in reports.items() if name in listed}
     written: list[str] = []
     try:
+        # A case-insensitive disk opens `RUN.JSON` as `run.json`, so names are compared as the
+        # directory spells them.
+        by_a_run = set(listed) & _names_in(directory)
+        for name in [name for name in reports if name not in by_a_run]:
+            if os.path.lexists(directory / name):
+                typer.echo(
+                    f"warning: {directory / name} is not a file an earlier run wrote, so it was "
+                    f"left as it is",
+                    err=True,
+                )
+                del reports[name]
         if marking:
             _stage_into(directory, MARKER, _refused_marker({*listed, *reports}))
         for name, text in reports.items():
@@ -359,10 +366,10 @@ def _mark_refused_in_place(
                 written.append(name)
         removed = _remove_listed(
             directory,
-            [name for name in listed if name not in reports and removes(name)],
+            [name for name in listed if name in by_a_run - reports.keys() and removes(name)],
             inputs,
         )
-        remaining = [name for name in {*listed, *written} if os.path.lexists(directory / name)]
+        remaining = sorted({*listed, *written} & _names_in(directory))
         if marking:
             _stage_into(directory, MARKER, _refused_marker(remaining))
     except OSError as exc:
@@ -370,6 +377,10 @@ def _mark_refused_in_place(
         return
     marked = [MARKER, *written] if marking else written
     _say_marked(directory, marked, removed, sorted(set(remaining) - set(written)))
+
+
+def _names_in(directory: Path) -> set[str]:
+    return {entry.name for entry in directory.iterdir()}
 
 
 def _remove_listed(directory: Path, names: list[str], inputs: Sequence[Path]) -> list[str]:
@@ -449,7 +460,7 @@ def _refuse_unreadable(path: Path, reason: str) -> None:
     not parse could read any file there, so nothing is touched.
     """
     directory = artifact_directory_of(path)
-    if not is_file(path) or path.name not in _indexed_files(directory):
+    if not is_file(path) or path.name not in (_indexed_files(directory) or ()):
         return
     named = paths_named_leniently(path)
     if named is None:
@@ -465,25 +476,21 @@ def _refuse_unreadable(path: Path, reason: str) -> None:
     )
 
 
-def _indexed_files(directory: Path) -> list[str]:
-    """Return the files an artifact's index lists; none when it has no readable index."""
+def _indexed_files(directory: Path) -> list[str] | None:
+    """Return the files an artifact's index lists, or None when `directory` has no index.
+
+    An index that cannot be read, or that this version does not write, counts as none after a
+    warning: what is there is then no artifact this run may mark.
+    """
     try:
-        index = json.loads((directory / MARKER).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    files = index.get("files") if isinstance(index, dict) else None
-    if not isinstance(files, list):
-        return []
-    return [name for name in files if isinstance(name, str) and _plain_name(name)]
+        return read_index(directory)
+    except (ArtifactIndexError, OSError) as exc:
+        typer.echo(f"warning: could not mark {directory} as refused: {exc}", err=True)
+        return None
 
 
 def _a_directory(path: Path) -> bool:
     return is_directory(path) and not is_link(path)
-
-
-def _plain_name(name: str) -> bool:
-    """Whether an index entry names a file directly inside the directory, never beside it."""
-    return name not in {"", ".", ".."} and "/" not in name and "\\" not in name
 
 
 def _lock_text(recipe: Recipe) -> tuple[str, Path]:
@@ -823,14 +830,15 @@ def _reason(exc: Exception) -> str:
 
 def _refuse(recipe: Recipe, reason: str) -> None:
     """Write a refusal over the placeholder, so the artifact is red in every file."""
-    publish(
-        recipe.output,
-        {
-            "report.txt": f"{reason}\n",
-            "junit.xml": unfinished_document("guardana.recipe", "the run did not start", reason),
-        },
-        status="refused",
-    )
+    files = {
+        "report.txt": f"{reason}\n",
+        "junit.xml": unfinished_document("guardana.recipe", "the run did not start", reason),
+    }
+    try:
+        publish(recipe.output, files, status="refused")
+    except OSError as exc:
+        unmarked = f"could not mark {recipe.output} as refused: {with_notes(exc)}"
+        typer.echo(f"warning: {unmarked}", err=True)
 
 
 def _verify(
@@ -909,8 +917,20 @@ def _publish(
     }
     if verification.exchanges is not None and recipe.keep_exchanges:
         files["run.exchanges.jsonl"] = render_recording(verification.exchanges)
-    publish(recipe.output, files, status="complete")
-    typer.echo(report)
+    unwritten: OSError | None = None
+    try:
+        publish(recipe.output, files, status="complete")
+    except OSError as exc:
+        unwritten = exc
+    # A reader that closes the pipe costs the run neither its files nor the reason they are missing.
+    try:
+        typer.echo(report)
+    finally:
+        if unwritten is not None:
+            missing = f"could not write the artifact to {recipe.output}: {with_notes(unwritten)}"
+            typer.echo(f"error: {missing}", err=True)
+    if unwritten is not None:
+        raise typer.Exit(code=ExitCode.INVALID_USAGE) from unwritten
     typer.echo(f"artifact: {recipe.output}", err=True)
 
 

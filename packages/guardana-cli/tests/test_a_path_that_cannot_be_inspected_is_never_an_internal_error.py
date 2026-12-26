@@ -432,7 +432,9 @@ _MET_ON_THE_WAY: list[tuple[str, dict[str, str], str, ExitCode, str]] = [
         "an earlier artifact lists a link",
         {
             "recipe.yaml": "policy.yaml=out/policy.yaml;closed/out=out",
-            "out/guardana-artifact.json": 'text:{"files": ["old.txt"]}',
+            "out/guardana-artifact.json": (
+                'text:{"schema_version": 1, "status": "complete", "files": ["old.txt"]}'
+            ),
             "out/old.txt": _CLOSED_LINK,
         },
         "recipe run recipe.yaml",
