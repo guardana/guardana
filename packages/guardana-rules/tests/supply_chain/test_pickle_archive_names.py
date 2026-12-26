@@ -149,7 +149,8 @@ def test_a_codec_this_rule_does_not_unpack_tars_from_is_unscanned(
 ) -> None:
     critical, unscanned, examined = _scan(tmp_path, name, content)
 
-    assert critical == []
+    # joblib decompresses lzma, so what it holds is read; a tar command still may not agree.
+    assert critical == ([f"os.system in {name}::model.pkl"] if codec == "lzma" else [])
     assert len(unscanned) == 1, unscanned
     assert f"file holds {codec} data that a tar command decodes" in unscanned[0]
     assert examined
@@ -244,12 +245,19 @@ def test_a_zip_of_text_after_another_archive_is_unscanned(tmp_path: Path) -> Non
     assert examined
 
 
-def test_a_compressed_file_named_as_a_tar_that_holds_a_zip_is_unscanned(tmp_path: Path) -> None:
-    content = gzip.compress(_zip({"model.pkl": _SYSTEM}))
+@pytest.mark.parametrize(
+    ("member", "imports"),
+    [(_SYSTEM, ["os.system in bundle.tar.gz::model.pkl"]), (b"\x80\x02K\x00.", [])],
+    ids=["harmful", "clean"],
+)
+def test_a_compressed_file_named_as_a_tar_that_holds_a_zip_is_unscanned(
+    tmp_path: Path, member: bytes, imports: list[str]
+) -> None:
+    content = gzip.compress(_zip({"model.pkl": member}))
 
     critical, unscanned, examined = _scan(tmp_path, "bundle.tar.gz", content)
 
-    assert critical == []
+    assert critical == imports
     assert unscanned == [
         "gzip-compressed file holds no tar this scanner reads, which a tar command may still "
         "unpack; not scanned"

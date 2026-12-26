@@ -341,13 +341,78 @@ def test_a_headerless_extension_code_in_a_pickle_torch_reads_after_its_magic_is_
     assert _unread(ctx) == [str(tmp_path / name)]
 
 
-def test_extension_shaped_bytes_in_legacy_storage_data_stay_quiet(tmp_path: Path) -> None:
-    content = (
-        _LEGACY_MAGIC_PICKLE
-        + b"".join(_LEGACY_FOLLOWING)
-        + (3).to_bytes(8, "little")
-        + b"\x82\x01.\x80\x01\x82\x01."
-    )
+@pytest.mark.parametrize("name", ["model.pt", "pytorch_model.bin"])
+@pytest.mark.parametrize("framed", [1, 2], ids=["protocol number", "system info"])
+def test_an_extension_code_in_the_pickle_a_longer_frame_ends_at_is_unscanned(
+    tmp_path: Path, name: str, framed: int
+) -> None:
+    """The frame the magic number opens goes on over the pickles `torch.load` reads next."""
+    following = [b"M\xe9\x03.", b"}.", b"\x82\x01.", b"]."]
+    first = b"\x8a\x0a" + _MAGIC + b"." + b"".join(following[:framed])
+    content = b"\x95" + len(first).to_bytes(8, "little") + first + b"".join(following[framed:])
+
+    findings, ctx = _run(tmp_path, name, content + (1).to_bytes(8, "little") + bytes(4))
+
+    assert [title for title, _summary in findings] == [_UNSCANNED]
+    assert _unread(ctx) == [str(tmp_path / name)]
+
+
+@pytest.mark.parametrize("name", ["model.pkl", "weights.bin", "model.pt"])
+@pytest.mark.parametrize("header", [b"", b"\x80\x04"], ids=["headerless", "protocol 4"])
+def test_an_import_behind_an_extension_code_in_the_second_pickle_is_flagged(
+    tmp_path: Path, name: str, header: bytes
+) -> None:
+    findings, _ctx = _run(tmp_path, name, header + b"K\x01.\x82\x070cos\ngetcwd\n)R.")
+
+    assert "Dangerous pickle opcode (arbitrary code on load)" in [title for title, _ in findings]
+
+
+@pytest.mark.parametrize("name", ["weights.bin", "pytorch_model.bin", "model.pkl"])
+@pytest.mark.parametrize(
+    ("rest", "behind"),
+    [
+        pytest.param(b"\xff\xff", b"cos\ngetcwd\n)R.", id="refused"),
+        pytest.param(b"N0N", b"X\xff\xff\xff\x7f", id="cut in a string"),
+    ],
+)
+def test_a_stop_inside_a_frame_behind_an_extension_code_is_not_clean(
+    tmp_path: Path, name: str, rest: bytes, behind: bytes
+) -> None:
+    """The next load goes on in the frame or where it ends, however the first reading ends."""
+    framed = b"K\x01." + rest
+    content = b"\x82\x07\x95" + len(framed).to_bytes(8, "little") + framed + behind
+
+    findings, _ctx = _run(tmp_path, name, content)
+
+    assert findings
+
+
+@pytest.mark.parametrize(
+    "before",
+    [b"\x80\x04", _LEGACY_MAGIC_PICKLE + b"".join(_LEGACY_FOLLOWING[:2])],
+    ids=["protocol 4", "read by torch after its magic"],
+)
+def test_an_extension_code_in_a_pickle_that_breaks_behind_it_is_unscanned(
+    tmp_path: Path, before: bytes
+) -> None:
+    """The unpickler imported what the code names by the time it gets to the broken byte."""
+    findings, ctx = _run(tmp_path, "pytorch_model.bin", before + b"\x82\x07\xff")
+
+    assert findings == [(_UNSCANNED, _RAW_EXTENSION)]
+    assert _unread(ctx) == [str(tmp_path / "pytorch_model.bin")]
+
+
+@pytest.mark.parametrize(
+    "storage",
+    [
+        pytest.param((3).to_bytes(8, "little") + b"\x82\x01.\x80\x01\x82\x01.", id="in the values"),
+        pytest.param(b"\x82\x07.".ljust(8, b"\0") + bytes(16), id="in the count of values"),
+    ],
+)
+def test_extension_shaped_bytes_in_legacy_storage_data_stay_quiet(
+    tmp_path: Path, storage: bytes
+) -> None:
+    content = _LEGACY_MAGIC_PICKLE + b"".join(_LEGACY_FOLLOWING) + storage
 
     findings, ctx = _run(tmp_path, "model.pt", content)
 
@@ -799,10 +864,11 @@ def test_a_member_named_as_a_pickle_only_by_its_unicode_path_is_read_as_one(
         (
             _UNSCANNED,
             "zip member is a pickle that names a callable by an extension-registry code "
-            "this scanner cannot resolve (blob)",
+            f"this scanner cannot resolve ({name})",
         )
+        for name in ("blob", "model.pkl")
     ]
-    assert _unread(ctx) == [str(tmp_path / "bundle.zip")]
+    assert _unread(ctx) == [str(tmp_path / "bundle.zip")] * 2
 
 
 @pytest.mark.parametrize("header", [b"\x80\x00", b"\x80\x01"], ids=["protocol-0", "protocol-1"])

@@ -5,6 +5,7 @@ index outside the size reaches kernels that read memory by it. Every checkpoint 
 in code, opcode for opcode as torch 2.15 writes one; neither torch nor numpy is imported.
 """
 
+import gzip
 import hashlib
 import io
 import struct
@@ -323,6 +324,53 @@ def test_a_checkpoint_whose_sparse_indices_lie_within_its_size_is_clean(tmp_path
 
     assert findings == []
     assert unread == []
+
+
+def test_a_compressed_checkpoint_has_its_sparse_indices_read(tmp_path: Path) -> None:
+    clean, harmful = tmp_path / "clean", tmp_path / "harmful"
+    clean.mkdir()
+    harmful.mkdir()
+    within = _Checkpoint(_pickled(_ROWS, (3, 3)), _records(_ROWS)).zipped()
+    outside = _Checkpoint(_pickled(_ROWS, (2, 2)), _records(_ROWS)).zipped()
+
+    assert _scan(clean, gzip.compress(within), "model.bin") == ([], [])
+    findings, unread = _scan(harmful, gzip.compress(outside), "model.bin")
+    assert [severity for severity, _ in findings] == [Severity.CRITICAL]
+    assert unread == []
+
+
+def _in_an_archive(name: str, content: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("size", [(3, 3), (2, 2)], ids=["within", "outside"])
+@pytest.mark.parametrize("name", ["model.pt", "model.pt2"])
+def test_a_checkpoint_is_judged_by_its_own_name_wherever_it_lies(
+    tmp_path: Path, name: str, size: tuple[int, ...]
+) -> None:
+    """`torch.load` writes the records the indices are read from, `torch.export` writes others."""
+    checkpoint = _Checkpoint(_pickled(_ROWS, size), _records(_ROWS)).zipped()
+    judged = {}
+    for label, file_name, content in (
+        ("loose", name, checkpoint),
+        ("compressed", name, gzip.compress(checkpoint)),
+        ("in an archive", "bundle.zip", _in_an_archive(name, checkpoint)),
+        ("compressed there", "bundle.zip", _in_an_archive(name, gzip.compress(checkpoint))),
+        ("named .gz there", "bundle.zip", _in_an_archive(f"{name}.gz", gzip.compress(checkpoint))),
+    ):
+        folder = tmp_path / label
+        folder.mkdir()
+        findings, _unread = _scan(folder, content, file_name)
+        judged[label] = [severity for severity, _ in findings]
+
+    expected = {
+        "model.pt": [] if size == (3, 3) else [Severity.CRITICAL],
+        "model.pt2": [Severity.LOW],
+    }[name]
+    assert judged == dict.fromkeys(judged, expected)
 
 
 def test_a_state_dict_holding_a_sparse_tensor_is_clean(tmp_path: Path) -> None:
@@ -871,7 +919,7 @@ def test_a_storage_reaching_past_its_record_into_the_indices_is_unproven(
 
 
 def test_an_index_record_holding_another_member_is_unproven(tmp_path: Path) -> None:
-    # `zipfile` refuses a member whose data runs into the next local header, named or not.
+    # A member whose data runs into the next local header is not read, named or not.
     rows_bytes = len(_longs(*_ROWS))
     name = f"{_ROOT}/data/2"
     data = bytes(8)

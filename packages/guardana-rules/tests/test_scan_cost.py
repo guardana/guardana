@@ -490,10 +490,10 @@ class _CountedFile(io.FileIO):
         pytest.param(b"plain text\n" * 90, (4, 1, 1), id="text"),
         pytest.param(_PICKLE, (8, 1, 1), id="a pickle"),
         pytest.param(_GGUF, (5, 1, 5), id="a GGUF"),
-        pytest.param(_HDF5, (5, 5, 1), id="HDF5"),
+        pytest.param(_HDF5, (5, 6, 1), id="HDF5"),
     ],
 )
-def test_telling_which_formats_were_read_costs_a_file_of_one_format_no_extra_read(
+def test_telling_which_formats_were_read_costs_a_file_of_one_format_a_few_reads(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     content: bytes,

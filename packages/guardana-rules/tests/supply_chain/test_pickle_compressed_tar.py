@@ -424,6 +424,10 @@ def _skippable(frame: bytes) -> bytes:
         "clf.gz.zst",
         "model.package.zst",
         "twice.zst.zst",
+        "model.onnx.zst",
+        "model.safetensors.zstd",
+        "model.gguf.zst",
+        "model.keras.zst",
     ],
 )
 def test_a_zstd_file_named_as_a_tar_a_model_or_nothing_is_not_scanned(

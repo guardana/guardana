@@ -7,6 +7,7 @@ nothing is unpickled.
 """
 
 import gzip
+import hashlib
 import io
 import struct
 import tarfile
@@ -24,7 +25,7 @@ from guardana.core.rule import Rule, RuleContext
 from guardana.core.runner import Runner
 from guardana.core.target import ArtifactTarget
 from guardana.core.testing import build_gguf
-from guardana.rules.supply_chain import keras_lambda, pickle_opcode
+from guardana.rules.supply_chain import _other_formats, pickle_opcode
 from guardana.rules.supply_chain._forms import SHARED_SUFFIXES
 from guardana.rules.supply_chain._zip import torch_finds_directory
 from guardana.rules.supply_chain.chat_template import ChatTemplateRule
@@ -543,18 +544,18 @@ def test_a_tar_whose_first_member_is_hdf5_passes_once_both_were_read(
     assert [gap.name for gap in pickles_only.coverage_shortfall] == ["keras-hdf5"]
 
 
+@pytest.mark.parametrize("name", ["model.bin", "x.dat"])
 @pytest.mark.parametrize(
-    ("name", "gate", "gaps"),
-    [
-        ("model.bin", GateOutcome.INDETERMINATE, ["pickle"]),
-        ("x.dat", GateOutcome.FAIL, []),
-    ],
+    ("pickled", "gate"),
+    [(_SYSTEM, GateOutcome.FAIL), (_CLEAN, GateOutcome.PASS)],
+    ids=["harmful", "clean"],
 )
 def test_a_file_that_is_a_tar_and_a_gzip_of_one_is_cleared_only_where_both_are_read(
-    tmp_path: Path, name: str, gate: GateOutcome, gaps: list[str]
+    tmp_path: Path, name: str, pickled: bytes, gate: GateOutcome
 ) -> None:
     """The block is a valid v7 tar header and a gzip header whose extra field skips the rest."""
-    inner = gzip.compress(_tar({"model.pkl": _SYSTEM}), mtime=0)
+    rows = b"".join(hashlib.sha256(bytes([n])).digest() for n in range(128))
+    inner = gzip.compress(_tar({"model.pkl": pickled, "rows": rows}), mtime=0)
     hdf5 = _HDF5 + b'...{"class_name": "Dense"}...' + bytes(64)
     skipped = 2048 - 12
     block = bytearray(b"\x1f\x8b\x08\x04" + inner[4:10] + struct.pack("<H", skipped))
@@ -571,7 +572,12 @@ def test_a_file_that_is_a_tar_and_a_gzip_of_one_is_cleared_only_where_both_are_r
     result = _run(tmp_path, PickleOpcodeRule(), KerasLambdaRule(), ChatTemplateRule())
 
     assert gate_outcome(result, Policy()) is gate
-    assert [gap.name for gap in result.coverage_shortfall] == gaps
+    assert result.coverage_shortfall == ()
+
+    (tmp_path / name).write_bytes((tmp_path / name).read_bytes()[:-2048])
+    damaged = _run(tmp_path, PickleOpcodeRule(), KerasLambdaRule(), ChatTemplateRule())
+
+    assert damaged.unverified
 
 
 def test_hdf5_whose_second_read_fails_is_still_read_and_leaves_the_rest_unread(
@@ -580,7 +586,7 @@ def test_hdf5_whose_second_read_fails_is_still_read_and_leaves_the_rest_unread(
     def fail(handle: IO[bytes]) -> bool:
         raise OSError("read failed")
 
-    monkeypatch.setattr(keras_lambda, "opens_by_its_end", fail)
+    monkeypatch.setattr(_other_formats, "opens_by_its_end", fail)
     hdf5 = _HDF5 + b'...{"class_name": "Lambda", "config": {}}...' + bytes(64)
     (tmp_path / "model.bin").write_bytes(hdf5)
     ctx = RuleContext()
@@ -635,7 +641,7 @@ class _Recorder:
         monkeypatch.setattr(pickle_opcode, "_is_zip", probe)
 
 
-def test_each_file_read_that_does_not_start_as_a_zip_costs_one_end_record_search(
+def test_each_file_and_member_read_that_does_not_start_as_a_zip_costs_one_end_record_search(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "large.bin").write_bytes(bytes(200_000))
@@ -643,6 +649,7 @@ def test_each_file_read_that_does_not_start_as_a_zip_costs_one_end_record_search
     (tmp_path / "large").write_bytes(bytes(200_000))
     (tmp_path / "model.pkl").write_bytes(_CLEAN)
     (tmp_path / "pytorch_model.bin").write_bytes(_zip(_CLEAN))
+    (tmp_path / "model.pt").write_bytes(_zip(_CLEAN))
     (tmp_path / "notes.txt").write_bytes(_behind(_HEAD, _SYSTEM))
     recorder = _Recorder(monkeypatch)
 
@@ -653,6 +660,7 @@ def test_each_file_read_that_does_not_start_as_a_zip_costs_one_end_record_search
         ("BufferedReader", False),
         ("BufferedReader", False),
         ("BufferedReader", False),
+        ("BytesIO", False),
         ("BytesIO", False),
     ]
     assert recorder.probes == []
@@ -667,5 +675,9 @@ def test_only_a_file_holding_an_end_record_is_probed_with_zipfile(
 
     _scan(tmp_path)
 
-    assert sorted(found for _, found in recorder.searches) == [False, True]
+    assert sorted(recorder.searches) == [
+        ("BufferedReader", False),
+        ("BufferedReader", True),
+        ("BytesIO", False),
+    ]
     assert recorder.probes == ["model.bin"]

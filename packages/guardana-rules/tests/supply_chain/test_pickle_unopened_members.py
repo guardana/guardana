@@ -98,6 +98,29 @@ def test_a_gguf_model_read_by_its_content_is_unscanned_as_one_named_gguf(
     assert [line for line in unscanned if _GGUF_UNSCANNED in line and member in line], unscanned
 
 
+@pytest.mark.parametrize("container", _CONTAINERS)
+@pytest.mark.parametrize(
+    ("member", "outcome"),
+    [
+        ("model.onnx.gz", GateOutcome.INDETERMINATE),
+        ("weights/model.safetensors.xz", GateOutcome.INDETERMINATE),
+        ("model.gguf.zst", GateOutcome.INDETERMINATE),
+        ("saved_model.pb.bz2", GateOutcome.INDETERMINATE),
+        ("train.h5.gz", GateOutcome.PASS),
+        ("rows.csv.gz", GateOutcome.PASS),
+    ],
+)
+def test_a_compressed_member_is_judged_by_the_name_it_decompresses_to(
+    tmp_path: Path, container: str, member: str, outcome: GateOutcome
+) -> None:
+    content = _archive(container, {member: gzip.compress(b"\x08\x07" + _TEXT)}, {})
+
+    verdict, critical, unscanned = _scan(tmp_path / "t", container, content)
+
+    assert (verdict, critical) == (outcome, [])
+    assert [member in line for line in unscanned] == [True] * (outcome is not GateOutcome.PASS)
+
+
 @pytest.mark.parametrize("container", ["bundle.zip", "bundle.tar"])
 @pytest.mark.parametrize("link", ["model.bin", "blob"])
 def test_a_link_read_by_its_content_to_a_gguf_model_is_unscanned(
