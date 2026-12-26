@@ -149,6 +149,21 @@ guardana run inspect run.json
 guardana diff accepted-run.json run.json
 ```
 
+### Evidence checklist
+
+A saved run records most settings by digest: enough to tell that a file changed, not to show what it said. Keep the files beside the run so a reviewer can read both.
+
+| Keep | What the run records of it |
+| --- | --- |
+| The saved run, written with `--format json --output` | Everything `guardana run inspect` and `guardana diff` read |
+| The profile named by `--profile`, and the waiver baseline named by `--baseline` | The digest of the resolved profile, and the waived findings without their reason or approver |
+| The fixtures file, for a probe with `--fixtures` | Its name, digest and tenants, and how many items it declares |
+| `guardana-recipe.yaml` and `guardana-recipe.lock.yaml`, for a run started with `guardana recipe run` | The digest of each |
+| The Guardana version | `run.guardana.version`; install that version to repeat the run |
+| The repository state: the commit, and any uncommitted changes | `run.deployment.commit_sha`, only when the CI system provides the commit; otherwise note it yourself. Uncommitted changes are never recorded |
+
+SARIF or collector data alone does not replace the saved run. `guardana diff` cannot read either one, and neither contains the profile digest, the list of scanned files, the observations or the assessments. SARIF also leaves out the Guardana version, severity names and evaluator verdicts; the collector's envelope also leaves out waived findings, coverage shortfalls and why a run stopped. See [what SARIF keeps](reading-results.md#what-sarif-keeps) and [what the envelope leaves out](usage-collector.md#what-the-envelope-leaves-out).
+
 More: [Inspect a run](usage-run.md), [Compare runs](usage-diff.md), [Read results](reading-results.md)
 
 ## 10. Re-verify on a schedule

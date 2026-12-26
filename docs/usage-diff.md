@@ -235,7 +235,8 @@ schema 14 was given no fixtures.
 ```
 
 Keep `baseline.json` wherever your CI keeps artifacts, and refresh it when you
-accept a change. A `2` means the pair could not be compared — treat it exactly
+accept a change. The [evidence checklist](adopt-guardana.md#evidence-checklist) lists what to
+keep beside it. A `2` means the pair could not be compared — treat it exactly
 like a `1` until you have read why.
 
 ## What it does not do
