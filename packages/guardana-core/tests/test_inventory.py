@@ -10,8 +10,14 @@ quietly shrink the component list), and a component the scan could not read is
 still listed — marked unread rather than omitted.
 """
 
+import io
+import os
+import sys
 from pathlib import Path
 
+import pytest
+from guardana.core import inventory
+from guardana.core.formats import archive_members
 from guardana.core.inventory import observe
 from guardana.core.observation import Observation, ObservationKind
 from guardana.core.plugins import PluginMode, PluginTrust
@@ -21,6 +27,11 @@ from guardana.core.report import relativize_findings
 from guardana.core.runner import Runner
 from guardana.core.target import ArtifactTarget, EndpointTarget
 from guardana.core.testing import ScriptedTransport
+
+needs_unix_modes = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs file modes a non-root user cannot read past",
+)
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -113,6 +124,137 @@ def test_an_unreadable_component_is_listed_as_unread_not_dropped(tmp_path: Path)
         assert "size_bytes" not in found.attributes
     finally:
         unreadable.chmod(0o644)
+
+
+_NAMES_A_MODEL_IS_FOUND_UNDER_BY_LOOKING_INSIDE = (
+    "weights.bin",
+    "clf.sav",
+    "clf.p",
+    "spm.model",
+    "clf.dat",
+    "weights",
+    "WEIGHTS.BIN",
+    ".pkl",
+    "weights.",
+    "net.hdf",
+    "net.weights",
+    "net.tf",
+    "export.zip",
+    "export.tar",
+    "export.tar.gz",
+    "export.tgz",
+    "export.tar.bz2",
+    "export.txz",
+)
+
+
+@needs_unix_modes
+@pytest.mark.parametrize("name", _NAMES_A_MODEL_IS_FOUND_UNDER_BY_LOOKING_INSIDE)
+def test_a_file_that_may_hold_a_model_and_cannot_be_opened_is_listed_as_unknown(
+    tmp_path: Path, name: str
+) -> None:
+    path = tmp_path / name
+    path.write_bytes(b"text\n")
+    assert observe(ArtifactTarget(tmp_path)) == ()
+
+    path.chmod(0)
+    try:
+        (found,) = observe(ArtifactTarget(tmp_path))
+    finally:
+        path.chmod(0o600)
+
+    assert (found.kind, found.ref) == (ObservationKind.MODEL, str(path))
+    assert found.attributes == {"format": "unknown", "read": "failed"}
+
+
+@needs_unix_modes
+def test_a_file_whose_name_says_what_it_is_keeps_that_format_when_it_cannot_be_opened(
+    tmp_path: Path,
+) -> None:
+    named = {"model.pt": "pytorch", "model.gguf": "gguf", "model.pkl.gz": "compressed-pickle"}
+    for name in (*named, "notes.txt", "setup.cfg", "photo.png"):
+        path = tmp_path / name
+        path.write_bytes(b"text\n")
+        path.chmod(0)
+
+    listed = {item.name: item.attributes["format"] for item in observe(ArtifactTarget(tmp_path))}
+
+    assert listed == named
+
+
+@needs_unix_modes
+def test_a_file_in_a_directory_that_may_be_listed_and_not_entered_is_listed_as_unknown(
+    tmp_path: Path,
+) -> None:
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    for name in ("weights.bin", "export.zip"):
+        (shut / name).write_bytes(b"text\n")
+    shut.chmod(0o600)
+    try:
+        listed = observe(ArtifactTarget(tmp_path), [shut / "weights.bin", shut / "export.zip"])
+    finally:
+        shut.chmod(0o700)
+
+    assert [item.attributes["format"] for item in listed] == ["unknown", "unknown"]
+
+
+@needs_unix_modes
+def test_a_dependency_manifest_stays_one_when_it_cannot_be_opened(tmp_path: Path) -> None:
+    """`Pipfile` has no suffix, as a model may, and its name still says what it is."""
+    path = tmp_path / "Pipfile"
+    path.write_text("[packages]\n", encoding="utf-8")
+    path.chmod(0)
+    try:
+        (closed,) = observe(ArtifactTarget(tmp_path))
+    finally:
+        path.chmod(0o600)
+    path.write_bytes(b"\x80\x04N.")
+    (pickled,) = observe(ArtifactTarget(tmp_path))
+
+    assert closed.kind is ObservationKind.DEPENDENCY_MANIFEST
+    assert closed.attributes == {"read": "failed"}
+    assert (pickled.kind, pickled.attributes["format"]) == (ObservationKind.MODEL, "pickle")
+
+
+@pytest.mark.parametrize("name", ["weights.bin", "weights", "net.tf", "export.zip", "export.tgz"])
+def test_a_file_that_goes_away_before_it_is_opened_is_listed_as_unknown(
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(inventory, "may_be_a_file", lambda _path: True)
+
+    (found,) = observe(ArtifactTarget(tmp_path), [tmp_path / name])
+
+    assert found.attributes == {"format": "unknown", "read": "failed"}
+
+
+@pytest.mark.parametrize("name", ["weights.bin", "weights", "net.tf", "export.zip", "export.tgz"])
+def test_a_file_that_opens_and_cannot_be_read_is_listed_as_unknown(
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A handle opened for writing refuses a read with the error a failing disk gives."""
+    path = tmp_path / name
+    path.write_bytes(b"text\n")
+    monkeypatch.setattr(Path, "open", lambda self, _mode: io.FileIO(self, "a"))
+    monkeypatch.setattr(archive_members, "open_regular_raw", lambda path: io.FileIO(path, "a"))
+
+    (found,) = observe(ArtifactTarget(tmp_path), [path])
+
+    assert found.attributes["format"] == "unknown"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a FIFO and links")
+@pytest.mark.parametrize("name", ["weights.bin", "weights", "export.zip"])
+def test_an_entry_that_leads_to_no_file_is_not_listed(tmp_path: Path, name: str) -> None:
+    fifo, dangling, loop, folder = (tmp_path / n / name for n in ("fifo", "gone", "loop", "dir"))
+    for path in (fifo, dangling, loop, folder):
+        path.parent.mkdir()
+    os.mkfifo(fifo)
+    dangling.symlink_to(tmp_path / "nowhere")
+    loop.symlink_to(loop)
+    folder.mkdir()
+
+    assert observe(ArtifactTarget(tmp_path), [fifo, dangling, loop, folder]) == ()
 
 
 def test_observation_refs_are_relativized_with_the_findings(tmp_path: Path) -> None:

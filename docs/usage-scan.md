@@ -163,6 +163,12 @@ is `indeterminate` (exit `2`) and never clean. The same holds for each format of
 switch: exclude the file with `rules.paths_exclude`, which the saved run then records, or
 install a rule that reads the format. `.guardanaignore` does not exclude a model file.
 
+The scan looks inside files with no suffix, files ending in `.bin`, `.sav`, `.p`,
+`.model`, `.dat`, `.hdf`, `.weights` or `.tf`, and plain archives ending in `.zip`,
+`.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz` or `.txz`.
+If it cannot open or read one, it lists the format as `unknown` and exits `2` with a
+shortfall named after the file if a rule that reads that name ran, or `unknown` otherwise.
+
 A model or notebook a rule tried to read and could not is a shortfall of the same kind,
 named by its file: a pickle, archive or graph that does not parse, an archive member named
 as a pickle (`data.pkl`, `*.pkl`, a legacy tar's `pickle`) that ends before its STOP, an

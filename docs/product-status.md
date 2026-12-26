@@ -139,12 +139,13 @@ again. `grade` sends nothing to the collector.
 
 A text, configuration or JSON file read only by the secret scan or the MCP manifest scan stays unverified if it cannot be opened or exceeds the 16 MiB read bound. The result is visible but does not count as a coverage gap or change the exit code.
 
-### Some files the scan cannot open need `pickle_opcode`
+### Some compressed files, `.package` files and `Pipfile` need `pickle_opcode`
 
-If a profile runs `chat_template` or `keras_lambda` without `pickle_opcode`, it gets
-no result for a `.bin`, `.sav`, `.p`, `.model`, `.dat` or suffixless file the scan
-cannot open. Include `pickle_opcode` to report these files, as the default profile
-and every preset do.
+Whether it can open them or not, the scan never lists `.package` files or files identified
+only by a compression suffix (`w.gz`, `w.bin.gz`, `w.xz`, `w.zst`), though it lists
+`w.pkl.gz` and `w.pt.gz`, and it lists a `Pipfile` it cannot open only as a dependency
+manifest. A profile without `pickle_opcode` gives no result for these files, so include
+`pickle_opcode` to read them, as the default profile and every preset do.
 
 ### A report can count for a format the rule does not read
 

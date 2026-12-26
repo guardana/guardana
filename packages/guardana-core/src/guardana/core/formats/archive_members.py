@@ -124,15 +124,12 @@ class _Blocks(Protocol):
 def holding_kind(path: Path, named: Callable[[str], bool]) -> ArchiveKind | None:
     """Return what the archive at `path` is when it holds a member `named` says is a model.
 
-    None for a file that is no zip, tar or compressed tar, for one listed to its end with no
-    such member, and for one that cannot be opened.
+    None for a file that is no zip, tar or compressed tar, and for one listed to its end with
+    no such member. Raises `OSError` for one that cannot be opened.
     """
-    try:
-        with open_regular_raw(path) as raw:
-            size = os.fstat(raw.fileno()).st_size
-            return _holding_kind(raw, size, path.name.lower().endswith(_ZIP_NAME), named)
-    except OSError:
-        return None
+    with open_regular_raw(path) as raw:
+        size = os.fstat(raw.fileno()).st_size
+        return _holding_kind(raw, size, path.name.lower().endswith(_ZIP_NAME), named)
 
 
 def _holding_kind(

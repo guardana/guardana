@@ -435,7 +435,7 @@ server manifest rule, which reads `pin`.
 ran read is a coverage shortfall, and the run is `indeterminate`
 ([`guardana scan`](usage-scan.md#model-files-no-rule-reads)). A rule that reads a model
 format calls `ctx.examined(path)` once it parsed a file or reported on it; a file the
-rule yielded a finding or an unverified result for counts without the call. A rule
+rule yielded a finding or an unverified result for counts without the call. For a file listed as `unknown`, only `ctx.examined(path)` counts, even if the rule yields a finding or an unverified result for it. A rule
 that reads every file for something else, as a secret scanner does, does not call it:
 reading bytes for secrets says nothing about whether the model is safe to load.
 
@@ -456,7 +456,8 @@ and makes the rule fail.
 
 Each unread format needs a rule that runs and reads it. A finding on the file does
 not cover it. Without a call to `ctx.examined` for that file, a finding or an
-unverified result counts for the format the run lists the file under. If you name
+unverified result counts for the format the run lists the file under, unless that is
+`unknown`. If you name
 the format you read, your report counts only for that format. What you leave unread
 counts even if your rule then fails. What you read counts only if it completes.
 

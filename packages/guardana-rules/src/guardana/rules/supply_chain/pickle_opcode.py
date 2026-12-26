@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import IO, BinaryIO
 
 from guardana.core.formats import find_hdf5_signature
+from guardana.core.formats._stream import may_be_a_file
 from guardana.core.formats.content import HEAD_MAX_BYTES, raw_pickle_imports
 from guardana.core.formats.names import extracted_name as _extracted_name
 from guardana.core.formats.names import file_suffix, folded
@@ -98,7 +99,6 @@ from guardana.rules.supply_chain._pickle_state import (
 from guardana.rules.supply_chain._reading import (
     LFS_POINTER_REASON,
     is_lfs_pointer,
-    may_be_a_file,
     open_regular,
     read_bytes_bounded,
 )

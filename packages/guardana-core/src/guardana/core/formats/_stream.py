@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import stat
@@ -29,6 +30,20 @@ def open_regular(path: Path) -> BinaryIO:
         os.close(fd)
         raise UnreadableFileError(f"cannot read {path.name}: not a regular file")
     return os.fdopen(fd, "rb")
+
+
+def may_be_a_file(path: Path) -> bool:
+    """Whether `path` is a regular file, or an entry whose type could not be told.
+
+    `stat` is asked and not `Path.is_file`, which some Pythons answer False when they cannot
+    tell. A link that dangles or loops leads to no file.
+    """
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        return error.errno != errno.ELOOP
 
 
 def read_regular(path: Path, limit: int) -> bytes:

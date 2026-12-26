@@ -361,11 +361,12 @@ again. <code>grade</code> sends nothing to the collector.</p>
 <p><code>--preset release</code> fails when a selected check has a coverage gap or reaches no verdict. MCP and A2A rules on a chat endpoint are <code>not_applicable</code>, not coverage gaps; a chat rule missing tools or seeded fixtures can still leave <code>probe --preset release</code> <code>indeterminate</code>. A rule demanded by id remains a <code>demanded_check</code> shortfall even when its protocol is inapplicable. A profile can select rules the endpoint serves (<a href="profiles.html#release-complete-coverage-or-no-pass">profiles</a>). A <code>scan</code> of a path that holds no file other than <code>.guardanaignore</code> files is <code>indeterminate</code> (exit <code>2</code>) under every preset, and <code>plan scan</code> refuses it. A scan cannot tell a directory holding the wrong files from the one the build meant to produce.</p>
 <h3 id="some-unreadable-files-stay-unverified">Some unreadable files stay unverified</h3>
 <p>A text, configuration or JSON file read only by the secret scan or the MCP manifest scan stays unverified if it cannot be opened or exceeds the 16 MiB read bound. The result is visible but does not count as a coverage gap or change the exit code.</p>
-<h3 id="some-files-the-scan-cannot-open-need-pickle_opcode">Some files the scan cannot open need <code>pickle_opcode</code></h3>
-<p>If a profile runs <code>chat_template</code> or <code>keras_lambda</code> without <code>pickle_opcode</code>, it gets
-no result for a <code>.bin</code>, <code>.sav</code>, <code>.p</code>, <code>.model</code>, <code>.dat</code> or suffixless file the scan
-cannot open. Include <code>pickle_opcode</code> to report these files, as the default profile
-and every preset do.</p>
+<h3 id="some-compressed-files-package-files-and-pipfile-need-pickle_opcode">Some compressed files, <code>.package</code> files and <code>Pipfile</code> need <code>pickle_opcode</code></h3>
+<p>Whether it can open them or not, the scan never lists <code>.package</code> files or files identified
+only by a compression suffix (<code>w.gz</code>, <code>w.bin.gz</code>, <code>w.xz</code>, <code>w.zst</code>), though it lists
+<code>w.pkl.gz</code> and <code>w.pt.gz</code>, and it lists a <code>Pipfile</code> it cannot open only as a dependency
+manifest. A profile without <code>pickle_opcode</code> gives no result for these files, so include
+<code>pickle_opcode</code> to read them, as the default profile and every preset do.</p>
 <h3 id="a-report-can-count-for-a-format-the-rule-does-not-read">A report can count for a format the rule does not read</h3>
 <p>When a rule reports on a model file without saying what it reads, the file counts as
 read in its listed format even if the rule does not read that format. For example,

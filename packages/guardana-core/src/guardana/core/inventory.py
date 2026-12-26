@@ -16,6 +16,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
+from guardana.core.formats._stream import may_be_a_file
 from guardana.core.formats.archive_members import ArchiveKind, holding_kind
 from guardana.core.formats.content import (
     FIRST_READ_BYTES,
@@ -117,6 +118,9 @@ _PICKLE_SIGNATURES = tuple(entry for entry in _BIN_SIGNATURES if entry[1] == _PI
 _CONTENT_SIGNATURES = _PICKLE_SIGNATURES + tuple(
     entry for entry in _BIN_SIGNATURES if entry[1] == "gguf"
 )
+UNOPENED_MODEL = "unknown"
+"""The format a file is listed under when its name says it may hold a model and it cannot be
+read to tell."""
 _SNIFFED_SUFFIXES: dict[str, tuple[tuple[bytes, str], ...]] = {
     _BIN_SUFFIX: _BIN_SIGNATURES,
     ".sav": _CONTENT_SIGNATURES,
@@ -236,7 +240,8 @@ def _regular_file(path: Path) -> bool:
 def _sniffed_format(
     path: Path, signatures: tuple[tuple[bytes, str], ...], *, hdf5: bool
 ) -> str | None:
-    if not _regular_file(path):
+    """Return the model format the bytes of `path` say; `unknown` when it cannot be read."""
+    if not may_be_a_file(path):
         return None
     try:
         with path.open("rb") as handle:
@@ -251,7 +256,7 @@ def _sniffed_format(
             found = find_hdf5_signature(handle, os.fstat(handle.fileno()).st_size)
             return _KERAS_HDF5 if found is not None else None
     except OSError:
-        return None
+        return UNOPENED_MODEL
 
 
 def _raw_pickle(handle: BinaryIO, head: bytes) -> bool:
@@ -335,13 +340,23 @@ def archive_holding_model(path: Path) -> ArchiveKind | None:
 
     A `.zip`, a `.tar` or a compressed tar that no other name makes a model file, read for its
     member names within bounds; one that cannot be listed to its end counts as holding one.
+    Raises `OSError` for one that cannot be opened.
     """
     name = path.name.lower()
     if not name.endswith(_LISTED_ARCHIVE_ENDINGS):
         return None
-    if _named_format(file_suffix(name), name) is not None or not _regular_file(path):
+    if _named_format(file_suffix(name), name) is not None or not may_be_a_file(path):
         return None
     return holding_kind(path, named_as_archived_model)
+
+
+def _archive_format(path: Path) -> str | None:
+    """Return the format a plain archive is listed under, `unknown` when it cannot be read."""
+    try:
+        kind = archive_holding_model(path)
+    except OSError:
+        return UNOPENED_MODEL
+    return None if kind is None else f"{kind}-archive"
 
 
 def named_like_model(name: str) -> bool:
@@ -509,13 +524,15 @@ def _classify(
 ) -> tuple[ObservationKind, dict[str, str]] | None:
     name = path.name.lower()
     suffix = file_suffix(name)
-    model_format = _model_format(path, suffix, name) or _directory_format(path, listed)
-    if model_format is not None:
+    model_format = (
+        _model_format(path, suffix, name)
+        or _directory_format(path, listed)
+        or _archive_format(path)
+    )
+    manifest = name in _MANIFEST_NAMES or (name.startswith(_MANIFEST_PREFIX) and suffix == ".txt")
+    if model_format is not None and not (manifest and model_format == UNOPENED_MODEL):
         return ObservationKind.MODEL, {"format": model_format}
-    archive = archive_holding_model(path)
-    if archive is not None:
-        return ObservationKind.MODEL, {"format": f"{archive}-archive"}
-    if name in _MANIFEST_NAMES or (name.startswith(_MANIFEST_PREFIX) and suffix == ".txt"):
+    if manifest:
         return ObservationKind.DEPENDENCY_MANIFEST, {}
     if suffix in _DATASET_SUFFIXES:
         return ObservationKind.DATASET, {"format": suffix.lstrip(".")}

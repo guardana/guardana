@@ -2,6 +2,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from guardana.core.formats import FormatError, read_safetensors_header
+from guardana.core.formats._stream import may_be_a_file
 from guardana.core.formats.names import file_suffix
 from guardana.core.report import Evidence, Finding
 from guardana.core.rule import RuleContext, RuleMeta
@@ -24,7 +25,6 @@ from guardana.rules.prompt._injection_markers import OVERRIDE_PHRASE, has_smuggl
 from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
 from guardana.rules.supply_chain._reading import (
     MAX_SCAN_BYTES,
-    may_be_a_file,
     read_model,
     read_text_prefix,
 )

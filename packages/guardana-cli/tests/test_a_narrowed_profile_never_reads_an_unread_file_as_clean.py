@@ -91,7 +91,9 @@ def test_an_agent_instruction_file_cut_at_the_read_bound_is_indeterminate_by_def
 
 
 @needs_unix_modes
-@pytest.mark.parametrize("name", ["weights", "model.dat", "clf.gz", "AGENTS.md"])
+@pytest.mark.parametrize(
+    "name", ["weights", "model.dat", "clf.gz", "AGENTS.md", "net.tf", "export.zip", ".env.bin"]
+)
 def test_a_file_the_scan_cannot_open_is_indeterminate_by_default(tmp_path: Path, name: str) -> None:
     root = tmp_path / "project"
     root.mkdir()
@@ -100,13 +102,56 @@ def test_a_file_the_scan_cannot_open_is_indeterminate_by_default(tmp_path: Path,
     path.write_text("Nothing to report here either.\n", encoding="utf-8")
     path.chmod(0)
     try:
-        closed = runner.invoke(app, ["scan", str(root)]).exit_code
+        closed = runner.invoke(app, ["scan", str(root), "--format", "json"])
     finally:
         path.chmod(0o600)
     (root / name).unlink()
 
-    assert closed == ExitCode.INDETERMINATE
+    assert closed.exit_code == ExitCode.INDETERMINATE
+    (gap,) = json.loads(closed.stdout)["run"]["coverage"]["shortfall"]
+    assert gap["name"].endswith(name)
     assert runner.invoke(app, ["scan", str(root)]).exit_code == ExitCode.OK
+
+
+@needs_unix_modes
+@pytest.mark.parametrize(
+    "rule_ids",
+    [
+        ("guardana.supply_chain.chat_template",),
+        (_KERAS,),
+        (_PICKLES,),
+        ("guardana.supply_chain.malicious_dependency",),
+        ("guardana.supply_chain.hardcoded_secret", _KERAS),
+    ],
+    ids=lambda rule_ids: "+".join(rule_id.rpartition(".")[2] for rule_id in rule_ids),
+)
+@pytest.mark.parametrize("name", ["weights.bin", "weights", "net.weights", ".env.p", "export.zip"])
+def test_a_file_the_scan_cannot_open_is_indeterminate_whichever_rule_runs(
+    tmp_path: Path, name: str, rule_ids: tuple[str, ...]
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    path = root / name
+    if name == "export.zip":
+        with zipfile.ZipFile(path, "w") as archive:
+            write_entry(archive, "notes.txt", "Nothing to report.\n")
+    else:
+        path.write_text("Nothing to report.\n", encoding="utf-8")
+    profile = _profile(tmp_path, *rule_ids)
+    assert _scan(root, profile) == ExitCode.OK
+
+    path.chmod(0)
+    try:
+        closed = runner.invoke(
+            app, ["scan", str(root), "--profile", str(profile), "--format", "json"]
+        )
+    finally:
+        path.chmod(0o600)
+
+    assert closed.exit_code == ExitCode.INDETERMINATE
+    (gap,) = json.loads(closed.stdout)["run"]["coverage"]["shortfall"]
+    assert gap["kind"] == "unexamined_component"
+    assert name in gap["name"] + gap["detail"]
 
 
 @pytest.mark.parametrize(
