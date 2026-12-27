@@ -133,7 +133,7 @@ _PAGE = """<!doctype html>
   #sources { max-height: 300px; overflow-y: auto; }
   details.f { border-bottom: 1px solid var(--line); }
   details.f > summary { list-style: none; cursor: pointer; padding: 7px 4px; display: grid;
-    grid-template-columns: 76px 1fr 34%; gap: 10px; align-items: baseline; }
+    grid-template-columns: 116px 1fr 34%; gap: 10px; align-items: baseline; }
   details.f > summary::-webkit-details-marker { display: none; }
   details.f > summary:hover { background: var(--bg); }
   .fname { font-weight: 500; }
@@ -141,7 +141,7 @@ _PAGE = """<!doctype html>
     font-size: 11px; color: var(--muted); font-weight: 400; }
   .fsrc { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
     color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .det { padding: 2px 10px 14px 86px; font-size: 12px; }
+  .det { padding: 2px 10px 14px 130px; font-size: 12px; }
   .det p { margin: 5px 0; } .det .lbl { color: var(--muted); }
   .det code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
     background: var(--bg); padding: 1px 4px; border-radius: 4px; word-break: break-all; }

@@ -23,6 +23,8 @@ import pytest
 import bump_version
 import release
 
+_REPO = Path(__file__).resolve().parents[2]
+
 _COMMIT = "cafebabe1234"
 
 
@@ -266,6 +268,7 @@ def _cut(  # noqa: PLR0913 — each keyword is one answer the fake world gives
     monkeypatch.setattr(release, "_preflight", lambda branch: calls.append(["<preflight>", branch]))
     monkeypatch.setattr(release, "_gate", lambda: None)
     monkeypatch.setattr(release, "_check_reference_pack", lambda: None)
+    monkeypatch.setattr(release, "_check_availability_markers", lambda: None)
     monkeypatch.setattr(release, "_check_atlas_pin", lambda: None)
     monkeypatch.setattr(release, "_roll_changelog", lambda version, title, dry_run: None)
     monkeypatch.setattr(release, "_await_required_checks", _checks)
@@ -1680,3 +1683,43 @@ def test_a_current_atlas_pin_prints_one_line(
     release._check_atlas_pin()
 
     assert capsys.readouterr().out == "  ATLAS pin current\n"
+
+
+def _tracked(root: Path, name: str, text: str) -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    subprocess.run(["git", "add", name], cwd=root, check=True)  # noqa: S603, S607
+
+
+@pytest.fixture
+def marked_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)  # noqa: S607
+    for name in release._MARKED_PATHS:
+        _tracked(tmp_path, name if "." in name else f"{name}/page.md", "nothing here\n")
+    policy = (_REPO / "docs" / "compatibility.md").read_text(encoding="utf-8")
+    _tracked(tmp_path, "docs/compatibility.md", policy)
+    monkeypatch.setattr(release, "_ROOT", tmp_path)
+    return tmp_path
+
+
+def test_the_policy_may_explain_the_availability_marker(marked_tree: Path) -> None:
+    release._check_availability_markers()
+
+
+@pytest.mark.parametrize("name", ["docs/usage.md", "packages/a/b.py", "schemas/x.json"])
+def test_an_item_still_marked_as_unreleased_stops_the_release(marked_tree: Path, name: str) -> None:
+    _tracked(marked_tree, name, "one\n`Added in Guardana Unreleased`\n")
+
+    with pytest.raises(SystemExit, match=f"{name}:2"):
+        release._check_availability_markers()
+
+
+def test_a_marker_search_that_fails_stops_the_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(release, "_ROOT", tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+
+    with pytest.raises(SystemExit, match="could not search"):
+        release._check_availability_markers()
