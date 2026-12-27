@@ -42,6 +42,9 @@ _LZIP_MAGIC = b"LZIP"
 _LZMA_MAGIC = b"\x5d\x00"
 _LZMA_HEADER_BYTES = 13
 _LZMA_MAX_PROPERTIES = (4 * 5 + 4) * 9 + 8
+_ZLIB_MAGIC = b"\x78"
+_ZLIB_HEADER_MULTIPLE = 31
+"""What the first two bytes of a zlib stream, as one number, are a multiple of."""
 UNSIGNED_CODECS = {"lzma": (".xz", ".lzma"), "zlib": (".z",)}
 """The codecs `unsigned_codec` tells, by the suffixes that name a file after one."""
 
@@ -146,7 +149,7 @@ def _large_dictionary(head: bytes) -> bool:
 
 
 _CODECS = (
-    _Codec("zlib", b"\x78", lambda: _ZlibStream(zlib.MAX_WBITS), _never, _never),
+    _Codec("zlib", _ZLIB_MAGIC, lambda: _ZlibStream(zlib.MAX_WBITS), _never, _never),
     _Codec("gzip", b"\x1f\x8b", lambda: _ZlibStream(16 + zlib.MAX_WBITS), _always, _never),
     _Codec(
         "bz2",
@@ -198,6 +201,15 @@ class Inflated:
 def compressed(head: bytes) -> bool:
     """Whether joblib would decompress a file that starts with `head`."""
     return head.startswith(_LEGACY_MAGIC) or _codec_of(head) is not None
+
+
+def may_decompress(head: bytes) -> bool:
+    """Whether any decoder takes a file that starts with `head`, which joblib would decompress.
+
+    joblib knows a zlib stream by its first byte, an `x`; every decoder also checks the second.
+    """
+    refused = head.startswith(_ZLIB_MAGIC) and int.from_bytes(head[:2]) % _ZLIB_HEADER_MULTIPLE
+    return compressed(head) and not refused
 
 
 def _codec_of(head: bytes) -> _Codec | None:

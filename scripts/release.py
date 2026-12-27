@@ -93,6 +93,19 @@ _sleep = time.sleep
 _monotonic = time.monotonic
 _SURFACE_SECTION_RE = re.compile(r"^### (Changed|Deprecated|Removed)\b", re.MULTILINE)
 _RELEASE_TAG_GLOB = "v[0-9]*.[0-9]*.[0-9]*"
+_UNRELEASED_MARKER = "Guardana Unreleased"
+_MARKER_EXPLAINED = f"Use `Added in {_UNRELEASED_MARKER}` during"
+_MARKED_PATHS = (
+    "README.md",
+    "FEATURES.md",
+    "CHANGELOG.md",
+    "action.yml",
+    "deploy",
+    "docs",
+    "examples",
+    "packages",
+    "schemas",
+)
 _PACK = "examples/reference_pack"
 _PACK_PYPROJECT = _ROOT / _PACK / "pyproject.toml"
 
@@ -257,6 +270,7 @@ def main(argv: list[str]) -> None:
     _check_surface(version)
     _check_pre_1_statement(version)
     _check_reference_pack()
+    _check_availability_markers()
     _check_atlas_pin()
     _gate()
     if not dry_run:
@@ -452,6 +466,27 @@ def _pack_version(pyproject: str, where: str) -> str:
     if match is None:
         _fail(f"could not read the reference pack's version from {where}")
     return match.group("v")
+
+
+def _check_availability_markers() -> None:
+    """Refuse a release while an item still carries the availability marker of development.
+
+    `site/` is built from these files, and the line of the policy that explains the marker
+    is no item.
+    """
+    found = subprocess.run(  # noqa: S603
+        ["git", "grep", "-nF", _UNRELEASED_MARKER, "--", *_MARKED_PATHS],  # noqa: S607
+        cwd=_ROOT,
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if found.returncode not in (0, 1):
+        _fail(f"could not search for `{_UNRELEASED_MARKER}`: {found.stderr.strip()}")
+    held = [line for line in found.stdout.splitlines() if _MARKER_EXPLAINED not in line]
+    if held:
+        places = ", ".join(":".join(line.split(":", 2)[:2]) for line in held)
+        _fail(f"`{_UNRELEASED_MARKER}` is still in {places}; name the version that ships the item")
 
 
 def _check_atlas_pin() -> None:

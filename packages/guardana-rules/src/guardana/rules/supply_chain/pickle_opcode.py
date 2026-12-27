@@ -49,6 +49,7 @@ from guardana.rules.supply_chain._compressed import (
     compressed,
     decompress,
     inflate,
+    may_decompress,
     named_after,
     tar_codec,
     unsigned_codec,
@@ -1356,6 +1357,14 @@ def _bin_verdict(head: bytes, scan: "_OpcodeScan", *, cut: bool) -> bool | None:
     if scan.end is ParseEnd.RAN_OUT and cut:
         return None
     return False
+
+
+def _read_out_of_a_tar_header(scan: "_OpcodeScan") -> bool:
+    """Whether all a stream read from a tar's first byte imports is what its header spells.
+
+    A tar pads a member's name with NULs, which no module or attribute holds.
+    """
+    return all("\0" in ref for ref in dict.fromkeys(scan.refs))
 
 
 def _listed_as_pickle(head: bytes, *, cut: bool) -> bool:
@@ -4106,6 +4115,9 @@ class _FileReport:
     tar_inside: bool = False
     """Whether the file decompresses to a tar, which was read as one."""
 
+    tar_held: bool = False
+    """Whether the tar at the file's first byte held a model, so its header is no pickle's start."""
+
     zip_left: bool = False
     """Whether that tar ends in a zip, which a loader may open the decompressed file as, that no
     member read holds, or in bytes that cannot be decompressed to tell."""
@@ -4583,7 +4595,7 @@ class PickleOpcodeRule(ArtifactRule):
             return
         # A header can be crafted to open as a tar and as a compressed file at once, and only
         # under a name read by its head do the tar's members speak for the latter too.
-        tar = report.tar_listed and (report.head_only or not compressed(report.magic))
+        tar = report.tar_listed and (report.head_only or not may_decompress(report.magic))
         zipped = report.opened and report.magic.startswith((_ZIP_MAGIC, _EMPTY_ZIP_MAGIC))
         done = ((PICKLE, read or tar), (PYTORCH, read or zipped), (ZIP, report.zip_behind))
         formats = [name for name, was_read in done if was_read]
@@ -4758,7 +4770,7 @@ class PickleOpcodeRule(ArtifactRule):
         # named, while `pickle.load` reads the same bytes as one stream: both are read.
         # A tar that held a model is a checkpoint, whose header no loader unpickles, so
         # its stream is read only if its bytes are a pickle.
-        as_tar = self._scan_tar(report)
+        as_tar = report.tar_held = self._scan_tar(report)
         as_stream = self._read_unarchived(report, magic, by_content=by_content or as_tar)
         return bool(as_compressed_tar) or as_tar or as_stream or refused or holds_no_tar
 
@@ -6083,19 +6095,23 @@ class PickleOpcodeRule(ArtifactRule):
         # What xz compresses again is decompressed, not opened as an archive.
         inner = twice and member_data.startswith(_XZ_MAGIC)
         shaped = _opens_as_tar(member_data) if inner else _nested_archive(member_data, kind)
+        nested = None
         if shaped or twice or named:
             read.as_file = True
-            opened = self._scan_nested(
+            nested = self._scan_nested(
                 report, name, held, budget, cut=held_cut, shaped=shaped, twice=twice
             )
-            zipped = opened and member_data.startswith(_ZIP_MAGIC)
+            zipped = nested is not None and member_data.startswith(_ZIP_MAGIC)
             if kind is not _Member.PICKLE or zipped or (array and named):
                 return self._ended_inside(report, budget, name)
         _report_gguf(report, name, member_data)
         scan = _scan_opcodes(member_data, budget, as_pickle=as_pickle, cut=cut, storages=storages)
+        by_content = kind is _Member.SNIFFED or (
+            nested is not None and nested.tar_held and _read_out_of_a_tar_header(scan)
+        )
         if scan.end is not ParseEnd.OVER_BUDGET and (
             (kind is _Member.STORAGE and not _holds_a_pickle(member_data, scan, cut=cut))
-            or (kind is _Member.SNIFFED and _bin_verdict(member_data, scan, cut=cut) is False)
+            or (by_content and _bin_verdict(member_data, scan, cut=cut) is False)
         ):
             return False
         read.as_stream = True
@@ -6140,8 +6156,8 @@ class PickleOpcodeRule(ArtifactRule):
         cut: bool,
         shaped: bool,
         twice: bool = False,
-    ) -> bool:
-        """Read a member that is, or is named as, an archive as a file so named; say if opened.
+    ) -> _FileReport | None:
+        """Read a member that is, or is named as, an archive as a file so named; None unless opened.
 
         One level down only, with the outer archive's budget and bounds: an archive inside
         a nested one, one cut at the member bound, and one named only by a path without a
@@ -6151,10 +6167,10 @@ class PickleOpcodeRule(ArtifactRule):
         """
         if not _member_suffix(name):
             report.unscanned(_nested_unread(report, name))
-            return False
+            return None
         nested = self._open_nested(report, name, data, budget, cut=cut)
         if nested is None:
-            return False
+            return None
         reported = len(report.unread)
         read = self._read_nested(nested)
         promised = twice and _read_as_a_file(_decompressed_name(_extracted_name(name)))
@@ -6166,7 +6182,7 @@ class PickleOpcodeRule(ArtifactRule):
                 report.unscanned(_nested_unread(report, name))
             else:
                 _report_gguf(report, name, data)
-        return nested.opened
+        return nested if nested.opened else None
 
     @staticmethod
     def _open_nested(
