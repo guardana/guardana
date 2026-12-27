@@ -374,6 +374,11 @@ if a profile runs <code>remote_code_config</code> without <code>keras_lambda</co
 <code>config.json</code> of an unzipped Keras model counts, and the run can pass without any
 rule reading the model's layers. The default profile runs <code>keras_lambda</code> and is
 unaffected (<a href="https://github.com/guardana/guardana/issues/545">#545</a>).</p>
+<h3 id="an-earlier-report-can-count-as-the-only-file-in-a-folder">An earlier report can count as the only file in a folder</h3>
+<p>A folder holding only an earlier report passes when <code>guardana scan</code> prints to standard
+output or writes to another path. <code>guardana plan scan</code>, <code>guardana scan --write-baseline</code>
+and <code>guardana baseline create</code> also count any report as a file, so the folder passes
+with these commands too.</p>
 <h3 id="protocol-coverage-is-narrow-on-purpose">Protocol coverage is narrow on purpose</h3>
 <p>MCP is spoken in <code>2026-07-28</code> and <code>2025-11-25</code>; a server answering in an older revision is
 reported as sharing no revision, never graded in one Guardana does not speak. Task ids are
@@ -452,6 +457,40 @@ which no model loader decompresses. A zip member compressed with zstd (method 93
 Python's <code>zipfile</code> decodes from 3.14 on, is reported unread the same way on every Python.
 Decompress such a file with the tool you use and scan
 the result.</p>
+<h3 id="what-goes-unread-in-compressed-files">What goes unread in compressed files</h3>
+<p>More than two compression layers, a compressed GGUF, ONNX, safetensors, Keras or
+<code>saved_model.pb</code> model, or unsupported LZMA settings, lzip or small-window zlib under
+<code>.xz</code>, <code>.lzma</code> or <code>.z</code> give <code>2</code>. Under any other name such LZMA, lzip and zlib data
+counts as data, and the run can pass. Under model, array, archive, <code>.bin</code>, <code>.sav</code>, <code>.p</code>,
+<code>.model</code> or <code>.package</code> names, with or without a compression suffix, the rule looks only
+for a zip past 64 MiB and reports one there, damage there or expansion past the larger
+of 512 MiB and 32 times the size on disk as not scanned. Where readers disagree on a
+later stream, the rule reads what it can and the prefix separately, then reports the
+rest as not scanned, with <code>1</code> for harmful content. A run can pass with unread HDF5
+unless the name indicates a pickle or array, with an unread array, zip or second
+compression layer under a name such as <code>rows.csv.gz</code>, or with a zip behind other bytes
+under <code>model</code>, <code>model.gz</code>, <code>model.dat</code> or <code>model.dat.gz</code> unless both compressed and
+decompressed sizes are at most 64 KiB. Decompress the file and scan the result.</p>
+<h3 id="a-zip-behind-other-bytes-in-an-archive-member">A zip behind other bytes in an archive member</h3>
+<p>For members with no suffix, only a compression suffix such as <code>model.gz</code>, or <code>.h5</code>,
+<code>.hdf5</code>, <code>.hdf</code>, <code>.weights</code> or <code>.tf</code>, and for compressed data in <code>.dat</code> members, the
+rule finds such a zip only if it fits wholly in the first 4,096 bytes after any
+decompression. A larger member can pass. The rule does not search records this way
+inside an archive named as a model (<code>.pt</code>, <code>.npz</code>) because the loader reads them from
+inside it. Scan the unpacked directory.</p>
+<h3 id="a-file-whose-name-fixes-its-format-also-opens-in-another-format">A file whose name fixes its format also opens in another format</h3>
+<p>The rules for <code>.gguf</code>, <code>.safetensors</code>, <code>.onnx</code>, <code>.h5</code>, <code>.hdf5</code>, <code>.keras</code>, every <code>.pb</code>
+file (including <code>saved_model.pb</code> and <code>keras_metadata.pb</code>) and <code>saved_model.pbtxt</code> check
+for other formats that <code>torch</code>, <code>h5py</code> or <code>pickle</code> can open by their bytes. They look
+for a pickle, tar, array, zip or <code>GGUF</code> at the start of the file or in compressed data
+at the start. They decompress up to two layers and count a third as unread. They do not
+report compressed data such as text if they find none of the five formats after
+decompression. They also look for a zip by its end record and HDF5 at the start or after
+a userblock. No built-in rule reads those other formats under these names, so each
+leaves an <code>unexamined_component</code> shortfall naming the file and format (<code>zip</code>, <code>pickle</code>,
+<code>pytorch</code>, <code>keras-hdf5</code> or <code>gguf</code>) and the run is <code>indeterminate</code> (exit <code>2</code>). Scan a
+copy without a suffix so every rule reads it in each format it opens as, or exclude it
+with <code>rules.paths_exclude</code>.</p>
 <h3 id="a-torchpackage-saved-under-another-name-is-not-opened">A <code>torch.package</code> saved under another name is not opened</h3>
 <p><code>PackageImporter</code> opens a package zip under any name. <code>pickle_opcode</code> opens one saved as
 <code>.package</code>, under a name it reads as a model or an archive (<code>model.pt</code>, <code>model.zip</code>), or

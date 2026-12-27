@@ -21,6 +21,7 @@ from guardana.core.report import (
     split_ref,
 )
 from guardana.core.severity import Severity
+from guardana.report._digest import with_digest
 from guardana.report._refusal import (
     recorded_gate,
     refusal_clause,
@@ -242,7 +243,7 @@ class SarifRenderer:
                 }
             ],
         }
-        return json.dumps(doc, indent=2)
+        return json.dumps(with_digest(doc), indent=2)
 
 
 def _notification(error: CheckError) -> dict[str, object]:

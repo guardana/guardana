@@ -91,7 +91,8 @@ def _spy(monkeypatch: pytest.MonkeyPatch, owner: object, name: str) -> list[obje
 
 
 def _zip_spy(monkeypatch: pytest.MonkeyPatch) -> list[object]:
-    return _spy(monkeypatch, zipfile, "ZipFile")
+    """Record every zip opened, by `zipfile.ZipFile` or a subclass of it."""
+    return _spy(monkeypatch, zipfile.ZipFile, "__init__")
 
 
 def _tar_spy(monkeypatch: pytest.MonkeyPatch) -> list[object]:

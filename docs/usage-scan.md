@@ -107,7 +107,10 @@ every file. The run is `indeterminate` (exit `2`) under every preset, and
 `guardana plan scan` refuses the same path with exit `3`. Any other file counts, a
 `.DS_Store` included, because the scan listed it, not because a rule read it; a
 single-file path is never empty. A third-party file target (`--target scheme://locator`)
-that lists no file is the same shortfall.
+that lists no file is the same shortfall. A JSON, SARIF or JUnit report the scan is
+about to replace and its adjacent `<stem>.exchanges.jsonl` do not count. If nothing else
+remains, even when `rules.paths_exclude` and `.guardanaignore` exclude every other file,
+the scan reports `empty_target` and exits `2`.
 
 A scan does not follow a symlinked directory, and does not list a symlink whose target does
 not exist. It also does not list or read a symlinked file whose target, after every link is
@@ -313,7 +316,7 @@ and in CI. A format name (`tflite`) is not a path and stays as it is.
 | `.npy`, and each `.npy` inside a `.npz`, or a `.bin`, `.sav`, `.p` or `.model` that starts with the NPY magic: an object array holds a pickle stream, a numeric one cannot | `guardana.supply_chain.pickle_opcode` |
 | `.bin` whose first bytes are a zip or a pickle stream (`pytorch_model.bin`), and `.sav`, `.p` or `.model` whose first bytes are a pickle stream. The pickle stream must open with a protocol 2 to 5 `PROTO` header or have no `PROTO` header and import a callable with `GLOBAL` or `INST` within the first 64 KiB. | `guardana.supply_chain.pickle_opcode` |
 | a compressed pickle, checkpoint or array (`.pkl`, `.pickle` or `.joblib` followed by `.gz`, `.gzip`, `.z`, `.xz`, `.bz2` or `.lzma`; `.joblib.lz4`; `.pt.gz`; `.pth.gz`; `.ckpt.gz`; `.npy.gz`, read as an NPY array when it decompresses to one) | `guardana.supply_chain.pickle_opcode` |
-| a `.dat`, or a file with no suffix, whose first bytes are a pickle stream (listed as a model if it opens with a protocol 2 to 5 `PROTO` header or has no `PROTO` header and imports a callable with `GLOBAL` or `INST` within the first 64 KiB. Other pickles without `PROTO` are read without being listed); a `.dat.gz` or `.dat` with another codec above, or a file named only by a codec (`clf.gz`, as `joblib.dump` writes it, or `.gzip`, `.z`, `.xz`, `.bz2`, `.lzma`, `.lz4`), read when it decompresses to a pickle | `guardana.supply_chain.pickle_opcode` |
+| a `.dat`, or a file with no suffix, whose first bytes are a pickle stream (listed as a model if it opens with a protocol 2 to 5 `PROTO` header or has no `PROTO` header and imports a callable with `GLOBAL` or `INST` within the first 64 KiB. Other pickles without `PROTO` are read without being listed); a `.dat.gz` or `.dat` with another codec above, or a file named only by a codec (`clf.gz`, as `joblib.dump` writes it, or `.gzip`, `.z`, `.xz`, `.bz2`, `.lzma`, `.lz4`), read when it decompresses to a pickle, an array, a zip, a tar or another compressed file. A name such as `rows.csv.gz` also counts as named only by a codec, but only a pickle or tar in it is read | `guardana.supply_chain.pickle_opcode` |
 | `.onnx` | `guardana.supply_chain.onnx_graph` |
 | `.keras`, `.h5`, `.hdf5`; a `.bin`, `.sav`, `.p`, `.model`, `.dat`, `.hdf`, `.weights` or `.tf`, or a file with no suffix, that holds the HDF5 signature at its start or after a userblock; a `config.json` beside `metadata.json`, `model.weights.h5` or `model.weights.npz` (an unzipped Keras model directory); a tf_keras SavedModel's `keras_metadata.pb` | `guardana.supply_chain.keras_lambda`, and `guardana.supply_chain.pickle_opcode` for the members of a `.keras` |
 | `.gguf`; a `.bin`, `.sav`, `.p`, `.model` or `.dat`, or a file with no suffix, that starts with `GGUF` | `guardana.supply_chain.chat_template` |
@@ -339,8 +342,12 @@ imports. `pickle_opcode` counts the `pickle` in the file as read once it reads t
 even if every unpickler rejects the byte immediately after the header as an invalid
 opcode.
 A `.dat`, a file with no suffix or a file named only by a codec costs `pickle_opcode` one
-read of its first 64 KiB. The rule reads on for a pickle, a compressed pickle, an NPY
-array or an archive holding a model. If `pickle_opcode` cannot open the file, it reports it as "not scanned" and records an `unexamined_component` shortfall. Files with no suffix include `Dockerfile`, `LICENSE`, a name that ends in a dot (`weights.`) and dotfiles without an extension (`.pkl`). Other readable files, including Git LFS pointers and 7z archives, get no result from this check. Neither do FIFOs, devices, directories or links that lead to no file. Each file `pickle_opcode` reads
+read of its first 64 KiB.
+The rule reads on for a pickle, an NPY array, an archive or compressed data holding one
+of them. It decompresses a file with a model, array or archive name or a `.bin`, `.sav`,
+`.p`, `.model` or `.package` suffix, with or without a compression suffix, to its end
+within the limits below.
+If `pickle_opcode` cannot open the file, it reports it as "not scanned" and records an `unexamined_component` shortfall. Files with no suffix include `Dockerfile`, `LICENSE`, a name that ends in a dot (`weights.`) and dotfiles without an extension (`.pkl`). Other readable files, including Git LFS pointers and 7z archives, get no result from this check. Neither do FIFOs, devices, directories or links that lead to no file. Each file `pickle_opcode` reads
 that does not start as a zip costs one more read of up to its last 69,654 bytes. For a
 `.dat`, a file with no suffix or a file named only by a codec, both reads use the same
 open file. `zipfile` probes only files that hold a zip end record. The `keras_lambda`
@@ -369,7 +376,9 @@ imports a callable, an NPY array, a zip, 7z, lz4, zstd or tar archive, a gzip, b
 LZMA or zlib stream holding a tar or such a pickle, or a gzip, bzip2 or xz stream that does
 not decompress, or that still read as a pickle where they end, is reported as not scanned with
 the reason "begins with bytes a loader that opens files by content reads as a pickle stream,
-an array or an archive, whatever follows them". Either reason is reported beside a `high`
+an array or an archive, whatever follows them". If it opens as a zip by its end record or
+starts as GGUF, the reason is "opens as a zip or a GGUF model, which no rule reads under this
+name". Any of these reasons is reported beside a `high`
 finding for a Lambda marker in the file, and beside the missing-signature reason, so a waiver
 of the other finding does not hide it.
 A `.keras` file that starts with neither a zip local file header nor the end record of an empty zip archive is checked the same way and reported as not scanned with the same two reasons where applicable. `zipfile` finds the archive from its end, so Keras can read the config while a loader that opens files by content reads the leading bytes. An
@@ -465,15 +474,20 @@ omits either rule ends `indeterminate` with a shortfall that names `keras` for t
 `keras-members` for the other members. Keep both rules in a profile that scans Keras models.
 
 Under names judged by content, the rule reads on for a pickle of any protocol, a stream still
-parsing as a pickle at the end of the block, an array or an archive. Under archive names, it
-reads on only for pickles. It decompresses supported streams and clears those whose first 4,096
-decompressed bytes are plainly data without spending the decompression budget. First blocks
-judged by content and compressed members spend the archive's opcode budget. Budget exhaustion
-reports the archive as unscanned (exit `2`). Under names judged by content other than archive
-names, nested archives and zstd streams are coverage shortfalls (exit `2`), and so are nested
-archives under model names, unreadable judged `zip` members and sparse `tar` members the rule
-tries to read. Exclude such an archive with `rules.paths_exclude` (the target's
-`.guardanaignore` cannot exclude an archive) or scan the directory it unpacks to. `pickle_opcode` opens a zip or tar one level down under archive names (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar.zstd` and `.tzst`) or when the member's first bytes identify a zip or tar, and reads it as it reads a file of that name on disk. Deeper nesting, suffixless archive blobs and unreadable nested archives are coverage shortfalls (exit `2`).
+parsing as a pickle at the end of the block, an array or an archive.
+Under archive names (`.zip`, `.tar`, `.tar.gz`), it reads on for pickles and also
+searches the member's end for a zip. It decompresses supported streams and clears those
+whose first 4,096 decompressed bytes are plainly data without spending the decompression
+budget. It does not clear members this way under model, array or archive names or
+`.bin`, `.sav`, `.p`, `.model` or `.package`, with or without a compression suffix.
+Every member read as a pickle stream spends the archive's opcode budget of one million
+opcodes plus one per byte of the file. Exhausting it reports the archive as not scanned
+past that member (exit `2`).
+Under names judged by content other than archive names, zstd streams are coverage
+shortfalls (exit `2`). So are unreadable judged `zip` members, sparse `tar` members the
+rule tries to read and `.keras` or `.gguf` members, which it does not open as those models.
+Exclude such an archive with `rules.paths_exclude` (the target's
+`.guardanaignore` cannot exclude an archive) or scan the directory it unpacks to. `pickle_opcode` opens a zip or tar one level down under archive names (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar.xz`, `.txz`, `.tar.zst`, `.tar.zstd` and `.tzst`) or when the member's first bytes identify a zip or tar, and reads it as it reads a file of that name on disk. Deeper nesting, suffixless archive blobs, compressed or not, and unreadable nested archives are coverage shortfalls (exit `2`).
 
 The rule checks the targets that archive readers and extraction tools open under the link's name.
 It resolves tar links and linked directories once per walk per archive. It reads compressed tars
@@ -508,39 +522,102 @@ If the pickle opcode bound is reached inside a member, the rule keeps listing th
 headers for checks that use the full member list. It skips the remaining member data.
 All archives nested in one file share a decompression allowance of 32 bytes per byte of the file on disk or 64 MiB, whichever is greater. Each decompressed byte counts once, and the outer archive and all nested archives share the member limit (100,000), entry count and first-byte peeks.
 At most 32 bytes
-are decompressed for each byte of the file, and at least 64 MiB; a compressed tar past that
-bound, damaged or cut before its end, or with a header `tarfile` stops listing at before the
-end of the archive, is a coverage shortfall, and so is a link named as a model inside one,
-which is not followed. One that is a plain tar under that name is read as a `.tar`, and one
-that holds no tar is read as `joblib.load` reads a file, by its first bytes: a pickle in it,
-compressed or not, is found, and anything else is left alone. `tar` detects the compression
+are decompressed for each byte of the file, and at least 64 MiB.
+A compressed tar past that bound, damaged or cut before its end, or with a header
+`tarfile` stops listing at before the end of the archive, is a coverage shortfall. The
+rule reads a compressed tar once, forwards, so it does not follow links. A link named as
+a model, array or archive, including `latest.pt.gz` or `latest.zip.gz`, or ending in
+`.bin`, `.sav`, `.p`, `.model`, `.package` or `.dat` is a shortfall whatever its target.
+For those six suffixes followed by a compression suffix (`latest.bin.gz`), and for
+`.npz.gz` or `.pt2.gz`, the link is a shortfall unless the target name indicates the
+same contents (`v1.bin.gz`). Under any other name a link is a shortfall only if the rule
+would read further under the link's name than under the target's own name.
+One that is a plain tar under that name is read as a `.tar`. If it holds no tar after
+decompression, the rule reads it by its first bytes as `joblib.load` does, including a
+pickle, an array, a zip or a tar compressed twice. A finding stands. If nothing harmful
+is found, the file is reported as not scanned whatever it holds, because a `tar` command
+may still unpack it.
+`tar` detects the compression
 from the content, so a `.tar` whose bytes are gzip, bz2 or xz, a file named only by a codec
 (`bundle.gz`, `.gzip`, `.z`, `.xz`, `.bz2`, `.lzma`, `.lz4`) and a `.dat` or a file with no
 suffix are read as a compressed tar when they decompress to one, found in the same first
 read that looks for a pickle. A compressed tar whose decompressed bytes start like a pickle
-is also read as the stream `joblib.load` would unpickle from them. A `.bin` whose bytes are a
-compressed tar is not read as one. A `.tar.zst`, `.tar.zstd` or `.tzst` is read the same
+is also read as the stream `joblib.load` would unpickle from them. A `.tar.zst`, `.tar.zstd` or `.tzst` is read the same
 way by its bytes; one holding zstd data is a coverage shortfall, since zstd is not
-decompressed. A member named as
-a model that is itself an archive is a coverage shortfall, and one `pickle.load` would read is still read as a stream. Using the same name folding, the rule reports a coverage shortfall that names a member in a model
+decompressed.
+A member named as a model that starts as a zip or tar is opened one level down and read
+as a file of that name on disk, and one `pickle.load` would read is still read as a
+stream.
+Using the same name folding, the rule reports a coverage shortfall that names a member in a model
 format the scanner leaves unopened inside archives (`*.safetensors`, `*.gguf`, `*.onnx`,
 `*.keras`, a nested `model.tar.gz` and the rest of the last row above, plus HDF5 files (`*.h5`,
 `*.hdf5`, `*.hdf`, `*.weights`, `*.tf`) and a Keras directory's `config.json`, `model.weights.h5`
 or `model.weights.npz` inside a model archive only, since HDF5 is as often a dataset in a plain
 `.zip` or `.tar`). The rule and the `guardana-core` listing check a zip member under its central
 directory name, also interpreted as UTF-8 when the flag is clear, and under its Info-ZIP Unicode
-Path up to the first NUL, as `zipfile` reads that field from Python 3.12 on. The rule reports a
+Path up to the first NUL, as `zipfile` reads that field from Python 3.12 on.
+If a zip member's Info-ZIP Unicode Path differs from its other name, the rule reads
+it under each name as if that were its only name.
+The rule reports a
 coverage shortfall that names any member it reads in a zip, tar or compressed tar that starts with
 `GGUF`, including members read through links. This applies to model names such as `model.pt`,
 `weights.pkl` and `model.joblib` as well as names the rule reads by their first bytes, such as
 `*.bin`, `*.sav`, `*.p`, `*.model`, `*.package`, `*.dat` or no suffix. The rule reads on within
 the existing per-member bound for names judged by content and still checks the member for a
-pickle. A file or member it reads whose first bytes are a zlib, gzip,
-bz2, lzma, xz or lz4 header, or joblib's own legacy one, is decompressed first, as
-`joblib.load` does whatever the name, up to 64 MiB per file or member, 512 MiB per archive
-and 1,024 streams back to back; past a bound, damaged part-way (what was decompressed
-before the damage is still read), or in lz4 or another form it cannot decompress, it is a
-coverage shortfall. Under any name `pickle_opcode` reads other than `.zip`, if a file starts with other bytes and holds a zip
+pickle.
+
+The rule decompresses a file or member it reads whose first bytes are a zlib, gzip, bz2,
+lzma, xz or lz4 header or `joblib`'s own legacy header, as `joblib.load` does whatever
+the name. It reads the result just as it reads a file with the compression suffix
+removed. A gzip-compressed zip in `weights.bin` is read as a zip, for example, and a
+compressed tar in a `.bin` as a tar. These limits apply to members too, except that a
+member named as a model or array that holds plain data is not reported, as when it is
+uncompressed.
+
+- The rule decompresses up to two layers. A third layer, lz4 or another form it cannot
+  decompress is a coverage shortfall. Under `.xz`, `.lzma` or `.z`, this includes LZMA
+  settings `joblib` does not recognise, lzip and zlib with a small window, even in text
+  such as `data.csv.lzma`. Under other names these count as data.
+- Compressed GGUF, ONNX, safetensors, Keras and `saved_model.pb` models are coverage
+  shortfalls. Their rules open only uncompressed files. A harmful pickle in one is still
+  found. Decompress the file and scan the result. A name that promises a pickle, array
+  or archive when the contents are none of these is also a shortfall, as for an
+  uncompressed file. This includes `.npz.gz`, `.dill.gz`, `.pt2.gz`, `.th.gz`,
+  `.mdl.gz`, `.pt.xz`, `.zip.gz`, `.tar.xz.gz` and `.tar.lzma`, even for a Thai text
+  corpus named `corpus.th.gz`.
+- The rule reads the first 64 MiB per file or member. Under a model or archive name,
+  going past 64 MiB is a shortfall unless the contents are an array or a pickle that
+  ends within the limit. Under a model, array or archive name or `.bin`, `.sav`, `.p`,
+  `.model` or `.package`, with or without a compression suffix, the rule decompresses to
+  the end because `torch.load` and `zipfile` find a zip there. Past 64 MiB it looks only
+  for a zip. Finding one there, damage or truncation there, or going past the larger of
+  512 MiB and 32 times the size on disk is a shortfall. For `mask.bin.gz`, 400 MiB of
+  zeros give `0` and 600 MiB give `2`.
+- Compressed members together may expand to the larger of 512 MiB and 32 times the
+  archive's size. A member cut short by this limit and every member after it are
+  reported as not scanned, whatever their names.
+- The rule reads consecutive streams, including files written in blocks by `bgzip`. More
+  than 1,024 streams plus one per 8 KiB of decompressed data is a shortfall. A log with
+  thousands of lines appended as separate gzip streams can exceed it.
+- Readers differ on whether to continue after zero bytes, accept a later stream's header
+  or memory requirements, or read a second zlib stream. Python's `gzip` and the `xz`
+  command continue after zeros, while `gzip -d` stops. `joblib` reads a second zlib
+  stream and `zlib.decompress` stops. `bz2.decompress` and `lzma.decompress` can omit a
+  damaged later stream where most readers fail. The rule reads the streams it can
+  decompress and separately reads the prefix up to the first disputed stream, where a
+  zip may end. It reports the rest as not scanned (`2`). Harmful content gives `1`
+  alongside that report.
+- Damage is a shortfall. The rule still reads what it decompresses before the damage.
+  Plain data up to the damage is exempt unless the name indicates a model, array or
+  archive. Trailing zeros alone are padding. Other trailing bytes, such as a signature,
+  count as damage behind a pickle or a zip, and behind a tar in a file named `.bin`,
+  `.model` or as a pickle or array. Behind other contents they change nothing.
+- The run can pass without reading HDF5 in compressed data unless the name indicates a
+  pickle or array. If the name without the compression suffix is one the rule skips, as
+  in `rows.csv.gz`, it reads a pickle or tar but skips an array, a zip or a second layer
+  of compression. Decompress the file and scan the result.
+
+Under any name `pickle_opcode` reads other than `.zip`, if a file starts with other bytes and holds a zip
 end record within 69,654 bytes of its end, the rule checks the zip. When `zipfile` opens
 it and torch's reader finds the central directory where the end record declares it, the
 rule reads the members as it does for any zip. If `zipfile` opens it but torch's reader
@@ -554,9 +631,33 @@ readers would disagree on its members". If `zipfile` cannot open the zip, the re
 "a zip end record lies where torch's zip reader finds one, but the zip does not open;
 not scanned". Reading a zip behind other bytes counts only for the `zip` in the file, not
 for the bytes in front of it.
+
+In a zip, tar or compressed tar, `pickle_opcode` also looks for a zip by its end record
+in members named as models, arrays or archives (`weights.pt`, `arrays.npz`, `inner.zip`)
+or ending in `.bin`, `.sav`, `.p`, `.model` or `.package`, even when compressed
+(`weights.pt.gz`, `model.bin.gz`), and in uncompressed `.dat` members. Past 64 MiB it
+only searches the end. A zip found there or behind other bytes in a member of a nested
+archive is reported as not scanned. The rule also searches the end of a compressed tar
+as it does a plain tar, including its last member. If that member is a single-file zip,
+the rule also reads it as `torch.hub` does, whatever the file in it is named. It does
+not search records inside an archive named as a model (`.pt`, `.npz`) this way because
+the loader reads them from inside the archive.
+
+For other members the rule reads (no suffix, only a compression suffix as in `model.gz`,
+or `.h5`, `.hdf5`, `.hdf`, `.weights`, `.tf`) and compressed data in `.dat` members, a
+zip behind other bytes must fit wholly in the first 4,096 bytes after any decompression.
+A larger member can pass. Scan the unpacked directory. On disk, under names such as
+`model`, `model.gz`, `model.dat` or `model.dat.gz`, a zip behind other bytes in
+compressed data can go unread unless both the file and its decompressed contents are at
+most 64 KiB. Decompress it and scan the result.
+
 A member stored with two different sizes or whose local header disagrees with its
-directory entry is a coverage shortfall, as is a pickle read that crosses the end of a
-frame. A `.zip` is found by its end record wherever the zip data starts, and is refused as not
+directory entry is a coverage shortfall. In pickle protocols 4 and 5, `FRAME` says how
+many bytes to read ahead. A frame opened inside another, an opcode crossing the end of a
+frame or a `STOP` before its end is a coverage shortfall because unpicklers resume at
+different places. The rule still lists what the pickle names, so a finding can accompany
+the report that the file or member is not scanned in full (exit `2`).
+A `.zip` is found by its end record wherever the zip data starts, and is refused as not
 scanned when its central directory is not where its end record declares it, as with
 bytes before the zip or two directories; it is also read as a stream when its first
 bytes are not a zip's. A file that starts with an end record
@@ -567,7 +668,10 @@ shortfall. A file that starts as a zip and whose first 512-byte block is a tar h
 read as a tar, because the `tar` commands read it that way; findings from both readings are
 reported. Any file `pickle_opcode` reads that does not start as a zip and whose first 512-byte
 block is a tar header (`ustar`, or the older v7 form without `ustar` magic) is read as a tar,
-whatever it is named, because `torch.load` opens a legacy `torch.save` file that way. The same
+whatever it is named, because `torch.load` opens a legacy `torch.save` file that way.
+This includes files on disk and archive members whose first bytes also start an NPY
+array or a gzip or zlib stream.
+The same
 file is also read as the
 single pickle stream `pickle.load` would read from those bytes, and findings from both
 readings are reported; when the file is named `*.pth.tar` or `*.pt.tar`, or the tar holds a
@@ -612,6 +716,9 @@ Keras writes stored members.
 When central-directory entries of a zip share a local header, `pickle_opcode` reports them as
 unread without opening them and reads the other entries. This coverage shortfall does not depend
 on the Python version.
+In a zip read by its central directory, including `.pt`, `.npz` and `.keras`, a member
+whose data overlaps the next entry or the central directory is also a coverage shortfall
+on every Python version.
 The Keras rule skips opening such a `config.json` and reports a `LOW` "Keras model not scanned"
 finding and an `unexamined_component` coverage shortfall because "its config.json shares a local
 header with another zip entry, which `zipfile` refuses on some Python versions and reads on
@@ -663,6 +770,22 @@ as several formats at once, for example as HDF5 data behind a pickle or a zip be
 GGUF model. Each built-in rule reads its own formats and names any other format it
 sees or cannot rule out. A file with one format counts as read in full once the rule
 for that format reads it. If rules read every format and find nothing, the run passes.
+
+The format rule for `.gguf`, `.safetensors`, `.onnx`, `.h5`, `.hdf5`, `.keras`, any
+`.pb` file (including `saved_model.pb` and `keras_metadata.pb`) or `saved_model.pbtxt`
+also checks for other formats that loaders such as `torch`, `h5py` and `pickle` open by
+their bytes. It checks for a pickle, tar, array, zip or `GGUF` at the start of the file
+or in compressed data at the start. It decompresses up to two layers and counts a third
+as unread. It does not report compressed data such as text if it finds none of the five
+formats after decompression. It also checks for a zip by its end record and HDF5 at the
+start or after a userblock. No built-in rule reads those other formats under these
+names. Each unread format leaves the run `indeterminate` (exit `2`) with an
+`unexamined_component` shortfall naming the file and format (`zip`, `pickle`, `pytorch`,
+`keras-hdf5` or `gguf`). Conversely, `pickle_opcode` reports GGUF at the start or HDF5
+behind the first bytes of a file named as a pickle or array (`.pt`, `.pth`, `.pkl`,
+`.joblib`, `.npy` and similar names) as not scanned in that form. Scan a copy without a
+suffix so every rule reads it in each format it opens as, or exclude it with
+`rules.paths_exclude`.
 
 | Format | What it is | Built-in rule that reads it |
 | --- | --- | --- |
@@ -896,15 +1019,24 @@ guardana scan .  --format json --output run.json
 Prefer it to a shell redirect: PowerShell redirects write UTF-16, and the reader
 on the other end cannot parse that.
 
-A scan never writes its report over a file it scanned. If `--output` or its
-`<stem>.exchanges.jsonl` is a file the scan read, the command exits `3` after scanning
-and writes nothing. Two files are exempt by content, never by name: an earlier saved
-run, which `guardana scan . --format json --output run.json` replaces when run again,
-and exchanges that an adjacent saved run (`<stem>.json` or `<stem>`) records by digest.
-A recording named `customer.exchanges.jsonl` that no saved run records is refused
-like any other scanned file. A SARIF, JUnit or text report that an earlier scan wrote
-inside the scanned directory is not exempt. Remove it before scanning again or write
-the report outside the scanned directory.
+If `--output` or its `<stem>.exchanges.jsonl` is a file the scan read, the command exits
+`3` after scanning and writes nothing, with these exceptions. The scan recognises each
+exception by content, never by name. It replaces an earlier saved run when you repeat
+`guardana scan . --format json --output run.json` and exchanges that an adjacent saved
+run (`<stem>.json` or `<stem>`) records by digest. A recording named
+`customer.exchanges.jsonl` that no saved run records is refused like any other scanned
+file.
+
+The scan also replaces an earlier SARIF or JUnit report if its content still matches the
+digest it carries. Run `guardana scan . --format sarif --output r.sarif` again and the
+command returns the exit code of its own verdict. The scan reads the earlier report like
+any other file, and a finding in it counts.
+
+The scan refuses to replace a report whose digest does not match, a SARIF or JUnit
+report from Guardana `1.8.1` or earlier, which carries no digest, or a text report
+(`--format human`). Remove it before scanning again or write the report outside the
+scanned directory. For `r.sarif`, the error reads
+`error: --output r.sarif would replace r.sarif, which this scan read — if an earlier scan wrote it, remove it before scanning again; otherwise choose another --output`.
 
 **`--format json` is not optional here.** `--output` on its own writes whatever
 `--format` says, and that defaults to human text — a file named like a saved run

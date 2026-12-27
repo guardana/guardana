@@ -28,7 +28,9 @@ from guardana.core.testing import build_onnx
 from guardana.rules._base import ArtifactRule
 from guardana.rules.prompt._injection_markers import has_smuggled_char
 from guardana.rules.supply_chain import _samples
+from guardana.rules.supply_chain._forms import ONNX
 from guardana.rules.supply_chain._leads import lead_verdict, unread_component, unscanned_verdict
+from guardana.rules.supply_chain._other_formats import mark_read, other_formats
 from guardana.rules.supply_chain._reading import read_model
 
 _RULE_ID = "guardana.supply_chain.onnx_graph"
@@ -123,7 +125,7 @@ class OnnxGraphRule(ArtifactRule):
             return
         for path in target.iter_files((".onnx",)):
             yield from self._scan(path, ctx)
-            ctx.examined(path)
+            mark_read(ctx, path, ONNX, other_formats(path, ONNX))
 
     def _scan(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
         try:

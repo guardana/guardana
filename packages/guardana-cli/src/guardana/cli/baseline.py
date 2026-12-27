@@ -29,6 +29,7 @@ from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._sidecar import kept_by_a_run, same_file
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode, code_for
+from guardana.core.formats._stream import read_regular
 from guardana.core.gate import GateOutcome, open_questions, refused_by
 from guardana.core.profile import Policy, Profile, ProfileError
 from guardana.core.redaction import EvidenceRedactor
@@ -48,11 +49,12 @@ from guardana.core.report.baseline import (
     read_baseline,
     windows_fingerprint,
 )
-from guardana.core.report.load import ReportLoadError, load_report
+from guardana.core.report.load import MAX_REPORT_BYTES, ReportLoadError, load_report
 from guardana.core.runner import Runner
 from guardana.core.target import ArtifactTarget, TargetKind
 from guardana.core.target.scope import IGNORE_FILE, FileScope
 from guardana.core.verify import exchanges_path
+from guardana.report._digest import is_unchanged_report
 
 baseline_app = typer.Typer(
     help="Create, check and refresh the findings a project has accepted.",
@@ -167,16 +169,17 @@ def refuse_a_report_over_a_scanned_file(
 ) -> None:
     """Exit `3` when the report or its sidecar would replace a file the scan read.
 
-    An earlier saved run is the exception: `guardana scan . --output run.json` run again
+    An earlier report is the exception: `guardana scan . --output run.json` run again
     replaces the run it wrote before, and the exchanges a run beside it records, which the
-    scan also lists. Whether a file is such a run is read from its content, never its name.
-    A report in any other format is a scanned file like the rest, so the message says what
-    to do when the refused file is the report an earlier scan left there.
+    scan also lists. Whether a file is such a report is read from its content, never its
+    name; a SARIF or JUnit report has to match the digest it carries, so that nothing added
+    to it since is lost. A text report carries none, so it is a scanned file like the rest,
+    and the message says what to do when an earlier scan left it there.
     """
     if written is None or scope is None:
         return
     for target, earlier in (
-        (written, _reads_as_a_saved_run),
+        (written, _reads_as_a_report),
         (exchanges_path(written), kept_by_a_run),
     ):
         if not is_file(target):
@@ -197,13 +200,21 @@ def refuse_a_report_over_a_scanned_file(
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
-def _reads_as_a_saved_run(path: Path) -> bool:
-    """Whether `path` holds a run Guardana saved."""
+def _reads_as_a_report(path: Path) -> bool:
+    """Whether `path` holds a saved run, or a SARIF or JUnit report nobody changed since."""
     try:
         load_report(path)
     except (OSError, ReportLoadError):
-        return False
+        return _holds_an_unchanged_report(path)
     return True
+
+
+def _holds_an_unchanged_report(path: Path) -> bool:
+    try:
+        data = read_regular(path, MAX_REPORT_BYTES)
+    except OSError:
+        return False
+    return len(data) <= MAX_REPORT_BYTES and is_unchanged_report(data)
 
 
 def refuse_an_incomplete_baseline(result: ScanResult, policy: Policy, destination: Path) -> None:

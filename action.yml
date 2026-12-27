@@ -96,8 +96,8 @@ runs:
             [ -n "$arg" ] && scan_args+=("$arg")
           done <<< "$parsed"
         fi
-        # `--output`, not a shell redirection: the CLI refuses a destination it reads
-        # or cannot create, where a redirection empties the file before the scan.
+        # Use --output so the scan can check the destination before writing.
+        # Shell redirection would empty the file before the scan.
         started="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/guardana-scan-started.$$"
         : > "$started"
         sleep 1

@@ -326,17 +326,16 @@ def test_a_separator_inside_a_member_name_cannot_pass_for_a_level(tmp_path: Path
     assert critical.evidence.detail.endswith("release.zip::inner.zip \\u25b8 evil.pkl")
 
 
-def test_an_archive_a_codec_no_tar_command_decodes_hides_is_unread_not_clean(
-    tmp_path: Path,
-) -> None:
-    """joblib decompresses zlib by its first bytes; no reading opens the tar it holds."""
+def test_an_archive_a_codec_no_tar_command_decodes_hides_is_read(tmp_path: Path) -> None:
+    """joblib decompresses zlib by its first bytes, whatever the member is named."""
     hidden = zlib.compress(_tar({"evil.pkl": _SYSTEM}))
     (tmp_path / "release.zip").write_bytes(_zip({"weights.dat": hidden}))
 
     findings, _ctx = _scan(tmp_path)
 
-    assert _unscanned(findings) == ["zip member is a nested archive (weights.dat); not scanned"]
-    assert _gate(tmp_path) is GateOutcome.INDETERMINATE
+    [critical] = _criticals(findings)
+    assert critical.evidence.detail.endswith(f"release.zip::weights.dat{_NESTED}evil.pkl")
+    assert _unscanned(findings) == []
 
 
 def test_the_member_bound_counts_the_members_read_at_both_levels(
@@ -638,6 +637,17 @@ def test_an_archive_known_by_its_name_alone_is_read_one_level_down(
     ]
 
 
+@pytest.mark.parametrize("member", ["inner.zip", ".zip"])
+def test_a_text_in_a_nested_zip_that_names_no_model_is_left_alone(
+    tmp_path: Path, member: str
+) -> None:
+    (tmp_path / "bundle.zip").write_bytes(_zip({member: _zip({"run.txt": b"cos\nsystem\n)R."})}))
+
+    findings, _ctx = _scan(tmp_path)
+
+    assert findings == []
+
+
 @pytest.mark.parametrize("bomb", _BOMBS)
 def test_a_nested_bomb_stops_at_the_outer_files_allowance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bomb: str
@@ -707,3 +717,90 @@ def test_opcodes_one_level_down_stop_at_the_outer_archives_bound(
     assert walked[0] <= bound
     assert [s for s in _unscanned(findings) if "inner.zip" in s and str(bound) in s], findings
     assert _criticals(findings) == []
+
+
+_GGUF = b"GGUF\x03" + bytes(83)
+_BEHIND_A_CODEC = ["model.zip.gz", "model.tar.lz4", "model.tar.lzma", "model.txz.gz", "a.zip.zst"]
+
+
+@pytest.mark.parametrize("name", ["inner.zip", "inner.tar.gz", "model.gz", *_BEHIND_A_CODEC])
+@pytest.mark.parametrize("outer", list(_OUTERS))
+def test_a_gguf_model_named_as_an_archive_is_named_unread(
+    tmp_path: Path, outer: str, name: str
+) -> None:
+    file_name, build = _OUTERS[outer]
+    (tmp_path / file_name).write_bytes(build({name: _GGUF}))
+
+    findings, _ = _scan(tmp_path)
+
+    assert len(_unscanned(findings)) == 1
+    assert name in _unscanned(findings)[0]
+
+
+@pytest.mark.parametrize("outer", list(_OUTERS))
+def test_a_nested_tar_whose_first_name_spells_the_letters_of_gguf_stays_quiet(
+    tmp_path: Path, outer: str
+) -> None:
+    file_name, build = _OUTERS[outer]
+    (tmp_path / file_name).write_bytes(build({"inner.tar": _tar({"GGUF-notes.txt": b"hi\n"})}))
+
+    findings, ctx = _scan(tmp_path)
+
+    assert (findings, list(ctx.shortfalls())) == ([], [])
+
+
+def test_a_gguf_model_that_is_a_tar_too_is_named_unread_in_an_archive(tmp_path: Path) -> None:
+    block = bytearray(_tar({"GGUF-notes.txt": b"hi\n"}))
+    block[4:8] = (3).to_bytes(4, "little")
+    block[148:156] = b" " * 8
+    block[148:156] = b"%06o\0 " % sum(block[:512])
+    (tmp_path / "release.zip").write_bytes(_zip({"model.bin": bytes(block)}))
+
+    findings, _ = _scan(tmp_path)
+
+    assert _unscanned(findings) == [
+        "zip member is a GGUF model, a format this scanner does not open inside an archive "
+        "(model.bin); not scanned"
+    ]
+
+
+@pytest.mark.parametrize("pack", [bytes, gzip.compress], ids=["as it is", "compressed"])
+@pytest.mark.parametrize("name", _BEHIND_A_CODEC)
+@pytest.mark.parametrize("shape", list(_SHAPES))
+def test_a_pickle_two_levels_down_under_a_compressed_archive_s_name_is_found(
+    tmp_path: Path, shape: str, name: str, pack: Callable[[bytes], bytes]
+) -> None:
+    """No archive is opened that deep, but the name does not make one of a pickle."""
+    path, member = _nest(tmp_path, shape, {name: pack(_SYSTEM)})
+
+    findings, _ = _scan(tmp_path)
+
+    assert [f.evidence.detail for f in _criticals(findings)] == [
+        f"os.system in {path.name}::{member}{_NESTED}{name}"
+    ]
+
+
+@pytest.mark.parametrize("name", _BEHIND_A_CODEC)
+@pytest.mark.parametrize("shape", list(_SHAPES))
+def test_text_two_levels_down_under_a_compressed_archive_s_name_stays_quiet(
+    tmp_path: Path, shape: str, name: str
+) -> None:
+    _nest(tmp_path, shape, {name: b"a,b\n1,2\n" * 9})
+
+    findings, ctx = _scan(tmp_path)
+
+    assert (findings, list(ctx.shortfalls())) == ([], [])
+
+
+@pytest.mark.parametrize("pack", [bytes, gzip.compress], ids=["as it is", "compressed"])
+@pytest.mark.parametrize("name", [*_BEHIND_A_CODEC, "inner.gz"])
+def test_an_archive_two_levels_down_is_unread_whatever_codec_its_name_ends_in(
+    tmp_path: Path, name: str, pack: Callable[[bytes], bytes]
+) -> None:
+    _path, member = _nest(tmp_path, "zip-in-zip", {name: pack(_zip({"model.pkl": _SYSTEM}))})
+
+    findings, _ = _scan(tmp_path)
+
+    assert _unscanned(findings) == [
+        f"zip member {member}{_NESTED}zip member is a nested archive ({name}); not scanned"
+    ]

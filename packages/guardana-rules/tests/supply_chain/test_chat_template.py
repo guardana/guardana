@@ -16,7 +16,7 @@ from guardana.core.rule import RuleContext
 from guardana.core.severity import Severity
 from guardana.core.target import ArtifactTarget, EndpointTarget
 from guardana.core.testing import RefusingTransport, build_gguf
-from guardana.rules.supply_chain import _reading, _zip, chat_template
+from guardana.rules.supply_chain import _other_formats, _reading, _zip, chat_template
 from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES
 from guardana.rules.supply_chain.chat_template import ChatTemplateRule
 from guardana.rules.supply_chain.model_format import ModelFormatRule
@@ -571,7 +571,7 @@ def test_a_gguf_whose_other_formats_cannot_be_looked_for_leaves_each_of_them_unr
     def fail(handle: IO[bytes]) -> bool:
         raise OSError("read failed")
 
-    monkeypatch.setattr(chat_template, "opens_by_its_end", fail)
+    monkeypatch.setattr(_other_formats, "opens_by_its_end", fail)
     (tmp_path / "model.bin").write_bytes(build_gguf({_KEY: "{{ messages }}"}))
     ctx = RuleContext()
 
@@ -579,7 +579,7 @@ def test_a_gguf_whose_other_formats_cannot_be_looked_for_leaves_each_of_them_unr
     assert {form for _, form in ctx.unread_formats()} == {"pickle", "keras-hdf5", "zip"}
 
 
-def test_only_a_gguf_judged_by_content_is_checked_for_other_forms(
+def test_each_gguf_read_is_checked_for_other_forms_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     heads: list[int] = []
@@ -599,15 +599,15 @@ def test_only_a_gguf_judged_by_content_is_checked_for_other_forms(
         ends.append(real_end(handle))
         return ends[-1]
 
-    monkeypatch.setattr(chat_template, "loader_reads", counting_reads)
-    monkeypatch.setattr(chat_template, "find_hdf5_signature", counting_probe)
-    monkeypatch.setattr(chat_template, "opens_by_its_end", counting_end)
+    monkeypatch.setattr(_other_formats, "loader_reads", counting_reads)
+    monkeypatch.setattr(_other_formats, "find_hdf5_signature", counting_probe)
+    monkeypatch.setattr(_other_formats, "opens_by_its_end", counting_end)
     gguf = build_gguf({_KEY: "{{ messages }}"}) + bytes(2 * HEAD_MAX_BYTES)
     (tmp_path / "model.bin").write_bytes(gguf)
     (tmp_path / "model.gguf").write_bytes(gguf)
     (tmp_path / "firmware.bin").write_bytes(b"\x7fELF" + bytes(4096))
 
     assert _run(tmp_path) == []
-    assert heads == [HEAD_MAX_BYTES]
-    assert probes == [None]
-    assert ends == [False]
+    assert heads == [HEAD_MAX_BYTES] * 2
+    assert probes == [None] * 2
+    assert ends == [False] * 2

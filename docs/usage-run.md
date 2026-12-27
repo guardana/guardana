@@ -15,7 +15,11 @@ guardana run inspect run.json
 ```
 
 A saved run is read only from a regular file of at most 256 MiB. A FIFO, a device or a larger
-file is refused with exit `3` before any of it is parsed.
+file is refused with exit `3` before any of it is parsed. A run with a field of the wrong type
+is also refused with exit `3`. Reading a number in `run.coverage.shortfall` as an empty list
+would make a coverage gap look like no gap. Counts, measurements and labels that a plugin or a
+caller of the Python API supplied in another type read as unknown. Descriptions of another
+type are kept as text.
 
 ```text
 run 0191d4c2-8f1a-7c3e-9b21-6f0a2d8e4c11

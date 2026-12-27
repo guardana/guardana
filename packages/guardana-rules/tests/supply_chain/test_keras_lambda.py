@@ -17,7 +17,7 @@ from guardana.core.formats.content import HEAD_MAX_BYTES
 from guardana.core.report import ShortfallKind
 from guardana.core.rule import RuleContext
 from guardana.core.target import ArtifactTarget
-from guardana.rules.supply_chain import _reading, keras_lambda
+from guardana.rules.supply_chain import _other_formats, _reading, keras_lambda
 from guardana.rules.supply_chain._reading import MAX_SCAN_BYTES
 from guardana.rules.supply_chain.keras_lambda import KerasLambdaRule
 from guardana.rules.supply_chain.model_format import ModelFormatRule
@@ -191,6 +191,10 @@ def test_a_pickle_in_the_userblock_is_not_cleared(tmp_path: Path, name: str, hea
 
 
 _PROTO0_PICKLE = b"cos\nsystem\n(S'echo x'\ntR."
+_PAST_A_FRAME = (
+    b"\x95" + struct.pack("<Q", 3) + b"NX\x05" + struct.pack("<I", 1) + b"a0" + _PROTO0_PICKLE
+)
+"""A frame that ends inside a string's length, which some unpicklers read from behind it."""
 _HEADS_LOADERS_READ = [
     pytest.param(_PROTO0_PICKLE, id="protocol 0 without PROTO"),
     pytest.param(b"(S'echo x'\nios\nsystem\n.", id="protocol 0 INST"),
@@ -204,6 +208,8 @@ _HEADS_LOADERS_READ = [
     pytest.param(gzip.compress(_PROTO0_PICKLE), id="a gzip pickle"),
     pytest.param(b"\x93NUMPY\x01\x00", id="an NPY array"),
     pytest.param(b"PK\x03\x04", id="a zip"),
+    pytest.param(_PAST_A_FRAME, id="a pickle that reads on past a frame"),
+    pytest.param(b"N." + _PROTO0_PICKLE, id="a pickle behind a harmless one"),
 ]
 
 
@@ -231,6 +237,8 @@ def test_a_userblock_a_loader_reads_by_content_is_not_cleared(
     [
         pytest.param(b"# written by a lab script\nrun = 42\n", id="a text note"),
         pytest.param(b"created by lab\nversion 2\n", id="text a GLOBAL opcode starts"),
+        pytest.param(b"(c) 2026 Lab\nAll rights reserved\n", id="text a MARK opcode starts"),
+        pytest.param(b"identifier 7\nrun two\n", id="text an INST opcode starts"),
         pytest.param(b"I1\n.", id="a pickle that imports nothing"),
         pytest.param(b"(" * 400, id="marks that end at the signature"),
     ],
@@ -252,6 +260,7 @@ def test_a_userblock_no_loader_runs_is_clean(tmp_path: Path, head: bytes) -> Non
             keras_lambda._LOADER_HEAD,
             id="STACK_GLOBAL without PROTO",
         ),
+        pytest.param(_PAST_A_FRAME, keras_lambda._LOADER_HEAD, id="past a frame"),
     ],
 )
 @pytest.mark.parametrize("name", ["model.weights", "model.tf", "model.hdf", "model.WEIGHTS"])
@@ -293,7 +302,7 @@ def test_the_head_judged_is_bounded_whatever_the_file_size(
         judged.append(len(head))
         return real(head, cut=cut)
 
-    monkeypatch.setattr(keras_lambda, "loader_reads", counting)
+    monkeypatch.setattr(_other_formats, "loader_reads", counting)
     big = b"(" * (4 * HEAD_MAX_BYTES)
     (tmp_path / "model.h5").write_bytes(_behind_a_userblock(big, len(big)))
     (tmp_path / "model.weights").write_bytes(big)
@@ -304,11 +313,15 @@ def test_the_head_judged_is_bounded_whatever_the_file_size(
     assert max(judged) <= HEAD_MAX_BYTES
 
 
+@pytest.mark.parametrize("packed", [False, True], ids=["plain", "gzip"])
 def test_a_userblock_still_a_pickle_where_the_judged_bytes_end_is_not_cleared(
-    tmp_path: Path,
+    tmp_path: Path, packed: bool
 ) -> None:
     size = 2 * HEAD_MAX_BYTES
-    (tmp_path / "model.h5").write_bytes(_behind_a_userblock(b"(" * size, size))
+    marks = b"(" * size
+    (tmp_path / "model.h5").write_bytes(
+        _behind_a_userblock(gzip.compress(marks + _PROTO0_PICKLE) if packed else marks, size)
+    )
 
     assert _findings(tmp_path) == [
         ("LOW", f"Keras model not scanned for Lambda layers: {keras_lambda._LOADER_HEAD}")
@@ -485,6 +498,8 @@ _LAMBDA_CONFIG = {"class_name": "Sequential", "config": {"layers": [{"class_name
     [
         pytest.param(_PROTO_PICKLE, keras_lambda._PICKLE_HEAD, id="protocol 2"),
         pytest.param(_PROTO0_PICKLE, keras_lambda._LOADER_HEAD, id="protocol 0"),
+        pytest.param(_PAST_A_FRAME, keras_lambda._LOADER_HEAD, id="past a frame"),
+        pytest.param(b"cmy-mod\nrun\n)R.", keras_lambda._LOADER_HEAD, id="an odd module name"),
     ],
 )
 def test_a_keras_archive_behind_a_pickle_is_reported_unread(
@@ -1526,6 +1541,17 @@ def test_an_unreadable_tf_keras_metadata_is_not_scanned(tmp_path: Path) -> None:
     os.mkfifo(model / "keras_metadata.pb")
     assert [severity for severity, _ in _findings(tmp_path)] == ["LOW"]
     assert _unread(tmp_path) == [str(model / "keras_metadata.pb")]
+
+
+def test_a_tf_keras_metadata_past_the_bound_is_read_only_in_part(tmp_path: Path) -> None:
+    metadata = tmp_path / "keras_metadata.pb"
+    metadata.write_bytes(bytes(keras_lambda._MAX_CONFIG_BYTES + 1))
+
+    findings = _findings(tmp_path)
+
+    assert [severity for severity, _ in findings] == ["LOW"]
+    assert findings[0][1].endswith(keras_lambda._PARTLY_READ)
+    assert _unread(tmp_path) == [str(metadata)]
 
 
 def test_another_protobuf_is_not_read_for_keras_layers(tmp_path: Path) -> None:

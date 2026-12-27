@@ -233,8 +233,9 @@ exit code, standard output and written reports unchanged.
 
 Guardana reads subdirectories at any depth, whatever their names. Every `.yaml` or
 `.yml` entry found in a directory must be a readable UTF-8 regular file or a link
-to one, even if the file is outside the directory. Guardana reports each invalid
-entry and each subdirectory it cannot list, then exits `3`. It refuses named pipes
+to one, even if the file is outside the directory. Each invalid entry and each
+subdirectory Guardana cannot list is a separate contract problem. Guardana reports
+each one, and each command exits or warns as described above. It refuses named pipes
 without waiting. A file you name directly can be a pipe, as in
 `--contract <(generate-contract)`.
 
@@ -243,11 +244,12 @@ extension, it ignores links to files and accepts links to directories it already
 reads through any configured contract path. For example, `latest -> v3` is allowed
 when Guardana reads `v3` in the same directory.
 
-A link to a directory no contract path reads causes exit `3`. If the linked directory
-holds contracts, also name it as a contract path, as in `--contract contracts
---contract shared`. If it holds no contracts or contains the contracts directory
-itself, as with `up -> ..`, remove the link. A link whose target is missing, loops
-back to itself or cannot be inspected also causes exit `3`.
+A link to a directory that no contract path reads is also a contract problem as
+described above. If the linked directory holds contracts, also name it as a contract
+path, as in `--contract contracts --contract shared`. If it holds no contracts or
+contains the contracts directory itself, as with `up -> ..`, remove the link. A link
+whose target is missing, loops back to itself or cannot be inspected is also a
+contract problem as described above.
 
 ## Versioning
 

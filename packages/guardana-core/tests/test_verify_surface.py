@@ -64,8 +64,9 @@ def test_scan_run_and_grade_take_the_documented_keywords() -> None:
     run = inspect.signature(verify.Verifier.run).parameters
     grade = inspect.signature(verify.Verifier.grade).parameters
 
-    assert list(scan) == ["self", "path", "relative_to", "baseline", "source", "deployment"]
-    assert list(run) == ["self", "target", "relative_to", "baseline", "source", "deployment"]
+    recorded = ["relative_to", "baseline", "source", "deployment", "replaces"]
+    assert list(scan) == ["self", "path", *recorded]
+    assert list(run) == ["self", "target", *recorded]
     assert list(grade) == ["self", "path", "source", "deployment"]
 
 

@@ -295,8 +295,8 @@ verification.save(Path(&quot;run.json&quot;))  # the document `--format json --o
 </table></div>
 <p>Budgets, failure bars, redaction and trials come from the profile, as on the command line; a <code>Budgets</code> built in code refuses a counted ceiling below <code>1</code> with <code>ValueError</code> and a non-whole number with <code>TypeError</code>.</p>
 <h2 id="run-a-target">Run a target</h2>
-<pre><code class="language-python">verification = verifier.scan(path, relative_to=None, baseline=None, source=None, deployment=None)
-verification = verifier.run(target, relative_to=None, baseline=None, source=None, deployment=None)
+<pre><code class="language-python">verification = verifier.scan(path, relative_to=None, baseline=None, source=None, deployment=None, replaces=None)
+verification = verifier.run(target, relative_to=None, baseline=None, source=None, deployment=None, replaces=None)
 verification = verifier.grade(path, source=None, deployment=None)
 </code></pre>
 <ul>
@@ -306,6 +306,7 @@ verification = verifier.grade(path, source=None, deployment=None)
 <li>With <code>privacy.keep_exchanges: true</code> in the profile, <code>run</code> keeps the chat exchanges of an <code>EndpointTarget</code>'s plain pass in <code>verification.exchanges</code> and records their digest in <code>manifest.exchanges</code>; <code>save(path)</code> writes them to <code>exchanges_path(path)</code>. This includes subclasses of <code>EndpointTarget</code> and a <code>SeededTarget</code> through the endpoint it wraps. <code>grade</code>'s <code>RecordedTarget</code> keeps no exchanges and is not refused. Any other endpoint-kind target is refused with <code>UnsupportedTargetError</code> before anything is sent.</li>
 <li><code>relative_to</code> rewrites file paths in findings, observations and the file listing relative to that directory, as the CLI does against its working directory. If omitted, paths stay where they are, with relative paths spelled with <code>/</code> on every platform. <code>scan</code> also rewrites the target's own reference; <code>run</code> never does, because a third-party target owns its locator.</li>
 <li><code>baseline</code> is a <code>Baseline</code> from <code>guardana.core.report.baseline.read_baseline(path)</code>; its findings are waived after redaction and before the gate.</li>
+<li><code>replaces=None</code> on <code>Verifier.scan</code> and <code>Verifier.run</code> (<code>Added in Guardana 1.9.0</code>) takes the path of the file the caller will overwrite with this run's report. Each path the target lists is resolved from the working directory to identify that file. Rules read it like any other file, but a target that holds nothing else gets the <code>empty_target</code> shortfall.</li>
 <li><code>source</code> (<code>RunSource</code>) and <code>deployment</code> (<code>DeploymentRef</code>) describe where the run came from and which deployment it verifies. Left out, the run is recorded as local and the deployment as undeclared; the engine reads neither from the environment.</li>
 </ul>
 <h3 id="protocol-targets">Protocol targets</h3>

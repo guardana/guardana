@@ -148,6 +148,13 @@ and `src/a#b.py` becomes `src/a%23b.py`. A ref that starts with a URI scheme, su
 endpoint's `url#model`, is written as-is. In a trace finding, the first `#` starts a fragment,
 so `source#trace/span` keeps the alert on the trace file.
 
+Every Guardana SARIF log carries `guardanaContentDigest/v1` (`Added in Guardana 1.9.0`) in
+its top-level `properties`, with the value `sha256:` followed by 64 hexadecimal digits, and
+remains valid SARIF 2.1.0. The digest covers the values in the rest of the log, so changes to
+white space or key order leave it valid and `scan` can replace the report when the digest
+matches. The digest is not a signature, as anyone who can write the file can compute it, so it
+cannot identify the writer.
+
 ## What JUnit keeps
 
 | In the run | JUnit testcase |
@@ -164,6 +171,11 @@ so `source#trace/span` keeps the alert on the trace file.
 A rule that ran and found nothing has no testcase. The suite's `tests` attribute counts the
 rules that ran plus the coverage-gap skips, not the testcase elements. JUnit carries no
 severity, taxonomy reference, verdict confidence or `evidence.detail`.
+
+Every Guardana JUnit report carries the `guardanaContentDigest/v1` digest described under
+"What SARIF keeps" (`Added in Guardana 1.9.0`) in an XML comment on the last line. It covers
+the text before that line and stays valid across changes to line endings, with the same use by
+`scan` and the same limits as the SARIF digest.
 
 ## What the collector keeps
 

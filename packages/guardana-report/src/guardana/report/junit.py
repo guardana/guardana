@@ -7,6 +7,7 @@ from guardana.core.manifest import RunManifest
 from guardana.core.manifest.records import SuiteOutcome, SuiteSummary
 from guardana.core.report import Finding, ScanResult, SkippedRule
 from guardana.core.suite import describe
+from guardana.report._digest import with_digest_comment
 from guardana.report._refusal import (
     recorded_gate,
     refusal_clause,
@@ -99,7 +100,7 @@ class JUnitRenderer:
         cases.extend(errors)
         body = "\n".join(cases)
         skipped = len(unverified) + len(result.waived) + len(gaps)
-        return (
+        return with_digest_comment(
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<testsuite name={_attr(self._suite)} tests="{result.rules_run_count + len(gaps)}" '
             f'failures="{len(findings) + failed}" skipped="{skipped}" '
@@ -262,7 +263,7 @@ def unfinished_document(case: str, message: str, detail: str) -> str:
     run is red in the test view rather than absent from it, which a reporter shows as
     nothing to complain about.
     """
-    return (
+    return with_digest_comment(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<testsuite name="guardana" tests="1" failures="0" skipped="0" errors="1">\n'
         f"{_error_case(case, 'guardana.run', message, detail)}\n</testsuite>"

@@ -141,6 +141,18 @@ def test_genuine_npz_weights_are_clean(tmp_path: Path, array: bytes, method: int
     assert _unread(ctx) == []
 
 
+@pytest.mark.parametrize("name", ["model.npz", "weights.npz", "a/model.weights.npz"])
+def test_an_npz_keras_does_not_load_as_its_weights_is_read_as_a_nested_archive(
+    tmp_path: Path, name: str
+) -> None:
+    """`np.load` reads the arrays of such a file, and other loaders the pickle beside them."""
+    arrays = {"__root__.npy": _npy("<f4", bytes(4)), "data.pkl": _SYSTEM_V2}
+
+    findings, _ctx = _scan(tmp_path, _keras({name: _zip(arrays)}))
+
+    assert _critical_details(findings) == [f"os.system in model.keras::{name} ▸ data.pkl"]
+
+
 def test_a_torch_pickle_beside_the_config_is_critical(tmp_path: Path) -> None:
     content = _keras({"archive/data.pkl": _SYSTEM_V2, "archive/version": b"3\n"})
 
@@ -236,6 +248,21 @@ def test_npz_members_inflating_past_the_total_bound_stop_the_read(
         "model.weights.npz/big.npy and the members after it not scanned" in gap
         for gap in _unread(ctx)
     ), _unread(ctx)
+
+
+@pytest.mark.parametrize(("ratio", "read"), [(1, 0), (32, 1)])
+def test_what_npz_members_may_inflate_to_grows_with_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ratio: int, read: int
+) -> None:
+    monkeypatch.setattr(pickle_opcode, "_MAX_PICKLE_BYTES", 50_000)
+    monkeypatch.setattr(pickle_opcode, "_COMPRESSED_TAR_MAX_RATIO", ratio)
+    repeated = bytes(value for index in range(5_000) for value in index.to_bytes(2, "big")) * 10
+    arrays = {"big.npy": _npy("<f4", repeated), "late.npy": _npy("|O", _SYSTEM)}
+
+    findings, ctx = _scan(tmp_path, _keras(_npz_weights(arrays, zipfile.ZIP_DEFLATED)))
+
+    assert len(_critical_details(findings)) == read
+    assert len(_unread(ctx)) == 1 - read
 
 
 def _npz_with_foreign_methods(after: dict[str, bytes]) -> bytes:

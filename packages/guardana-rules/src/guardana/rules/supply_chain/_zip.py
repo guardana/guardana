@@ -22,9 +22,9 @@ import zipfile
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import IO, Protocol
+from typing import IO, Literal, Protocol
 
-from guardana.core.formats.zip_end import holds_end_record
+from guardana.core.formats.zip_end import FURTHEST_END_RECORD
 
 ARCHIVE_MAX_ENTRIES = 100_000
 """Entries one archive may list, read or not.
@@ -63,6 +63,7 @@ _END64 = struct.Struct("<4sQ2H2L4Q")
 _END64_SIGNATURE = b"PK\x06\x06"
 _CENTRAL_RECORD = struct.Struct("<4s24x3H12x")
 _CENTRAL_SIGNATURE = b"PK\x01\x02"
+_SIGNATURE_BYTES = 4
 _MAX_COMMENT = 0xFFFF
 _UNSET16 = 0xFFFF
 _UNSET32 = 0xFFFFFFFF
@@ -199,26 +200,118 @@ def zipfile_loaded_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
 
 
 def opens_by_its_end(handle: IO[bytes]) -> bool:
-    """Whether a loader that finds a zip by its end record, as torch does, may open the file.
+    """Whether a central directory lies where a reader of the last end record looks for one.
 
-    That is an end record where torch looks for one in a zip `zipfile` cannot open, one whose
-    central directory torch finds where it is declared, or one whose `zipfile` view holds
-    members a loader unpickles. A listing past the bounds counts, as nothing here reads it.
+    Weights spell the four bytes of an end record by chance in one large file of some tens of
+    thousands, and no reader opens such a file: miniz looks for the directory at the offset the
+    record declares, `zipfile` right before the record.
     """
-    if not holds_end_record(handle):
+    size = handle.seek(0, os.SEEK_END)
+    window_start = max(size - FURTHEST_END_RECORD, 0)
+    window = _read_at(handle, window_start, size - window_start)
+    found = window.rfind(_END_SIGNATURE, 0, len(window) - _END.size + len(_END_SIGNATURE))
+    if found < 0:
         return False
-    try:
-        if not zipfile.is_zipfile(handle):
-            return True
-        refusal = listing_refusal(
-            handle, max_entries=ARCHIVE_MAX_ENTRIES, max_directory_bytes=ZIP_DIRECTORY_MAX_BYTES
-        )
-        if refusal is not None or torch_finds_directory(handle):
-            return True
-        with zipfile.ZipFile(handle) as archive:
-            return bool(zipfile_loaded_members(archive))
-    except (OSError, *ZIP_ERRORS):
+    end, at = _END.unpack_from(window, found), window_start + found
+    if at >= _LOCATOR.size and _starts_with(handle, at - _LOCATOR.size, _LOCATOR_SIGNATURE):
         return True
+    return any(
+        start >= 0 and _starts_with(handle, start, _CENTRAL_SIGNATURE)
+        for start in (end[_OFFSET], at - end[_SIZE])
+    )
+
+
+class ZipEnd:
+    """The zip end record of a file read forward, and what lies where it leads.
+
+    `zipfile` counts back from the record, so in a tar that ends in a zip it opens that member.
+    A reader that counts from the first byte, as torch's does, is led elsewhere in the tar.
+    """
+
+    def __init__(self, last: bytes, start: int, found: int) -> None:
+        """Take the `last` bytes of the file, from `start` on, with the record `found` in them."""
+        record = _END.unpack_from(last, found)
+        self._at = start + found
+        self._read_from: int | None = None
+        self.member: bytes | None = None
+        """The bytes read as a zip of their own that `zipfile` finds when it counts back."""
+        leads = [
+            (record[_OFFSET], _CENTRAL_SIGNATURE, False),
+            (self._at - record[_SIZE], _CENTRAL_SIGNATURE, True),
+        ]
+        locator = found - _LOCATOR.size
+        if locator >= 0 and last.startswith(_LOCATOR_SIGNATURE, locator):
+            leads.append((_LOCATOR.unpack_from(last, locator)[2], _END64_SIGNATURE, False))
+            wide = locator - _END64.size
+            if wide >= 0 and last.startswith(_END64_SIGNATURE, wide):
+                size = _END64.unpack_from(last, wide)[_SIZE64]
+                leads.append((start + wide - size, _CENTRAL_SIGNATURE, True))
+        self._leads = tuple(lead for lead in leads if 0 <= lead[0] < self._at)
+        """Each place a reader looks, the signature it wants there, and whether it counts back."""
+        self._seen = dict.fromkeys((place for place, _, _ in self._leads), b"")
+        self.look(start, last)
+
+    def look(self, start: int, piece: bytes) -> None:
+        """See what `piece` of the file, which starts at `start`, holds where the record leads."""
+        for place, seen in self._seen.items():
+            at = place + len(seen) - start
+            if len(seen) < _SIGNATURE_BYTES and 0 <= at < len(piece):
+                self._seen[place] = seen + piece[at : at + _SIGNATURE_BYTES - len(seen)]
+
+    def read_apart(self, start: int, size: int, data: bytes) -> None:
+        """Note that the file's `size` bytes from `start` on were read as a zip of their own.
+
+        `data` is as many of them as were read; all of them are kept when the record is theirs.
+        """
+        if start <= self._at < start + size:
+            self._read_from = start
+            self.member = data if len(data) == size else None
+
+    def opens(self) -> bool:
+        """Whether a reader may find a zip that was not read apart; a place not seen may hold it."""
+        return any(
+            signature.startswith(self._seen[place])
+            for place, signature, back in self._leads
+            if not (back and self._read_from is not None and self._read_from <= place)
+        )
+
+
+class LastBytes:
+    """The last bytes of a file read forward, all of it that zip readers search for its end."""
+
+    def __init__(self) -> None:
+        """Start before the first byte."""
+        self.size = 0
+        self._held = bytearray()
+
+    def take(self, start: int, piece: bytes) -> None:
+        """Take `piece`, which starts at `start`, where the one before it ended."""
+        self.size = start + len(piece)
+        self._held += piece
+        if len(self._held) > 2 * FURTHEST_END_RECORD:
+            del self._held[:-FURTHEST_END_RECORD]
+
+    def zip_end(self) -> ZipEnd | None:
+        """Return the end record a zip reader finds when the file ends here, or None."""
+        last = bytes(self._held[-FURTHEST_END_RECORD:])
+        if len(last) < _END.size:
+            return None
+        found = last.rfind(_END_SIGNATURE, 0, len(last) - _END.size + len(_END_SIGNATURE))
+        return None if found < 0 else ZipEnd(last, self.size - len(last), found)
+
+
+def _starts_with(handle: IO[bytes], offset: int, signature: bytes) -> bool:
+    return _read_at(handle, offset, len(signature)) == signature
+
+
+def is_zip(handle: IO[bytes]) -> bool:
+    """Whether `zipfile` finds a zip in what is open on `handle`, wherever its data starts."""
+    try:
+        return zipfile.is_zipfile(handle)
+    except ValueError:
+        # A record leads before the first byte: a file refuses that seek with an OSError, which
+        # `zipfile` expects, and bytes in memory with this.
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,9 +484,49 @@ def _local_header(handle: IO[bytes], info: zipfile.ZipInfo) -> _LocalHeader | No
 
 
 def data_start(handle: IO[bytes], info: zipfile.ZipInfo) -> int | None:
-    """Return where a member's data begins, past its local header; None when there is none."""
-    local = _local_header(handle, info)
-    return None if local is None else local.data_start
+    """Return where a member's data begins, past its local header; None when there is none.
+
+    Only the header's fixed part is read: the name and extra fields after it may be 128 KiB long.
+    """
+    header = _read_at(handle, info.header_offset, _LOCAL.size)
+    if len(header) < _LOCAL.size or not header.startswith(_LOCAL_SIGNATURE):
+        return None
+    name_and_extra: tuple[int, int] = _LOCAL.unpack(header)[-2:]
+    return info.header_offset + _LOCAL.size + sum(name_and_extra)
+
+
+class BoundedZipFile(zipfile.ZipFile):
+    """A zip whose members end where the next entry starts, whichever Python reads it.
+
+    `zipfile` checks this only from 3.11.8 and 3.12.2 on, and not past an entry that starts
+    behind the directory. Entries that share a local header are refused as well, since releases
+    differ on which of them they open.
+    """
+
+    def __init__(self, handle: IO[bytes]) -> None:
+        """Read the directory of the archive open on `handle`, and where each entry has to end."""
+        super().__init__(handle)
+        self._handle = handle
+        self._ends: dict[int, int] = {}
+        end = self.start_dir
+        for start in sorted((info.header_offset for info in self.infolist()), reverse=True):
+            self._ends[start] = end
+            end = min(end, start)
+
+    def open(
+        self,
+        name: str | zipfile.ZipInfo,
+        mode: Literal["r", "w"] = "r",
+        pwd: bytes | None = None,
+        *,
+        force_zip64: bool = False,
+    ) -> IO[bytes]:
+        """Open a member; raise `BadZipFile` for one whose data runs into what follows it."""
+        info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
+        start = data_start(self._handle, info)
+        if start is not None and start + info.compress_size > self._ends[info.header_offset]:
+            raise zipfile.BadZipFile(f"member {info.orig_filename!r} runs into the next entry")
+        return super().open(info, mode, pwd, force_zip64=force_zip64)
 
 
 def member_disagreement(handle: IO[bytes], info: zipfile.ZipInfo) -> str | None:
@@ -459,6 +592,28 @@ def decoded_disagreement(handle: IO[bytes], info: zipfile.ZipInfo) -> str | None
         return _decoded_ending(handle, info, local.data_start, budget)
     except _OverBudgetError:
         return "has a stream that decodes to more bytes than its directory entry declares"
+
+
+def member_end(handle: IO[bytes], info: zipfile.ZipInfo) -> tuple[str | None, bytes]:
+    """Return the last bytes of the file a member is extracted as, where a zip end record lies.
+
+    With them, how the member's stream decodes otherwise than its entry declares, or None; see
+    `decoded_disagreement`. A stored member is read at its end alone, while a deflated one, the
+    only other method read here, is decoded up to it.
+    """
+    start = data_start(handle, info)
+    if start is None:
+        return "has no local header where its directory entry points", b""
+    if info.compress_type == zipfile.ZIP_STORED:
+        size = min(info.file_size, FURTHEST_END_RECORD)
+        return None, _read_at(handle, start + info.file_size - size, size)
+    decoded = _Decoded(end=b"")
+    budget = _WalkBudget(inflated=info.file_size, signatures=0)
+    try:
+        ending = _deflate_end_disagreement(handle, info, start, budget, decoded)
+    except _OverBudgetError:
+        ending = "has a stream that decodes to more bytes than its directory entry declares"
+    return ending, decoded.end or b""
 
 
 def _attributes_agree(local: _LocalHeader, info: zipfile.ZipInfo) -> bool:
@@ -649,7 +804,7 @@ def _decoded_ending(
     """Return how a deflate, bzip2 or LZMA member's stream differs from its entry, decoded."""
     size = info.compress_size
     if info.compress_type == zipfile.ZIP_DEFLATED:
-        return _deflate_end_disagreement(handle, info, start, budget)
+        return _deflate_end_disagreement(handle, info, start, budget, _Decoded())
     if info.compress_type == zipfile.ZIP_BZIP2:
         span = range(start, start + size)
         ending = _stream_ending(bz2.BZ2Decompressor(), handle, info, span, budget)
@@ -705,12 +860,16 @@ class _Decoded:
 
     size: int = 0
     crc: int = 0
+    end: bytes | None = None
+    """The last bytes, as many as a zip reader looks for an end record in; None when not kept."""
 
     def add(self, data: bytes, budget: _WalkBudget) -> None:
         """Count `data`, spending its length from `budget`."""
         budget.inflate(len(data))
         self.size += len(data)
         self.crc = zlib.crc32(data, self.crc)
+        if self.end is not None:
+            self.end = (self.end + data)[-FURTHEST_END_RECORD:]
 
     def disagreement(self, info: zipfile.ZipInfo) -> str | None:
         """Return how the decoded data differs from what the directory entry declares."""
@@ -722,11 +881,17 @@ class _Decoded:
 
 
 def _deflate_end_disagreement(
-    handle: IO[bytes], info: zipfile.ZipInfo, start: int, budget: _WalkBudget
+    handle: IO[bytes],
+    info: zipfile.ZipInfo,
+    start: int,
+    budget: _WalkBudget,
+    decoded: _Decoded,
 ) -> str | None:
-    """Return how a deflate stream, where a streaming reader ends it, differs from its entry."""
+    """Return how a deflate stream, where a streaming reader ends it, differs from its entry.
+
+    What it decodes to is counted in `decoded`.
+    """
     inflater = zlib.decompressobj(-zlib.MAX_WBITS)
-    decoded = _Decoded()
     handle.seek(start)
     remaining = info.compress_size
     try:

@@ -47,9 +47,10 @@ measured, its judge's error could not be corrected, ungraded trials leave its pa
 rate on both sides of its bar, a corrected rate clears the bar while the raw rate and
 the corrected lower limit do not, or the suite raised before it concluded — or **coverage
 no run can do without was not there**: a scanned path held no file other than
-`.guardanaignore` files (`empty_target`), or a rule attempted cases and graded none of
-them, or fewer than `fail_on.min_graded_share` (`ungraded_cases`). If indeterminate and
-clean shared a code, a broken setup would read as a green build.
+`.guardanaignore` files, the JSON, SARIF or JUnit report the scan was about to replace
+or its `<stem>.exchanges.jsonl` (`empty_target`), or a rule attempted cases and graded
+none of them, or fewer than `fail_on.min_graded_share` (`ungraded_cases`). If
+indeterminate and clean shared a code, a broken setup would read as a green build.
 
 The second of those is worth stating on its own, because it is the one that looks
 like a completed run. An endpoint answering every request with an empty message — a
@@ -181,9 +182,13 @@ guard's `adapter`; `recipe run` refuses the same profile files inside its
 `output.directory`; `analyze-trace` also exits `3` when `--write-trace` is `--output`, its
 sidecar path or such a file, a file in a `--rules` or `--contract` directory included.
 For `probe`, `--output` also refuses an existing file named by an argument of the stdio `--mcp` command, with exit `3` before anything is written or the server started.
-After scanning and before writing, `scan` exits `3` when `--output` or its sidecar path is
-a file it scanned, other than an earlier saved run and the exchanges a saved run beside it
-records by digest. `run migrate` exits `3` when the sidecar path of `--output`
+After scanning and before writing, `scan` exits `3` when `--output` or its sidecar path
+is a file it scanned, except for an earlier saved run, exchanges a saved run beside them
+records by digest, or a SARIF or JUnit report whose content matches the digest it
+carries. Text reports (`--format human`), reports with a mismatched digest, SARIF or
+JUnit reports without a digest from Guardana `1.8.1` or earlier, and a directory named
+by `--output` all give exit `3`.
+`run migrate` exits `3` when the sidecar path of `--output`
 is its input; writing over the input itself is migrating in place. It also exits `3`
 when `--output` is the input's own sidecar or the destination cannot be written; the
 destination is then left as it was. `scan --write-baseline` and

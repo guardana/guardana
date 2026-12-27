@@ -8410,6 +8410,12 @@
               "has_default": true,
               "kind": "keyword_only",
               "name": "deployment"
+            },
+            {
+              "annotation": "Path | None",
+              "has_default": true,
+              "kind": "keyword_only",
+              "name": "replaces"
             }
           ],
           "returns": "Verification"
@@ -8454,6 +8460,12 @@
               "has_default": true,
               "kind": "keyword_only",
               "name": "deployment"
+            },
+            {
+              "annotation": "Path | None",
+              "has_default": true,
+              "kind": "keyword_only",
+              "name": "replaces"
             }
           ],
           "returns": "Verification"

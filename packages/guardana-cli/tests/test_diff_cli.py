@@ -36,6 +36,7 @@ _ENDPOINT = "http://localhost:11434#llama3"
 _NO_REGRESSION = 0
 _REGRESSION = 1
 _INCOMPARABLE = 2
+_INVALID_USAGE = 3
 
 
 def _finding(
@@ -159,6 +160,36 @@ def test_two_different_kinds_of_target_are_refused_with_two(tmp_path: Path) -> N
     model = _write(tmp_path / "b.json", kind=TargetKind.ENDPOINT)
 
     assert runner.invoke(app, ["diff", str(files), str(model)]).exit_code == _INCOMPARABLE
+
+
+@pytest.mark.parametrize(
+    ("block", "key", "value"),
+    [
+        ("coverage", "shortfall", 7),
+        ("coverage", "shortfall", None),
+        ("result_summary", "rules_skipped", {}),
+        (None, "coverage", []),
+    ],
+    ids=["a gap as a number", "a gap as null", "skips as an object", "coverage as a list"],
+)
+def test_a_run_whose_gaps_cannot_be_read_is_not_compared_as_one_without_any(
+    tmp_path: Path, block: str | None, key: str, value: object
+) -> None:
+    before = _write(tmp_path / "a.json")
+    after = _write(tmp_path / "b.json")
+    document = json.loads(after.read_text(encoding="utf-8"))
+    holder = document["run"] if block is None else document["run"][block]
+    if key not in holder:
+        pytest.fail(f"a saved run holds no {key}")
+    holder[key] = value
+    after.write_text(json.dumps(document), encoding="utf-8")
+
+    compared = runner.invoke(app, ["diff", str(before), str(after)])
+    inspected = runner.invoke(app, ["run", "inspect", str(after)])
+
+    assert compared.exit_code == _INCOMPARABLE, compared.output
+    assert key in compared.output
+    assert inspected.exit_code == _INVALID_USAGE, inspected.output
 
 
 def test_a_missing_file_is_refused_with_two(tmp_path: Path) -> None:

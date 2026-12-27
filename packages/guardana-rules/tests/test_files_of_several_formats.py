@@ -29,7 +29,7 @@ from guardana.core.rule import RuleContext
 from guardana.core.runner import Runner
 from guardana.core.target import ArtifactTarget
 from guardana.core.testing import build_gguf
-from guardana.rules.supply_chain import keras_lambda, pickle_opcode
+from guardana.rules.supply_chain import _forms, keras_lambda, pickle_opcode
 from guardana.rules.supply_chain._forms import SHARED_SUFFIXES
 from guardana.rules.supply_chain.chat_template import ChatTemplateRule
 from guardana.rules.supply_chain.keras_lambda import KerasLambdaRule
@@ -288,7 +288,7 @@ def test_a_file_that_cannot_be_opened_is_reported_once_and_by_its_name(
     assert gate_outcome(result, Policy()) is GateOutcome.INDETERMINATE
 
 
-@names
+@pytest.mark.parametrize("name", [*_NAMES, ".npz"])
 def test_each_rule_says_which_format_it_read_and_which_others_it_saw(
     tmp_path: Path, name: str
 ) -> None:
@@ -324,7 +324,7 @@ def test_a_file_that_cannot_be_read_again_may_hold_hdf5(
     def fail(handle: IO[bytes], size: int) -> int | None:
         raise OSError("read failed")
 
-    monkeypatch.setattr(pickle_opcode, "find_hdf5_signature", fail)
+    monkeypatch.setattr(_forms, "find_hdf5_signature", fail)
     path = tmp_path / "model.bin"
     path.write_bytes(_CLEAN)
     ctx = RuleContext()
@@ -333,6 +333,27 @@ def test_a_file_that_cannot_be_read_again_may_hold_hdf5(
 
     assert ctx.examined_formats() == {(str(path), "pickle"), (str(path), "pytorch")}
     assert ctx.unread_formats() == {(str(path), "keras-hdf5")}
+
+
+def test_hdf5_behind_a_harmless_pickle_leaves_the_pickle_to_the_rule_that_reads_it(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "model.bin").write_bytes(_hdf5(_CLEAN))
+    ctx = RuleContext()
+
+    assert list(KerasLambdaRule().run(ArtifactTarget(tmp_path), ctx)) == []
+
+    assert ctx.unread_formats() == {(str(tmp_path / "model.bin"), "pickle")}
+
+
+def test_a_gguf_that_is_also_a_pickle_is_reported_under_a_name_of_a_pickle(tmp_path: Path) -> None:
+    (tmp_path / "model.pkl").write_bytes(_gguf_and_pickle(b"ccollections\nOrderedDict\n(tR."))
+
+    result = _scan(tmp_path)
+
+    summaries = [finding.evidence.summary for finding in result.unverified if finding.evidence]
+    assert summaries == [pickle_opcode._GGUF_UNREAD]
+    assert gate_outcome(result, Policy()) is GateOutcome.INDETERMINATE
 
 
 def test_a_ggml_bin_with_hdf5_behind_its_header_is_not_cleared_by_the_hdf5(tmp_path: Path) -> None:
