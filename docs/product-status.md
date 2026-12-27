@@ -259,6 +259,46 @@ Python's `zipfile` decodes from 3.14 on, is reported unread the same way on ever
 Decompress such a file with the tool you use and scan
 the result.
 
+### What goes unread in compressed files
+
+More than two compression layers, a compressed GGUF, ONNX, safetensors, Keras or
+`saved_model.pb` model, or unsupported LZMA settings, lzip or small-window zlib under
+`.xz`, `.lzma` or `.z` give `2`. Under any other name such LZMA, lzip and zlib data
+counts as data, and the run can pass. Under model, array, archive, `.bin`, `.sav`, `.p`,
+`.model` or `.package` names, with or without a compression suffix, the rule looks only
+for a zip past 64 MiB and reports one there, damage there or expansion past the larger
+of 512 MiB and 32 times the size on disk as not scanned. Where readers disagree on a
+later stream, the rule reads what it can and the prefix separately, then reports the
+rest as not scanned, with `1` for harmful content. A run can pass with unread HDF5
+unless the name indicates a pickle or array, with an unread array, zip or second
+compression layer under a name such as `rows.csv.gz`, or with a zip behind other bytes
+under `model`, `model.gz`, `model.dat` or `model.dat.gz` unless both compressed and
+decompressed sizes are at most 64 KiB. Decompress the file and scan the result.
+
+### A zip behind other bytes in an archive member
+
+For members with no suffix, only a compression suffix such as `model.gz`, or `.h5`,
+`.hdf5`, `.hdf`, `.weights` or `.tf`, and for compressed data in `.dat` members, the
+rule finds such a zip only if it fits wholly in the first 4,096 bytes after any
+decompression. A larger member can pass. The rule does not search records this way
+inside an archive named as a model (`.pt`, `.npz`) because the loader reads them from
+inside it. Scan the unpacked directory.
+
+### A file whose name fixes its format also opens in another format
+
+The rules for `.gguf`, `.safetensors`, `.onnx`, `.h5`, `.hdf5`, `.keras`, every `.pb`
+file (including `saved_model.pb` and `keras_metadata.pb`) and `saved_model.pbtxt` check
+for other formats that `torch`, `h5py` or `pickle` can open by their bytes. They look
+for a pickle, tar, array, zip or `GGUF` at the start of the file or in compressed data
+at the start. They decompress up to two layers and count a third as unread. They do not
+report compressed data such as text if they find none of the five formats after
+decompression. They also look for a zip by its end record and HDF5 at the start or after
+a userblock. No built-in rule reads those other formats under these names, so each
+leaves an `unexamined_component` shortfall naming the file and format (`zip`, `pickle`,
+`pytorch`, `keras-hdf5` or `gguf`) and the run is `indeterminate` (exit `2`). Scan a
+copy without a suffix so every rule reads it in each format it opens as, or exclude it
+with `rules.paths_exclude`.
+
 ### A `torch.package` saved under another name is not opened
 
 `PackageImporter` opens a package zip under any name. `pickle_opcode` opens one saved as

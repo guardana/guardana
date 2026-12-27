@@ -120,6 +120,8 @@ chat templates, dependency manifests, and agent rule files. Coverage includes:
 - unsafe deserialization and dynamic code execution;
 - out-of-range sparse COO tensor indices in PyTorch zip checkpoints;
 - pickles one level down in nested zip and tar archives;
+- models in compressed files and zips behind other bytes, on disk and in archive
+  members;
 - model and dependency provenance risks;
 - malicious or vulnerable AI/ML dependencies;
 - chat-template and hidden-instruction payloads;

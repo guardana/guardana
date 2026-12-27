@@ -1,4 +1,5 @@
 import contextlib
+import io
 import re
 import warnings
 from collections.abc import Callable, Iterable, Iterator
@@ -22,7 +23,9 @@ from guardana.core.taxonomy import (
 )
 from guardana.rules._base import ArtifactRule
 from guardana.rules.supply_chain import _samples
+from guardana.rules.supply_chain._forms import SAVED_MODEL
 from guardana.rules.supply_chain._leads import lead_verdict, unread_component, unscanned_verdict
+from guardana.rules.supply_chain._other_formats import formats_beside, mark_read
 from guardana.rules.supply_chain._reading import (
     LFS_POINTER_REASON,
     is_lfs_pointer,
@@ -375,7 +378,7 @@ class SavedModelOpsRule(ArtifactRule):
             reason = f"only the first {_MAX_SCAN_BYTES} bytes were read"
             yield self._unscanned(path, ctx, reason, "was read only in part")
         else:
-            ctx.examined(path)
+            mark_read(ctx, path, SAVED_MODEL, formats_beside(io.BytesIO(data), SAVED_MODEL))
 
         def assets() -> frozenset[str]:
             return _asset_names(target, path)

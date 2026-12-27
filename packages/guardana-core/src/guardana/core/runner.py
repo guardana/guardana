@@ -1147,7 +1147,7 @@ def _unexamined_components(
 def _unexamined(model_format: str, refs: list[str]) -> str:
     """Say which files hold `model_format` unread, and what to do about them."""
     what = f"{model_format} model component(s) that no rule which ran reads"
-    remedy = f"exclude them from the scan or add a rule that reads {model_format}"
+    remedy = f"exclude them from the scan or use a rule that reads {model_format} under these names"
     if model_format == UNOPENED_MODEL:
         what = "file(s) that may hold a model and that the scan could not read"
         remedy = "make them readable or exclude them from the scan"

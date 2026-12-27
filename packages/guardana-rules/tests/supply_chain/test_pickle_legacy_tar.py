@@ -5,10 +5,13 @@ a v7 header without the `ustar` magic; `pickle.load` reads the same bytes as one
 Every archive here is built in code; nothing is unpickled.
 """
 
+import gzip
 import io
 import struct
 import tarfile
 import zipfile
+import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, NoReturn
 
@@ -211,3 +214,134 @@ def test_a_pickle_member_shaped_like_an_archive_is_still_read_as_a_stream(
     critical = [f for f in findings if f.severity is Severity.CRITICAL]
     assert [f.evidence.detail for f in critical] == ["os.system in model.pt::archive/data.pkl"]
     assert _UNSCANNED in [f.title for f in findings]
+
+
+def _named(start: bytes, *members: tuple[str, bytes]) -> bytes:
+    """A legacy tar of `members`, after an empty one whose name is `start`, whatever bytes it is."""
+    header = bytearray(_header("first", 0, v7=False))
+    header[: len(start)] = start
+    header[len(start) : 100] = bytes(100 - len(start))
+    header[148:156] = b" " * 8
+    header[148:156] = b"%06o\x00 " % sum(header)
+    return bytes(header) + _legacy_tar(*members, v7=False)
+
+
+def _that_is_an_array(*members: tuple[str, bytes]) -> bytes:
+    header = b"{'descr': '|u1', 'fortran_order': False, 'shape': (1,), }\n"
+    return _named(b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header, *members)
+
+
+def _that_is_gzip(*members: tuple[str, bytes]) -> bytes:
+    """The tar lies in the extra field of a gzip header, before a stream of text."""
+    size = len(_named(b"", *members))
+    start = b"\x1f\x8b\x08\x04" + bytes(5) + b"\x03" + struct.pack("<H", size - 12)
+    return _named(start, *members) + gzip.compress(b"a,b\n1,2\n", mtime=0)[10:]
+
+
+def _that_is_zlib(*members: tuple[str, bytes]) -> bytes:
+    """The tar is one stored block of a zlib stream, up to the bytes its header takes."""
+    size = len(_named(b"", *members)) - 7
+    data = _named(b"\x78\x01\x01" + struct.pack("<HH", size, size ^ 0xFFFF), *members)
+    return data + struct.pack(">I", zlib.adler32(data[7:]))
+
+
+_STARTS: dict[str, Callable[..., bytes]] = {
+    "an array": _that_is_an_array,
+    "gzip": _that_is_gzip,
+    "zlib": _that_is_zlib,
+}
+
+
+@pytest.mark.parametrize("start", list(_STARTS))
+@pytest.mark.parametrize(
+    "name", ["weights.pt", "weights.npy", "model.bin", "model.dat", "model.gz", "model"]
+)
+def test_a_legacy_torch_tar_that_starts_as_another_format_is_read_as_a_tar_too(
+    tmp_path: Path, name: str, start: str
+) -> None:
+    """`torch.load` opens it as a tar, whatever `np.load` or `joblib.load` make of its start."""
+    content = _STARTS[start](*_layout(_NATURAL, _SYSTEM))
+    with tarfile.open(fileobj=io.BytesIO(content), mode="r:") as archive:
+        assert archive.getnames()[1:] == ["sys_info", "pickle", "tensors", "storages"]
+
+    findings, _ctx = _run(tmp_path, name, content)
+
+    critical = [f for f in findings if f.severity is Severity.CRITICAL]
+    assert [f.evidence.detail for f in critical] == [f"os.system in {name}::pickle"]
+
+
+def _in_a_zip(name: str, data: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def _in_a_tar(name: str, data: bytes) -> bytes:
+    return _legacy_tar((name, data), v7=False)
+
+
+@pytest.mark.parametrize(
+    ("bundle", "pack"),
+    [
+        pytest.param("bundle.zip", _in_a_zip, id="zip"),
+        pytest.param("bundle.tar", _in_a_tar, id="tar"),
+        pytest.param(
+            "bundle.tar.gz", lambda name, data: gzip.compress(_in_a_tar(name, data)), id="tar.gz"
+        ),
+    ],
+)
+@pytest.mark.parametrize("codecs", [0, 1])
+@pytest.mark.parametrize("start", list(_STARTS))
+@pytest.mark.parametrize("name", ["weights.pt", "weights.npy", "model.bin", "model.dat"])
+def test_a_member_that_is_such_a_tar_is_read_as_the_loose_file_is(  # noqa: PLR0913, PLR0917
+    tmp_path: Path,
+    name: str,
+    start: str,
+    codecs: int,
+    bundle: str,
+    pack: Callable[[str, bytes], bytes],
+) -> None:
+    content = _STARTS[start](*_layout(_NATURAL, _SYSTEM))
+    for _ in range(codecs):
+        content = gzip.compress(content)
+
+    findings, _ctx = _run(tmp_path, bundle, pack(name, content))
+
+    critical = [f for f in findings if f.severity is Severity.CRITICAL]
+    assert [f.evidence.detail for f in critical] == [f"os.system in {bundle}::{name} ▸ pickle"]
+
+
+@pytest.mark.parametrize(
+    ("bundle", "pack"), [("bundle.zip", _in_a_zip), ("bundle.tar", _in_a_tar)], ids=["zip", "tar"]
+)
+@pytest.mark.parametrize("start", [b"first.txt", b"\xfd7zXZ\x00"], ids=["a name", "xz"])
+def test_a_tar_compressed_as_no_tar_command_does_is_named_whatever_it_starts_as(
+    tmp_path: Path, start: bytes, bundle: str, pack: Callable[[str, bytes], bytes]
+) -> None:
+    """The member is named as data, so the tar is not read, but it is not passed over either."""
+    content = zlib.compress(_named(start, ("model.pkl", _SYSTEM)))
+
+    findings, _ctx = _run(tmp_path, bundle, pack("rows.csv.gz", content))
+
+    assert [(f.title, "nested archive (rows.csv.gz)" in f.evidence.summary) for f in findings] == [
+        (_UNSCANNED, True)
+    ]
+
+
+def test_a_tensor_storage_that_starts_as_an_array_and_sums_like_a_tar_header_stays_quiet(
+    tmp_path: Path,
+) -> None:
+    """`torch.load` copies a storage into memory as it is, and opens none as a file."""
+    records = {
+        "archive/data.pkl": _PLAIN,
+        "archive/data/0": _that_is_an_array(*_layout(_NATURAL, _SYSTEM)),
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in records.items():
+            archive.writestr(name, data)
+
+    findings, ctx = _run(tmp_path, "model.pt", buffer.getvalue())
+
+    assert (findings, list(ctx.shortfalls())) == ([], [])

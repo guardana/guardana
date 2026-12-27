@@ -256,7 +256,11 @@ which files an unpacking tool writes. When its checks find that unpacking tools 
 members, codecs or archive formats differently, <code>pickle_opcode</code> reports the file
 unread with a <code>LOW</code> &quot;Unscanned model file&quot; finding and an <code>unexamined_component</code>
 coverage shortfall naming it; the run is <code>indeterminate</code> (exit <code>2</code>) unless another
-finding fails its policy. The repository cannot hide its own
+finding fails its policy.
+Loaders open files by their bytes, so Guardana also checks for formats besides the one
+the name indicates. A format that no rule reads under that name leaves the run
+<code>indeterminate</code>.
+The repository cannot hide its own
 model files: its <code>.guardanaignore</code> excludes ordinary files only, never a file a
 model loader reads (a model, an archive or compressed file, a <code>torch.package</code>'s
 <code>.data/extern_modules</code> record (matched in any case) and every <code>.py</code> file below the

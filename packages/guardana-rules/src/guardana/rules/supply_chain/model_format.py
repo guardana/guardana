@@ -24,7 +24,9 @@ from guardana.core.taxonomy import (
 from guardana.core.testing import build_safetensors
 from guardana.rules._base import ArtifactRule
 from guardana.rules.supply_chain import _samples
+from guardana.rules.supply_chain._forms import PMML, SAFETENSORS
 from guardana.rules.supply_chain._leads import unread_component, unscanned_verdict
+from guardana.rules.supply_chain._other_formats import mark_read, other_formats
 from guardana.rules.supply_chain._reading import (
     LFS_POINTER_REASON,
     MAX_SCAN_BYTES,
@@ -151,6 +153,8 @@ _CONTENT_DETECTORS: dict[str, Callable[[Path, bytes], Generator[Finding, None, b
 _WHOLE_FILE_DETECTORS: dict[str, Callable[[Path, RuleContext], Iterator[Finding]]] = {
     ".safetensors": _scan_safetensors,
 }
+_MODELS = {_PMML_SUFFIX: PMML, ".safetensors": SAFETENSORS}
+"""The suffixes above that name a model; an `.xml` is any document."""
 
 
 _XXE_SAMPLE = (
@@ -211,7 +215,11 @@ class ModelFormatRule(ArtifactRule):
             return
         for path in target.iter_files((*_CONTENT_DETECTORS, *_WHOLE_FILE_DETECTORS)):
             if (yield from self._scan(path, ctx)):
-                ctx.examined(path)
+                own = _MODELS.get(file_suffix(path.name).lower())
+                if own is None:
+                    ctx.examined(path)
+                else:
+                    mark_read(ctx, path, own, other_formats(path, own))
 
     def _scan(self, path: Path, ctx: RuleContext) -> Generator[Finding, None, bool]:
         """Scan one file and return whether it was read, or reported as unread by name."""
