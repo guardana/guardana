@@ -159,8 +159,8 @@ def test_a_member_is_judged_at_least_as_strictly_as_under_each_of_its_names(
     assert weaker == []
 
 
-_NO_PYTHON_NAME = b"cmy-mod\nrun\n(S'id'\ntR."
-"""A pickle that is one only by its name: its first bytes say nothing."""
+_NO_PYTHON_NAME = b"cmy mod\nrun\n(S'id'\ntR(("
+"""A pickle the scan knows only by its name: it breaks off, and imports a name with a space."""
 _STORAGE = b"(S'0'\nS'cpu'\nctorch\nFloatStorage\nt."
 _PAST_A_TENSOR = b"K\x02." + _STORAGE + struct.pack("<2i", 0, 1) + bytes(8) + _SYSTEM
 """Torch reads the last pickle as a second tensor, and as a first storage too long to load."""

@@ -3,6 +3,7 @@
 Every file is built in code and nothing is loaded.
 """
 
+import gzip
 import io
 import pickle
 import tarfile
@@ -86,6 +87,72 @@ def test_a_member_name_that_imports_a_module_no_identifier_spells_is_found(
 
     assert _gate(tmp_path, "bundle.zip", _zip(name, held)) is GateOutcome.FAIL
     assert _gate(tmp_path, "bundle.tar", _tar(name, held)) is GateOutcome.FAIL
+
+
+_NAMES = ["model.pt", "w.pkl", "w.joblib", "w.bin", "w.sav", "w.dat", "w"]
+_ARCHIVE_NAMES = ["bundle.tar", "w.gz", "w.pkl.gz", "bundle.tar.gz", "bundle.tgz"]
+
+
+def _raw_name(name: bytes, data: bytes) -> bytes:
+    """A tar whose name field holds `name`, a NUL inside it included."""
+    header = bytearray(_tar("x", data)[:512])
+    header[:100] = name.ljust(100, b"\0")
+    header[148:156] = b" " * 8
+    header[148:156] = b"%06o\0 " % sum(header)
+    return bytes(header) + _tar("x", data)[512:]
+
+
+@pytest.mark.parametrize("name", [*_NAMES, *_ARCHIVE_NAMES])
+@pytest.mark.parametrize(
+    "member",
+    [b"cmy-mod\nrun\n(tR.", b"\x8c\x07evilmod\x8c\x02x\0\x93."],
+    ids=["module no identifier spells", "NUL in the attribute alone"],
+)
+def test_a_member_name_that_is_a_pickle_is_found_on_disk_under_every_name(
+    tmp_path: Path, name: str, member: bytes
+) -> None:
+    held = _raw_name(member, _CLEAN)
+    data = gzip.compress(held) if name.endswith("gz") else held
+
+    assert _gate(tmp_path, name, data) is GateOutcome.FAIL
+
+
+@pytest.mark.parametrize("name", ["w.bin", "w.dat", "w", "bundle.tar", "bundle.tar.gz"])
+def test_a_member_name_that_imports_a_module_and_ends_in_the_content_is_found(
+    tmp_path: Path, name: str
+) -> None:
+    held = _tar("cevilmod\nx", b"some text\n")
+    data = gzip.compress(held) if name.endswith(".gz") else held
+
+    assert _gate(tmp_path, name, data) is GateOutcome.FAIL
+
+
+@pytest.mark.parametrize("name", ["model.pt", "m.pkl"])
+def test_a_nul_in_the_attribute_hides_no_import_in_an_archive(tmp_path: Path, name: str) -> None:
+    held = _raw_name(b"\x8c\x07evilmod\x8c\x02x\0\x93.", _CLEAN)
+
+    assert _gate(tmp_path, "b.zip", _zip(name, held)) is GateOutcome.FAIL
+    assert _gate(tmp_path, "b.tar", _tar(name, held)) is GateOutcome.FAIL
+
+
+@pytest.mark.parametrize("name", ["w.bin", "w", "w.gz", "bundle.tar", "bundle.tar.gz"])
+@pytest.mark.parametrize("member", ["cat.pkl", "config.yaml", "checkpoints/a.txt", "Vocab.txt"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        _CLEAN,
+        b"name: resnet\nversion: 1\nchannels: [3, 64]\nclasses: 10\n",
+        b"a\r\ncell phone\r\nx",
+    ],
+    ids=["pickle", "YAML", "text"],
+)
+def test_an_ordinary_member_is_no_pickle_whatever_its_text_goes_on_with(
+    tmp_path: Path, name: str, member: str, content: bytes
+) -> None:
+    held = _tar(member, content)
+    data = gzip.compress(held) if name.endswith("gz") else held
+
+    assert _gate(tmp_path, name, data) is GateOutcome.PASS
 
 
 @pytest.mark.parametrize("member", ["xweights", "x1", "cweights"])

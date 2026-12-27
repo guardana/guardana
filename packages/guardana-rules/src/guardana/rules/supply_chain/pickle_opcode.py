@@ -59,6 +59,7 @@ from guardana.rules.supply_chain._forms import (
     KERAS,
     KERAS_HDF5,
     KERAS_MEMBERS,
+    PACKED_LISTINGS,
     PICKLE,
     PYTORCH,
     SHARED_SUFFIXES,
@@ -633,7 +634,8 @@ _BYTES_OPS = frozenset({"SHORT_BINBYTES", "BINBYTES", "BINBYTES8"})
 _LITERAL_OPS = frozenset(
     {"NONE", "BYTEARRAY8", *_BOOL_OPS, *_BINARY_INT_OPS, *_TEXT_INT_OPS, *_BYTES_OPS}
 )
-_MAKING_CALLS = frozenset({*_CALLABLE_DEPTH, "OBJ", "INST"})
+_CALLS_APART_FROM_IMPORTS = frozenset({*_CALLABLE_DEPTH, "OBJ"})
+_MAKING_CALLS = _CALLS_APART_FROM_IMPORTS | {"INST"}
 _LITERAL_BITS = 64
 """Bits an integer may have and still be tracked; numpy reads its states into C ints."""
 _BUILD_OPERANDS = 2
@@ -853,6 +855,18 @@ class _PickleMachine:
     imported: bool = False
     """Whether it imported a callable under a real dotted name, which data rarely spells."""
 
+    calls: bool = False
+    """Whether it made a call with an opcode that is no import too, as INST is."""
+
+    stops: int = 0
+    """How many STOPs it read, up to as many pickles as a load reads one after another."""
+
+    imports_by_first_stop: bool = False
+    """Whether it imports a module by its first STOP, where a load returns."""
+
+    calls_by_a_stop: bool = False
+    """Whether it imports a module and makes a call by one of those STOPs."""
+
     kept: tuple[int, int] | None = None
     """How many imports and unproven states it recorded before the first code it read on past."""
 
@@ -906,6 +920,7 @@ class _PickleMachine:
             self._before_effect(name)
             made = self._made(name, arg)
             self._apply_declared_effect(op)
+            self.calls = self.calls or name in _CALLS_APART_FROM_IMPORTS
             if made is not None:
                 self.stack[-1] = made
 
@@ -928,6 +943,13 @@ class _PickleMachine:
     def _before_effect(self, name: str) -> None:
         """Note what a STOP returns; refuse a call of what an extension code named."""
         if name == "STOP":
+            if self.stops <= _LEGACY_PICKLES:
+                imports = self.imports_a_module
+                self.imports_by_first_stop = self.imports_by_first_stop or (
+                    imports and self.stops == 0
+                )
+                self.calls_by_a_stop = self.calls_by_a_stop or (imports and self.calls)
+                self.stops += 1
             self.returns_legacy_magic = not self.marks and self.stack == [_Tracked.LEGACY_MAGIC]
             returned(self._notes())
         elif self._called(name) is _Tracked.EXTENSION:
@@ -942,6 +964,20 @@ class _PickleMachine:
         if depth is None or len(self.stack) - self._fence() < depth:
             return None
         return self.stack[-depth]
+
+    @property
+    def imports_a_module(self) -> bool:
+        """Whether it imports what is not allowlisted by a name a module may have.
+
+        Prose spells an import too, so until the pickle makes a call, a name that starts with a
+        space, an unprintable character or an empty part does not count.
+        """
+        return any(
+            ref is not None
+            and "\0" not in module
+            and (self.calls or _reads_as_a_name(ref[:_NAME_READ]))
+            for (module, _), (ref, _) in self.named.items()
+        )
 
     def _imports(self, module: str, qualname: str) -> bool:
         """Keep an import of `module.qualname`; return whether it is allowlisted."""
@@ -1311,6 +1347,14 @@ _PICKLE_HEADERS = (b"\x80\x02", b"\x80\x03", b"\x80\x04", b"\x80\x05")
 _PROTOCOL_HEADERS = (b"\x80\x00", b"\x80\x01", *_PICKLE_HEADERS)
 """A PROTO opcode an unpickler accepts, which only protocol 2 and later write."""
 _IDENTIFIER = re.compile(r"[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+")
+_HYPHENATED_IMPORT = re.compile(r"[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*\.[A-Za-z_]\w*")
+"""An import from a module file whose name has a hyphen, which only an import by name reaches."""
+_NAME_READ = 512
+"""How much of an import's name is judged, more than a file name may hold."""
+_NO_TEXT = re.compile(rb"[\x00-\x08\x0e-\x1a\x1c-\x1f\x7f]")
+"""A control byte other than white space and the escape that starts a colour code."""
+_TEXT_READ = 4096
+"""How much of a file is read to tell text from a pickle."""
 _BIN_PROBE_BYTES = 64 * 1024
 """How much of a `.bin` is read to decide whether it is a pickle at all."""
 
@@ -1339,32 +1383,77 @@ def _names_a_dotted_callable(refs: Iterable[str]) -> bool:
     return any(_IDENTIFIER.fullmatch(ref) for ref in dict.fromkeys(refs))
 
 
+def _reads_as_a_name(name: str) -> bool:
+    """Whether `name` is printable, holds no space and has no empty part between its dots."""
+    return (
+        name.isprintable()
+        and " " not in name
+        and ".." not in name
+        and not name.startswith(".")
+        and not name.endswith(".")
+    )
+
+
+def _reads_as_text(data: bytes) -> bool:
+    """Whether `data` is text in any encoding that keeps ASCII, with or without colour codes."""
+    text = data.rstrip(b"\0\x1a")
+    return bool(text) and _NO_TEXT.search(text) is None
+
+
+def _imports_by_an_odd_name(head: bytes, scan: "_OpcodeScan") -> bool:
+    """Whether a pickle imports a module whose name no `import` statement can spell.
+
+    Any name counts once the pickle ends as one. In a stream that breaks off only a name with
+    hyphens does, and not in lines of text or the header of a tar.
+    """
+    return scan.imported_to_a_stop or (
+        (scan.called or not (_reads_as_text(head[:_TEXT_READ]) or _opens_as_tar(head)))
+        and any(_HYPHENATED_IMPORT.fullmatch(ref) for ref in dict.fromkeys(scan.refs))
+    )
+
+
 def _bin_verdict(head: bytes, scan: "_OpcodeScan", *, cut: bool) -> bool | None:
     """Whether a file of no known format is a pickle: True, False, or None to read on.
 
     A pickle of protocol 2 to 5 says so in its first two bytes, and stays one when an
     unpickler would refuse it past a flagged import or a state this rule cannot prove,
     because a load runs those before it refuses. One without that header is taken for a
-    pickle when it imports a callable with a real dotted name, hides the operands of an
-    import, or applies such a state beside an import with a real dotted name, because a few
-    random bytes in a thousand parse as some opcode stream, and those end on a short stack
-    or apply a state without spelling an import.
+    pickle when it imports a callable with a real dotted name, imports by an odd name as a
+    pickle and not as text, hides the operands of an import, is a tar whose header imports,
+    or applies such a state beside an import with a real dotted name, because a few random
+    bytes in a thousand parse as some opcode stream, and those end on a short stack or apply
+    a state without spelling an import.
     """
     if head.startswith(_PICKLE_HEADERS):
         return scan.end is not ParseEnd.NOT_PICKLE or bool(scan.refs or scan.unproven)
-    if _names_a_dotted_callable(scan.refs) or _unproven_pickle(scan):
+    if (
+        _names_a_dotted_callable(scan.refs)
+        or _imports_by_an_odd_name(head, scan)
+        or _unproven_pickle(scan)
+        or _tar_header_imports(head, scan)
+    ):
         return True
     if scan.end is ParseEnd.RAN_OUT and cut:
         return None
     return False
 
 
-def _read_out_of_a_tar_header(scan: "_OpcodeScan") -> bool:
-    """Whether all a stream read from a tar's first byte imports is what its header spells.
+_TAR_TEXT_FIELDS = (slice(0, 100), slice(157, 257), slice(265, 297), slice(297, 329))
+"""The name, link name, user and group of a tar header."""
+_CONTROL_BYTE = re.compile(rb"[\x00-\x1f\x7f]")
 
-    A tar pads a member's name with NULs, which no module or attribute holds.
+
+def _tar_header_imports(head: bytes, scan: "_OpcodeScan") -> bool:
+    """Whether `head` is a tar whose header was written to be read as a pickle that imports.
+
+    A header starts with a member's name, so most start as some opcode, which then reads the
+    member's own text as an import. An importing header needs a control byte in a text field.
     """
-    return all("\0" in ref for ref in dict.fromkeys(scan.refs))
+    return (
+        bool(scan.refs)
+        and any(_CONTROL_BYTE.search(head[field].rstrip(b"\0")) for field in _TAR_TEXT_FIELDS)
+        and _opens_as_tar(head)
+    )
 
 
 def _listed_as_pickle(head: bytes, *, cut: bool) -> bool:
@@ -1500,10 +1589,29 @@ class _OpcodeScan:
     unproven: tuple[str, ...] = ()
     """Why a state a pickle in it applies could not be proven safe; see `Notes`."""
 
+    imported_to_a_stop: bool = False
+    """Whether a pickle a load reads reaches its STOP and imports a module, and is not text."""
+
+    called: bool = False
+    """Whether any pickle in it made a call."""
+
     @property
     def truncated(self) -> bool:
         """Whether the stream failed to end cleanly, for any reason."""
         return self.end is not ParseEnd.COMPLETE
+
+
+def _stops_after_an_import(machine: _PickleMachine, one: "_OneScan", data: bytes, at: int) -> bool:
+    """Whether a pickle read up to `at` reaches a STOP after an import, and is not text."""
+    if machine.calls_by_a_stop or (
+        one.end is ParseEnd.COMPLETE and machine.calls and machine.imports_a_module
+    ):
+        return True
+    if not machine.imports_by_first_stop or _opens_as_tar(data):
+        return False
+    # Text goes on past a full stop that reads as a STOP.
+    stop = one.embedded[0][0] if one.embedded else at
+    return not _reads_as_text(data[stop : stop + _TEXT_READ])
 
 
 def _scan_opcodes(
@@ -1551,6 +1659,7 @@ def _scan_opcodes(
     fork_budget = budget or _OpcodeBudget(_ARCHIVE_OPCODE_FLOOR + len(data))
     starts = _Starts(len(data), cut=cut)
     legacy = 0
+    imported_to_a_stop = called = False
     while starts.pending:
         start, after_complete, forked, ordinal = starts.pending.popleft()
         stream.seek(start)
@@ -1584,6 +1693,9 @@ def _scan_opcodes(
             and machine.returns_legacy_magic
         ):
             legacy = _LEGACY_PICKLES
+        called = called or machine.calls
+        if ordinal is not None and ordinal <= legacy and not imported_to_a_stop:
+            imported_to_a_stop = _stops_after_an_import(machine, one, data, stream.tell())
         starts.held_a_frame(machine.outer_frame_end)
         for stop, frame_end in one.embedded:
             # Read from the end of the embedded pickle afresh too, as a loader that
@@ -1599,7 +1711,14 @@ def _scan_opcodes(
             following = None if ordinal is None else ordinal + 1
             starts.add(after, forked=forked, first=True, ordinal=following)
         starts.frame(one.frame_end, after=after)
-    return _OpcodeScan(refs, starts.worst[0], short_stack=starts.worst[1], unproven=tuple(unproven))
+    return _OpcodeScan(
+        refs,
+        starts.worst[0],
+        short_stack=starts.worst[1],
+        unproven=tuple(unproven),
+        imported_to_a_stop=imported_to_a_stop,
+        called=called,
+    )
 
 
 @dataclass(slots=True)
@@ -4565,8 +4684,8 @@ class PickleOpcodeRule(ArtifactRule):
             ctx.examined(path)
         elif name.endswith(_COMPRESSED_TAR_ENDINGS):
             report = _FileReport(path, ctx, compressed_tar=True)
-            if (yield from self._scan(report, by_content=True)):
-                ctx.examined(path)
+            read = yield from self._scan(report, by_content=True)
+            self._mark(report, read=read)
         elif not name.endswith(_ZSTD_SUFFIXES) or _zstd_may_hold_a_model(name):
             yield from self._scan_head_read(path, ctx)
 
@@ -4589,10 +4708,6 @@ class PickleOpcodeRule(ArtifactRule):
         if report.unopened:
             ctx.examined(path)
             return
-        if report.suffix not in SHARED_SUFFIXES:
-            if read and not opens_as_hdf5(path):
-                ctx.examined(path)
-            return
         # A header can be crafted to open as a tar and as a compressed file at once, and only
         # under a name read by its head do the tar's members speak for the latter too.
         tar = report.tar_listed and (report.head_only or not may_decompress(report.magic))
@@ -4600,6 +4715,11 @@ class PickleOpcodeRule(ArtifactRule):
         done = ((PICKLE, read or tar), (PYTORCH, read or zipped), (ZIP, report.zip_behind))
         formats = [name for name, was_read in done if was_read]
         if not formats:
+            return
+        packed = report.suffix not in SHARED_SUFFIXES
+        if packed and not opens_as_hdf5(path):
+            if read:
+                ctx.examined(path)
             return
         # The run lists a file by its first format, so HDF5 needs looking for only behind
         # another model.
@@ -4609,6 +4729,8 @@ class PickleOpcodeRule(ArtifactRule):
         if read and not others:
             ctx.examined(path)
             return
+        if packed and read:
+            formats.extend(PACKED_LISTINGS)
         for name in formats:
             ctx.examined(path, name, unread=others)
 
@@ -5412,8 +5534,7 @@ class PickleOpcodeRule(ArtifactRule):
             scan = _scan_opcodes(
                 probe[0], report.stream_budget, as_pickle=_AsPickle.SNIFFED, cut=probe[1]
             )
-            verdict = _bin_verdict(probe[0], scan, cut=probe[1])
-            if verdict is False:
+            if _bin_verdict(probe[0], scan, cut=probe[1]) is False:
                 return False
         prefix = report.head(_MAX_PICKLE_BYTES)
         if prefix is None:
@@ -6106,9 +6227,7 @@ class PickleOpcodeRule(ArtifactRule):
                 return self._ended_inside(report, budget, name)
         _report_gguf(report, name, member_data)
         scan = _scan_opcodes(member_data, budget, as_pickle=as_pickle, cut=cut, storages=storages)
-        by_content = kind is _Member.SNIFFED or (
-            nested is not None and nested.tar_held and _read_out_of_a_tar_header(scan)
-        )
+        by_content = kind is _Member.SNIFFED or (nested is not None and nested.tar_held)
         if scan.end is not ParseEnd.OVER_BUDGET and (
             (kind is _Member.STORAGE and not _holds_a_pickle(member_data, scan, cut=cut))
             or (by_content and _bin_verdict(member_data, scan, cut=cut) is False)

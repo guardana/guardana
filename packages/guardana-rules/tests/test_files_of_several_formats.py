@@ -260,15 +260,16 @@ def test_hdf5_in_the_header_of_a_compressed_tar_passes_once_the_tar_was_looked_i
 
 
 @pytest.mark.parametrize("name", ["model.zip", "model.tar"])
-def test_hdf5_behind_an_archive_no_rule_reads_it_in_leaves_the_file_unread(
-    tmp_path: Path, name: str
-) -> None:
+def test_hdf5_behind_an_archive_needs_the_rule_that_reads_it(tmp_path: Path, name: str) -> None:
     (tmp_path / name).write_bytes(_hdf5(_zip()))
 
-    result = _scan(tmp_path)
+    whole = _scan(tmp_path)
+    without = _scan(tmp_path, "guardana.supply_chain.keras_lambda")
 
-    assert list(_gaps(result)) == ["zip-archive"]
-    assert gate_outcome(result, Policy()) is GateOutcome.INDETERMINATE
+    assert _gaps(whole) == {}
+    assert gate_outcome(whole, Policy()) is GateOutcome.PASS
+    assert list(_gaps(without)) == ["keras-hdf5"]
+    assert gate_outcome(without, Policy()) is GateOutcome.INDETERMINATE
 
 
 @needs_unix_modes
