@@ -313,7 +313,7 @@ class _Streams:
     Readers part on what follows a stream. Python's `gzip` and the `xz` command skip zero bytes
     before a further one, where the `gzip` command stops and Python's `lzma` takes them for
     streams of its own. joblib joins zlib streams, of which `zlib.decompress` returns the first,
-    and `bz2.decompress` and `lzma.decompress` leave out a stream that is damaged.
+    and some versions of `bz2.decompress` and `lzma.decompress` leave out a damaged stream.
     """
 
     def __init__(

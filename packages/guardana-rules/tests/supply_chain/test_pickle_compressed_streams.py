@@ -16,6 +16,7 @@ import zipfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 import pytest
 from guardana.core.formats.zip_end import FURTHEST_END_RECORD
@@ -42,6 +43,15 @@ _COMPRESSORS: dict[str, Callable[[bytes], bytes]] = {
     "lzma": lambda data: lzma.compress(data, lzma.FORMAT_ALONE),
 }
 _DISPUTED = "contains a later stream that readers treat differently"
+
+
+class _Decoder(Protocol):
+    """The part of a one-stream decompressor of the standard library that is used here."""
+
+    @property
+    def unused_data(self) -> bytes: ...
+
+    def decompress(self, data: bytes, /) -> bytes: ...
 
 
 def _zip(members: dict[str, bytes], front: bytes = b"") -> bytes:
@@ -322,13 +332,26 @@ def test_a_damaged_stream_that_takes_nothing_from_a_reader_stays_quiet(
     assert (_exit(result), result.findings, result.unverified) == (0, (), ())
 
 
-_DROPPED: dict[str, tuple[Callable[[bytes], bytes], Callable[[bytes], bytes]]] = {
-    "xz": (_xz, lzma.decompress),
-    "lzma": (_lzma, lzma.decompress),
-    "bz2": (lambda data: bz2.compress(data, 1), bz2.decompress),
-    "zlib": (zlib.compress, zlib.decompress),
+_DROPPED: dict[str, tuple[Callable[[bytes], bytes], Callable[[], _Decoder]]] = {
+    "xz": (_xz, lzma.LZMADecompressor),
+    "lzma": (_lzma, lzma.LZMADecompressor),
+    "bz2": (lambda data: bz2.compress(data, 1), bz2.BZ2Decompressor),
+    "zlib": (zlib.compress, zlib.decompressobj),
 }
-"""Codecs with a function that returns the streams before a damaged one."""
+"""Codecs of which some reader returns the streams before a damaged one."""
+
+
+def _before_damage(data: bytes, decoder: Callable[[], _Decoder]) -> bytes:
+    """What a reader that leaves out a damaged later stream returns; Python versions differ here."""
+    read = b""
+    while data:
+        stream = decoder()
+        try:
+            read += stream.decompress(data)
+        except (lzma.LZMAError, OSError, zlib.error):
+            break
+        data = stream.unused_data
+    return read
 
 
 @pytest.mark.parametrize("harmful", [False, True])
@@ -338,11 +361,11 @@ _DROPPED: dict[str, tuple[Callable[[bytes], bytes], Callable[[bytes], bytes]]] =
 def test_what_comes_before_a_damaged_stream_that_some_readers_leave_out_is_read(
     tmp_path: Path, place: str, name: str, codec: str, *, harmful: bool
 ) -> None:
-    compress, decompress = _DROPPED[codec]
+    compress, decoder = _DROPPED[codec]
     held = _zip({"model.pkl": _SYSTEM if harmful else _CLEAN}, _TEXT)
     later = compress(_varied(30 * _BLOCK))
     data = compress(held) + _damaged(later, len(later) - _BLOCK)
-    assert decompress(data) == held
+    assert _before_damage(data, decoder) == held
 
     result = _run(tmp_path, *_PLACES[place](name, data))
 
