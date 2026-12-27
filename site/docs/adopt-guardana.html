@@ -351,6 +351,43 @@ guardana scan path/to/project --profile guardana.yaml --baseline guardana-baseli
 guardana run inspect run.json
 guardana diff accepted-run.json run.json
 </code></pre>
+<h3 id="evidence-checklist">Evidence checklist</h3>
+<p>A saved run records most settings by digest: enough to tell that a file changed, not to show what it said. Keep the files beside the run so a reviewer can read both.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Keep</th>
+<th>What the run records of it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The saved run, written with <code>--format json --output</code></td>
+<td>Everything <code>guardana run inspect</code> and <code>guardana diff</code> read</td>
+</tr>
+<tr>
+<td>The profile named by <code>--profile</code>, and the waiver baseline named by <code>--baseline</code></td>
+<td>The digest of the resolved profile, and the waived findings without their reason or approver</td>
+</tr>
+<tr>
+<td>The fixtures file, for a probe with <code>--fixtures</code></td>
+<td>Its name, digest and tenants, and how many items it declares</td>
+</tr>
+<tr>
+<td><code>guardana-recipe.yaml</code> and <code>guardana-recipe.lock.yaml</code>, for a run started with <code>guardana recipe run</code></td>
+<td>The digest of each</td>
+</tr>
+<tr>
+<td>The Guardana version</td>
+<td><code>run.guardana.version</code>; install that version to repeat the run</td>
+</tr>
+<tr>
+<td>The repository state: the commit, and any uncommitted changes</td>
+<td><code>run.deployment.commit_sha</code>, only when the CI system provides the commit; otherwise note it yourself. Uncommitted changes are never recorded</td>
+</tr>
+</tbody>
+</table></div>
+<p>SARIF or collector data alone does not replace the saved run. <code>guardana diff</code> cannot read either one, and neither contains the profile digest, the list of scanned files, the observations or the assessments. SARIF also leaves out the Guardana version, severity names and evaluator verdicts; the collector's envelope also leaves out waived findings, coverage shortfalls and why a run stopped. See <a href="reading-results.html#what-sarif-keeps">what SARIF keeps</a> and <a href="usage-collector.html#what-the-envelope-leaves-out">what the envelope leaves out</a>.</p>
 <p>More: <a href="usage-run.html">Inspect a run</a>, <a href="usage-diff.html">Compare runs</a>, <a href="reading-results.html">Read results</a></p>
 <h2 id="10-re-verify-on-a-schedule">10. Re-verify on a schedule</h2>
 <p>Use <code>guardana monitor</code> to run active checks every interval. It alerts when a cycle fails the gate, when more checks cannot run than in its first cycle, or when a cycle is worse than the first by the rules <code>guardana diff</code> applies. It does not inspect traffic passively. It writes no saved run per cycle and has no <code>--output</code> or <code>--format</code>; use <code>--reporter</code> to forward alerts to a collector. It does not select <code>--preset monitor</code> by itself, so pass the policy you want. Budgets apply to each cycle.</p>

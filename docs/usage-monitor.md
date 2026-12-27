@@ -55,6 +55,12 @@ collector for machine-readable persistence. The alert renders with the gate its 
 recorded, so a cycle refused only for a skip (`fail_on_skipped`, as in `--preset release`)
 says so instead of printing `✓ No findings.`
 
+`monitor` has no `--output` either and writes no saved run for a cycle. For evidence to keep,
+save a [`guardana probe`](usage-probe.md) run and follow the
+[evidence checklist](adopt-guardana.md#evidence-checklist). `monitor` does not select
+`--preset monitor` by itself: without `--profile` or `--preset` it uses the built-in default
+profile.
+
 ## Evidence leaves this command twice, and both are redacted
 
 An alert is printed *and* — with `--reporter` — sent to a collector, so the

@@ -617,7 +617,7 @@ Send keys as `Authorization: Bearer <key>`. Read routes also accept the `guardan
 
 With `GUARDANA_ALLOW_UNAUTHENTICATED=1`, no route requires a key and the OpenAPI document declares no security requirement.
 
-`--reporter` sends the whole versioned envelope: gate, run id and findings. Its schema is [`schemas/collector-envelope-v8.schema.json`](../schemas/collector-envelope-v8.schema.json).
+`--reporter` sends the whole versioned envelope: gate, run id and findings. Its schema is [`schemas/collector-envelope-v8.schema.json`](../schemas/collector-envelope-v8.schema.json). The envelope is [smaller than the saved run](#what-the-envelope-leaves-out), so keep the run and its inputs too: see the [evidence checklist](adopt-guardana.md#evidence-checklist).
 
 This example posts a hand-written synthetic envelope to show its shape:
 

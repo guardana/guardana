@@ -345,6 +345,11 @@ text (findings inside an alert use the <code>human</code> renderer); forward to 
 collector for machine-readable persistence. The alert renders with the gate its cycle
 recorded, so a cycle refused only for a skip (<code>fail_on_skipped</code>, as in <code>--preset release</code>)
 says so instead of printing <code>✓ No findings.</code></p>
+<p><code>monitor</code> has no <code>--output</code> either and writes no saved run for a cycle. For evidence to keep,
+save a <a href="usage-probe.html"><code>guardana probe</code></a> run and follow the
+<a href="adopt-guardana.html#evidence-checklist">evidence checklist</a>. <code>monitor</code> does not select
+<code>--preset monitor</code> by itself: without <code>--profile</code> or <code>--preset</code> it uses the built-in default
+profile.</p>
 <h2 id="evidence-leaves-this-command-twice-and-both-are-redacted">Evidence leaves this command twice, and both are redacted</h2>
 <p>An alert is printed <em>and</em> — with <code>--reporter</code> — sent to a collector, so the
 profile's <a href="privacy.html"><code>privacy:</code></a> block governs both.</p>
