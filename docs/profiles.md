@@ -387,7 +387,10 @@ than `.guardanaignore` files, because the directory is empty or because the prof
 coverage shortfall naming the scanned path. It is `indeterminate` (exit `2`) under every
 preset, `release` included, and `plan scan` refuses it with exit `3`. Any other file
 counts, a stray `.DS_Store` included, so check that the path a build produced holds what
-you meant to scan. A single-file path is never empty.
+you meant to scan. The JSON, SARIF or JUnit report a scan is about to replace and its
+adjacent `<stem>.exchanges.jsonl` do not count, so if `rules.paths_exclude` and
+`.guardanaignore` leave only those files, the scan reports `empty_target` and exits `2`.
+A single-file path is never empty.
 
 Every preset makes **one attempt per case** (`trials: 1`), so choosing a preset never
 multiplies what a gate costs. Raise it with `--trials` or `trials:` where you mean to pay

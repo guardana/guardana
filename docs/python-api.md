@@ -58,8 +58,8 @@ Budgets, failure bars, redaction and trials come from the profile, as on the com
 ## Run a target
 
 ```python
-verification = verifier.scan(path, relative_to=None, baseline=None, source=None, deployment=None)
-verification = verifier.run(target, relative_to=None, baseline=None, source=None, deployment=None)
+verification = verifier.scan(path, relative_to=None, baseline=None, source=None, deployment=None, replaces=None)
+verification = verifier.run(target, relative_to=None, baseline=None, source=None, deployment=None, replaces=None)
 verification = verifier.grade(path, source=None, deployment=None)
 ```
 
@@ -69,6 +69,7 @@ verification = verifier.grade(path, source=None, deployment=None)
 - With `privacy.keep_exchanges: true` in the profile, `run` keeps the chat exchanges of an `EndpointTarget`'s plain pass in `verification.exchanges` and records their digest in `manifest.exchanges`; `save(path)` writes them to `exchanges_path(path)`. This includes subclasses of `EndpointTarget` and a `SeededTarget` through the endpoint it wraps. `grade`'s `RecordedTarget` keeps no exchanges and is not refused. Any other endpoint-kind target is refused with `UnsupportedTargetError` before anything is sent.
 - `relative_to` rewrites file paths in findings, observations and the file listing relative to that directory, as the CLI does against its working directory. If omitted, paths stay where they are, with relative paths spelled with `/` on every platform. `scan` also rewrites the target's own reference; `run` never does, because a third-party target owns its locator.
 - `baseline` is a `Baseline` from `guardana.core.report.baseline.read_baseline(path)`; its findings are waived after redaction and before the gate.
+- `replaces=None` on `Verifier.scan` and `Verifier.run` (`Added in Guardana 1.9.0`) takes the path of the file the caller will overwrite with this run's report. Each path the target lists is resolved from the working directory to identify that file. Rules read it like any other file, but a target that holds nothing else gets the `empty_target` shortfall.
 - `source` (`RunSource`) and `deployment` (`DeploymentRef`) describe where the run came from and which deployment it verifies. Left out, the run is recorded as local and the deployment as undeclared; the engine reads neither from the environment.
 
 ### Protocol targets

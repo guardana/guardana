@@ -611,7 +611,7 @@ when a ref contains a URL, build it with <code>guardana.core.target.display_url<
 drops userinfo and the fragment and replaces a query with a digest placeholder, and
 never put a credential in it any other way. The digest keeps two targets that differ
 only by a query apart; it does not hide a short or guessable value.</p>
-<p>Filter files by <code>file_suffix(path.name).lower()</code> (<code>Added in Guardana Unreleased</code>).
+<p>Filter files by <code>file_suffix(path.name).lower()</code> (<code>Added in Guardana 1.9.0</code>).
 Import <code>file_suffix</code> from <code>guardana.core.target</code>. It returns the last suffix and
 preserves its case.</p>
 <p>On Python 3.14, <code>path.suffix</code> is <code>.</code> for <code>weights.</code> and empty for <code>..pkl</code>, so a target

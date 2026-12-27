@@ -727,7 +727,7 @@ reading bytes for secrets says nothing about whether the model is safe to load.<
     ctx.examined(path)
 </code></pre>
 <p><strong>Say when you read only one format of a file.</strong> <code>RuleContext.examined(path, format=None, unread=())</code>
-accepts <code>format</code> and <code>unread</code> (<code>Added in Guardana Unreleased</code>). <code>ctx.examined(path)</code>
+accepts <code>format</code> and <code>unread</code> (<code>Added in Guardana 1.9.0</code>). <code>ctx.examined(path)</code>
 says you read everything a loader opens in the file, so existing rules need no change.
 <code>ctx.examined(path, &quot;gguf&quot;)</code> says you read only <code>gguf</code>. In <code>unread</code>, name each other
 format you see or cannot rule out and do not read. Use the model's inventory <code>format</code>

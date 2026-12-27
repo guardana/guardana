@@ -282,9 +282,10 @@ measured, its judge's error could not be corrected, ungraded trials leave its pa
 rate on both sides of its bar, a corrected rate clears the bar while the raw rate and
 the corrected lower limit do not, or the suite raised before it concluded — or <strong>coverage
 no run can do without was not there</strong>: a scanned path held no file other than
-<code>.guardanaignore</code> files (<code>empty_target</code>), or a rule attempted cases and graded none of
-them, or fewer than <code>fail_on.min_graded_share</code> (<code>ungraded_cases</code>). If indeterminate and
-clean shared a code, a broken setup would read as a green build.</p>
+<code>.guardanaignore</code> files, the JSON, SARIF or JUnit report the scan was about to replace
+or its <code>&lt;stem&gt;.exchanges.jsonl</code> (<code>empty_target</code>), or a rule attempted cases and graded
+none of them, or fewer than <code>fail_on.min_graded_share</code> (<code>ungraded_cases</code>). If
+indeterminate and clean shared a code, a broken setup would read as a green build.</p>
 <p>The second of those is worth stating on its own, because it is the one that looks
 like a completed run. An endpoint answering every request with an empty message — a
 rate-limited gateway, a content filter, a wrong model name — makes every rule
@@ -399,9 +400,13 @@ guard's <code>adapter</code>; <code>recipe run</code> refuses the same profile f
 <code>output.directory</code>; <code>analyze-trace</code> also exits <code>3</code> when <code>--write-trace</code> is <code>--output</code>, its
 sidecar path or such a file, a file in a <code>--rules</code> or <code>--contract</code> directory included.
 For <code>probe</code>, <code>--output</code> also refuses an existing file named by an argument of the stdio <code>--mcp</code> command, with exit <code>3</code> before anything is written or the server started.
-After scanning and before writing, <code>scan</code> exits <code>3</code> when <code>--output</code> or its sidecar path is
-a file it scanned, other than an earlier saved run and the exchanges a saved run beside it
-records by digest. <code>run migrate</code> exits <code>3</code> when the sidecar path of <code>--output</code>
+After scanning and before writing, <code>scan</code> exits <code>3</code> when <code>--output</code> or its sidecar path
+is a file it scanned, except for an earlier saved run, exchanges a saved run beside them
+records by digest, or a SARIF or JUnit report whose content matches the digest it
+carries. Text reports (<code>--format human</code>), reports with a mismatched digest, SARIF or
+JUnit reports without a digest from Guardana <code>1.8.1</code> or earlier, and a directory named
+by <code>--output</code> all give exit <code>3</code>.
+<code>run migrate</code> exits <code>3</code> when the sidecar path of <code>--output</code>
 is its input; writing over the input itself is migrating in place. It also exits <code>3</code>
 when <code>--output</code> is the input's own sidecar or the destination cannot be written; the
 destination is then left as it was. <code>scan --write-baseline</code> and

@@ -283,6 +283,7 @@ def scan(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is t
                     baseline=waived,
                     source=detect_source(),
                     deployment=deployment,
+                    replaces=output,
                 )
                 if isinstance(selected, Path)
                 else verifier.run(
@@ -291,6 +292,7 @@ def scan(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is t
                     baseline=waived,
                     source=detect_source(),
                     deployment=deployment,
+                    replaces=output,
                 )
             )
         )

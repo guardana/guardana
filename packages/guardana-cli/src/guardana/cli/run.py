@@ -239,7 +239,7 @@ def migrate(
             )
             raise typer.Exit(code=_INVALID_USAGE)
         raw = json.loads(data.decode("utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         typer.echo(f"error: {path} is not a readable Guardana run: {exc}", err=True)
         raise typer.Exit(code=_INVALID_USAGE) from exc
     if not isinstance(raw, dict) or "schema_version" not in raw:
@@ -263,7 +263,7 @@ def migrate(
             run=raw,
         )
         return
-    if version not in MIGRATABLE_VERSIONS:
+    if not isinstance(version, int) or version not in MIGRATABLE_VERSIONS:
         typer.echo(
             f"error: {path} has schema_version {version!r}, which this build cannot migrate "
             f"(it can migrate {sorted(MIGRATABLE_VERSIONS)})",

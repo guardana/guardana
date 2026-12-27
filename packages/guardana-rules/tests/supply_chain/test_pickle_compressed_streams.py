@@ -49,9 +49,13 @@ class _Decoder(Protocol):
     """The part of a one-stream decompressor of the standard library that is used here."""
 
     @property
-    def unused_data(self) -> bytes: ...
+    def unused_data(self) -> bytes:
+        """The input found after the stream's end."""
+        raise NotImplementedError
 
-    def decompress(self, data: bytes, /) -> bytes: ...
+    def decompress(self, data: bytes, /) -> bytes:
+        """Decode `data`."""
+        raise NotImplementedError
 
 
 def _zip(members: dict[str, bytes], front: bytes = b"") -> bytes:
