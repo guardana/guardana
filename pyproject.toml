@@ -242,7 +242,7 @@ docs = [
     # framework, a theme system and (for Docusaurus) a Node toolchain to render
     # sixty files, and the half with actual value — the rule explorer — would
     # still be custom work.
-    "markdown-it-py>=4.3.0",
+    "markdown-it-py>=4.4.0",
 ]
 conformance = [
     # Test-only fixtures for the MCP and A2A conformance suite. Servers written by the
@@ -251,7 +251,7 @@ conformance = [
     # release of theirs never changes what the suite means. Nothing under
     # `packages/*/src` may import `mcp` or `a2a` (the import-linter contract below),
     # and the clean-install check and the isolated example suites never install it.
-    "mcp==2.3.0",
+    "mcp==2.4.1",
     "a2a-sdk[http-server]==1.4.1",
     "uvicorn",
 ]
@@ -261,7 +261,7 @@ dev = [
     # model named "no fuzzing of the binary parsers" as an open gap for four
     # releases, and an example-based test proves the case its author thought of —
     # which is never the length field that is one byte short of the file.
-    "hypothesis>=6.177.1",
+    "hypothesis>=6.178.0",
     "import-linter>=2.18",
     # Test-only, and deliberately not a runtime dependency of any distribution:
     # `schemas/run-v2.schema.json` is a published contract, and a schema
@@ -269,7 +269,7 @@ dev = [
     # never validates at run time — it constructs manifests from typed
     # dataclasses, so the shape is enforced by mypy on the way out.
     "jsonschema>=4.23",
-    "types-jsonschema>=4.26.0.20261006",
+    "types-jsonschema>=4.26.0.20261224",
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
