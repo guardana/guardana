@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The collector, CLI image and documentation build use updated dependencies.** The collector uses `psycopg` `3.3.11` and `fastapi` `0.168.4`. The documentation build and CLI image use `markdown-it-py` `4.4.0`. Four development dependencies also change. No package is added or removed. `typer` stays at `0.27.3` to avoid adding `pydantic` to every `guardana-cli` install. Gate impact: none.
+
 ## [1.9.0] - 2026-12-27 — the ninth minor release
 
 ### Added
