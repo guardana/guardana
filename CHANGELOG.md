@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-27 — the ninth minor release
+
 ### Added
 
 - **`file_suffix(name)` is now part of the supported extension contract.** Import it from `guardana.core.target` to filter files the same way as the engine across Python versions. `guardana new-pack` uses it in generated targets. Gate impact: none for the packages. In existing packs, replacing `path.suffix.lower()` with `file_suffix(path.name).lower()` may reveal findings or gaps for `weights.` or `..pkl` on Python 3.14.
