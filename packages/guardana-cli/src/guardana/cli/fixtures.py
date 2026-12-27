@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.fixtures import FIXTURES_NAME, FixturesError, load_fixtures, render_documents
 
@@ -33,14 +34,14 @@ def render(
         fixtures = load_fixtures(file)
         text = render_documents(fixtures)
     except FixturesError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     target = out / DOCUMENTS_FILE
     try:
         out.mkdir(parents=True, exist_ok=True)
         _write_atomically(target, text)
     except OSError as exc:
-        typer.echo(f"error: cannot write {target}: {exc}", err=True)
+        say(f"error: cannot write {target}: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     poisoned = sum(1 for item in fixtures.documents if item.poisoned)
     typer.echo(

@@ -14,7 +14,8 @@ import pytest
 from guardana.cli.exit_codes import ExitCode
 from guardana.cli.main import app
 from guardana.core.calibration.store import RecordedCalibration, write_calibrations
-from typer.testing import CliRunner
+from guardana.core.trace import Provenance, Span, SpanKind, Trace, serialize_trace
+from typer.testing import CliRunner, Result
 
 runner = CliRunner()
 
@@ -117,6 +118,63 @@ def test_a_contract_that_does_not_parse_is_refused(tmp_path: Path, command: str)
 
     assert code == ExitCode.INVALID_USAGE, output
     assert "broken.yaml" in output
+
+
+_GENERAL = _CONTRACT
+_SHOP = _CONTRACT + "applies_to: {ai_system: shop}\n"
+_BANK = _CONTRACT + "applies_to: {ai_system: bank}\n"
+
+
+def _analyze(tmp_path: Path, profile: Path, *flags: str) -> Result:
+    trace = Trace(
+        trace_id="t-1",
+        spans=(Span(span_id="s1", kind=SpanKind.TOOL_EXECUTION, name="refund"),),
+        provenance=Provenance(producer="acme", source="a.jsonl", dialect="guardana"),
+    )
+    path = tmp_path / "trace.jsonl"
+    path.write_text(serialize_trace(trace), encoding="utf-8")
+    return runner.invoke(app, ["analyze-trace", str(path), "--profile", str(profile), *flags])
+
+
+@pytest.mark.parametrize("command", sorted(_COMMANDS))
+@pytest.mark.parametrize(
+    ("one", "two", "listed", "flags"),
+    [
+        (_GENERAL, _GENERAL, "one.yaml, two.yaml", ()),
+        (_GENERAL, _GENERAL, "one.yaml, one.yaml", ()),
+        (_SHOP, _SHOP, "one.yaml, two.yaml", ("--ai-system", "shop")),
+        (_GENERAL, _SHOP, "one.yaml, two.yaml", ("--ai-system", "shop")),
+    ],
+    ids=["one name twice", "one file twice", "one system", "one system and every system"],
+)
+def test_contracts_that_produce_one_rule_id_are_refused_in_the_words_of_the_run(  # noqa: PLR0913, PLR0917 — the cases' columns
+    tmp_path: Path, command: str, one: str, two: str, listed: str, flags: tuple[str, ...]
+) -> None:
+    (tmp_path / "one.yaml").write_text(one, encoding="utf-8")
+    (tmp_path / "two.yaml").write_text(two, encoding="utf-8")
+    profile = _profile(tmp_path, f"contracts: [{listed}]\n")
+
+    code, output = _run(command, profile)
+    run = _analyze(tmp_path, profile, *flags)
+
+    (refusal,) = [line for line in run.stderr.splitlines() if line.startswith("error: ")]
+    assert "two contracts produce the rule id" in refusal
+    assert run.exit_code == code == ExitCode.INVALID_USAGE, output
+    assert refusal.removeprefix("error: ") in output
+
+
+@pytest.mark.parametrize("command", sorted(_COMMANDS))
+def test_contracts_with_one_name_about_different_systems_pass(tmp_path: Path, command: str) -> None:
+    (tmp_path / "one.yaml").write_text(_SHOP, encoding="utf-8")
+    (tmp_path / "two.yaml").write_text(_BANK, encoding="utf-8")
+    profile = _profile(tmp_path, "contracts: [one.yaml, two.yaml]\n")
+
+    code, output = _run(command, profile)
+
+    assert code == ExitCode.OK, output
+    for system in ("shop", "bank"):
+        run = _analyze(tmp_path, profile, "--ai-system", system)
+        assert run.exit_code != ExitCode.INVALID_USAGE, run.output
 
 
 def test_a_rules_directory_with_no_rule_file_is_refused(tmp_path: Path) -> None:

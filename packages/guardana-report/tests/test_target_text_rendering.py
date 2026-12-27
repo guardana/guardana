@@ -12,6 +12,7 @@ from guardana.core.evaluator.base import Verdict
 from guardana.core.report import CheckError, Evidence, Finding, ScanResult
 from guardana.core.severity import Severity
 from guardana.report import JUnitRenderer, get_renderer, junit
+from guardana.report._text import printable
 
 _HOSTILE = "reply\x1b[2J\x1b[H\x07\x00\x9b31m\x7f\rFAKE\nline"
 """Clear screen, cursor home, bell, NUL, a C1 CSI, DEL, a carriage return and a newline."""
@@ -124,3 +125,7 @@ def test_junit_replaces_exactly_the_characters_xml_forbids() -> None:
         hex(c) for c, k in zip(range(0x110000), kept, strict=True) if (k == chr(c)) != _xml_char(c)
     ]
     assert wrong == []
+
+
+def test_a_lone_surrogate_is_shown_escaped() -> None:
+    assert printable("half \ud800 and \udfff") == "half \\ud800 and \\udfff"

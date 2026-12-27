@@ -5,6 +5,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 import typer
 from guardana.cli._plugins import admission_forms, refused_distributions
+from guardana.cli._stderr import one_line, say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.redaction import EvidenceMode, MessageQuoting, RedactionPolicy
 from guardana.core.registry import Registry
@@ -66,12 +67,12 @@ def resolve_target(
     try:
         target = target_type.from_locator(rest, options=named)
     except LocatorError as exc:
-        raise typer.BadParameter(f"invalid {scheme} target: {exc}") from exc
+        raise typer.BadParameter(one_line(f"invalid {scheme} target: {exc}")) from exc
     except (URLError, OSError, EndpointError) as exc:
         said = describe_failure(
             exc, _shown(locator), _unbuilt_quoting(rest, named), FailureRemedies()
         )
-        typer.echo(f"error: {said}", err=True)
+        say(f"error: {said}")
         raise typer.Exit(code=ExitCode.TARGET_UNAVAILABLE) from exc
     if target.kind is not kind:
         raise typer.BadParameter(

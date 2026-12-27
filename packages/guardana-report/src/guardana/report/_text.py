@@ -2,7 +2,7 @@
 
 
 def printable(line: str) -> str:
-    """Escape every control character in one report line, newlines included.
+    """Escape every control character and lone surrogate in one report line, newlines included.
 
     Evidence, titles and references are text the target wrote: an escape sequence in
     them can clear or repaint the warning above it, a bidirectional override can make
@@ -24,7 +24,10 @@ _BIDI_AND_LINE_CONTROLS = (
     0x2029,
 )
 
+_SURROGATES = range(0xD800, 0xE000)
+"""Halves of a character, which no encoder writes when they stand alone."""
+
 _CONTROL_ESCAPES = {
     chr(code): chr(code).encode("unicode_escape").decode("ascii")
-    for code in (*range(0x20), *range(0x7F, 0xA0), *_BIDI_AND_LINE_CONTROLS)
+    for code in (*range(0x20), *range(0x7F, 0xA0), *_BIDI_AND_LINE_CONTROLS, *_SURROGATES)
 }

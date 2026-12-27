@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 
 COMPARABLE_FORMAT = "json"
@@ -42,18 +43,22 @@ def emit(
         typer.echo(rendered, nl=not verbatim)
         return
     try:
-        output.write_text(rendered, encoding="utf-8", newline="" if verbatim else None)
+        output.write_text(
+            rendered,
+            encoding="utf-8",
+            errors="backslashreplace",
+            newline="" if verbatim else None,
+        )
     except OSError as exc:
         # Loud, and exit 3: a run the user believes was saved but was not is a
         # comparison that silently never happens.
-        typer.echo(f"error: could not write the report to {output}: {exc}", err=True)
+        say(f"error: could not write the report to {output}: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
-    typer.echo(f"wrote the run to {output}", err=True)
+    say(f"wrote the run to {output}")
     if output_format != COMPARABLE_FORMAT:
-        typer.echo(
+        say(
             f"warning: {output} is in the {output_format} format, which `guardana diff` "
-            f"cannot read — add --format {COMPARABLE_FORMAT} to save a comparable run",
-            err=True,
+            f"cannot read — add --format {COMPARABLE_FORMAT} to save a comparable run"
         )
 
 
@@ -73,10 +78,9 @@ def refuse_incomparable_output(output: Path | None, output_format: str) -> None:
     """
     if output is None or output_format != _TERMINAL_FORMAT:
         return
-    typer.echo(
+    say(
         f"error: {output} would be written in the {output_format} format, which "
         f"`guardana diff` cannot read — add --format {COMPARABLE_FORMAT} to save a "
-        f"comparable run, or drop --output to print this format instead",
-        err=True,
+        f"comparable run, or drop --output to print this format instead"
     )
     raise typer.Exit(code=ExitCode.INVALID_USAGE)

@@ -806,7 +806,7 @@ _NULL_PATHS: list[tuple[str, str, str, ExitCode, str]] = [
         "rules.yaml",
         "scan t --profile rules.yaml --format json --output new.json",
         ExitCode.INDETERMINATE,
-        "could not load rule — a\0b: ",
+        "could not load rule — a\\x00b: ",
     ),
     (
         "a suite's dataset",
@@ -834,7 +834,7 @@ _NULL_PATHS: list[tuple[str, str, str, ExitCode, str]] = [
         "nested.yaml",
         "recipe run nested.yaml",
         ExitCode.INVALID_USAGE,
-        "could not load rule — a\0b: ",
+        "could not load rule — a\\x00b: ",
     ),
 ]
 

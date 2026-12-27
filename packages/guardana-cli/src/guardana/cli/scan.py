@@ -30,6 +30,7 @@ from guardana.cli._sidecar import (
     refuse_writing_over_an_input,
     refuse_writing_over_named_inputs,
 )
+from guardana.cli._stderr import say
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.baseline import (
     ignore_file_of,
@@ -65,17 +66,15 @@ def _announce_baseline_health(accepted: Baseline) -> None:
     is the command nobody in a pipeline runs.
     """
     for waiver in accepted.expired():
-        typer.echo(
+        say(
             f"note: waiver {waiver.fingerprint} ({waiver.rule or 'unknown rule'}) expired on "
-            f"{waiver.expires} and no longer waives anything",
-            err=True,
+            f"{waiver.expires} and no longer waives anything"
         )
     for waiver in accepted.unreviewed:
-        typer.echo(
+        say(
             f"warning: waiver {waiver.fingerprint} ({waiver.rule or 'unknown rule'}) has no "
             f"reason or approver written, or still the generated placeholder — an accepted "
-            f"risk needs a reason and an owner",
-            err=True,
+            f"risk needs a reason and an owner"
         )
 
 
@@ -95,7 +94,7 @@ def _refuse_a_target_that_is_not_there(path: Path) -> None:
     enter, is refused the same way: whether it exists is unknown, and nothing was read.
     """
     if inspect_or_exit(path, "nothing was scanned") is None:
-        typer.echo(f"error: {path} does not exist, so there is nothing to scan", err=True)
+        say(f"error: {path} does not exist, so there is nothing to scan")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
@@ -144,11 +143,10 @@ def _say_which_local_rules_scan_does_not_run(registry: Registry, loaded: tuple[s
         return
     shown = ", ".join(idle[:_NAMED_LOCAL_RULES])
     more = len(idle) - _NAMED_LOCAL_RULES
-    typer.echo(
+    say(
         f"note: scan does not run {len(idle)} local rule(s) written for another target kind: "
         f"{shown}{f' and {more} more' if more > 0 else ''} — they run against an endpoint "
-        f"with `guardana probe`, or offline with `guardana rule test`",
-        err=True,
+        f"with `guardana probe`, or offline with `guardana rule test`"
     )
 
 
@@ -304,14 +302,11 @@ def scan(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is t
             try:
                 write_whole(write_baseline, serialize_baseline(result).encode("utf-8"))
             except OSError as exc:
-                typer.echo(
-                    f"error: could not write the baseline to {write_baseline}: {exc}", err=True
-                )
+                say(f"error: could not write the baseline to {write_baseline}: {exc}")
                 raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
-            typer.echo(
+            say(
                 f"wrote baseline waiving {len(result.findings)} finding(s) to {write_baseline} "
-                f"— add a reason to each before committing it.",
-                err=True,
+                f"— add a reason to each before committing it."
             )
             # Only the run's completeness gates here, never its findings: snapshotting
             # today's findings is the whole point of this flag.
@@ -355,7 +350,7 @@ def _read_baseline(path: Path | None) -> Baseline | None:
     try:
         accepted = read_baseline(path)
     except BaselineError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=_BASELINE_ERROR_EXIT_CODE) from exc
     _announce_baseline_health(accepted)
     return accepted

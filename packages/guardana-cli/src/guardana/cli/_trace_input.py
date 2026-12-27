@@ -11,6 +11,7 @@ from pathlib import Path
 
 import typer
 from guardana.cli._paths import inspect_or_exit
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core._path_spelling import portable_ref
 from guardana.core.report import CheckError, ScanResult
@@ -30,15 +31,15 @@ def load_trace_or_exit(path: Path, dialect: Dialect | None) -> TraceRead:
     """
     found = inspect_or_exit(path, "no trace was read")
     if found is None:
-        typer.echo(f"error: {path} does not exist, so there is no trace to analyse", err=True)
+        say(f"error: {path} does not exist, so there is no trace to analyse")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     if stat.S_ISDIR(found.st_mode):
-        typer.echo(f"error: {path} is a directory; pass one JSONL trace file", err=True)
+        say(f"error: {path} is a directory; pass one JSONL trace file")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     try:
         return read_trace(path, dialect)
     except TraceLoadError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 

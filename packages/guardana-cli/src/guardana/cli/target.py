@@ -24,6 +24,7 @@ from guardana.cli._plugins import (
     warn_about_load_errors,
 )
 from guardana.cli._profile import resolve_profile
+from guardana.cli._stderr import say
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.inspect import (
@@ -213,10 +214,7 @@ def _enforce_requirements(report: TargetReport, require: str | None) -> None:
     wanted = {name.strip() for name in require.split(",") if name.strip()}
     missing = sorted(wanted - report.verified)
     if missing:
-        typer.echo(
-            f"error: required capability not confirmed: {', '.join(missing)}",
-            err=True,
-        )
+        say(f"error: required capability not confirmed: {', '.join(missing)}")
         raise typer.Exit(code=ExitCode.INDETERMINATE)
 
 

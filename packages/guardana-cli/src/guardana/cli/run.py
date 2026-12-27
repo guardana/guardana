@@ -12,6 +12,7 @@ from guardana.cli._formats import ReportFormat
 from guardana.cli._outputs import earlier_run_kept, remove_earlier_exchanges
 from guardana.cli._paths import refuse_an_uninspectable_destination
 from guardana.cli._sidecar import refuse_writing_over_an_input, same_file
+from guardana.cli._stderr import say
 from guardana.core.formats._stream import read_regular
 from guardana.core.manifest import RunManifest
 from guardana.core.manifest.load import ManifestLoadError
@@ -44,7 +45,7 @@ def _load(path: Path) -> tuple[RunManifest, dict[str, object]]:
     try:
         report = load_report(path)
     except ReportLoadError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=_INVALID_USAGE) from exc
     return report.manifest, manifest_to_dict(report.manifest)
 
@@ -222,31 +223,26 @@ def migrate(
     """
     refuse_writing_over_an_input(output, [path], in_place=True)
     if output is not None and same_file(output, exchanges_path(path)):
-        typer.echo(
+        say(
             f"error: --output {output} is where {path} keeps its exchanges, and the run "
-            f"would replace them — choose another --output",
-            err=True,
+            f"would replace them — choose another --output"
         )
         raise typer.Exit(code=_INVALID_USAGE)
     refuse_an_uninspectable_destination(output, "the run")
     try:
         data = read_regular(path, MAX_REPORT_BYTES)
         if len(data) > MAX_REPORT_BYTES:
-            typer.echo(
+            say(
                 f"error: {path} is over the {MAX_REPORT_BYTES}-byte ceiling for a saved run; "
-                f"it is refused rather than read in part",
-                err=True,
+                f"it is refused rather than read in part"
             )
             raise typer.Exit(code=_INVALID_USAGE)
         raw = json.loads(data.decode("utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
-        typer.echo(f"error: {path} is not a readable Guardana run: {exc}", err=True)
+        say(f"error: {path} is not a readable Guardana run: {exc}")
         raise typer.Exit(code=_INVALID_USAGE) from exc
     if not isinstance(raw, dict) or "schema_version" not in raw:
-        typer.echo(
-            f"error: {path} declares no schema_version, so there is nothing to migrate from",
-            err=True,
-        )
+        say(f"error: {path} declares no schema_version, so there is nothing to migrate from")
         raise typer.Exit(code=_INVALID_USAGE)
     version = raw["schema_version"]
     if version == REPORT_SCHEMA_VERSION:
@@ -264,10 +260,9 @@ def migrate(
         )
         return
     if not isinstance(version, int) or version not in MIGRATABLE_VERSIONS:
-        typer.echo(
+        say(
             f"error: {path} has schema_version {version!r}, which this build cannot migrate "
-            f"(it can migrate {sorted(MIGRATABLE_VERSIONS)})",
-            err=True,
+            f"(it can migrate {sorted(MIGRATABLE_VERSIONS)})"
         )
         raise typer.Exit(code=_INVALID_USAGE)
     try:
@@ -276,15 +271,12 @@ def migrate(
         # Refused before anything is written. The default destination is the file
         # itself, so a migration that half-succeeded would overwrite the only copy
         # of the evidence with a document that cannot be read back.
-        typer.echo(f"error: {path} cannot be migrated: {exc}", err=True)
+        say(f"error: {path} cannot be migrated: {exc}")
         raise typer.Exit(code=_INVALID_USAGE) from exc
     try:
         report_from_dict(migrated, path)
     except ReportLoadError as exc:
-        typer.echo(
-            f"error: {path} cannot be migrated: the migrated run would not load ({exc})",
-            err=True,
-        )
+        say(f"error: {path} cannot be migrated: the migrated run would not load ({exc})")
         raise typer.Exit(code=_INVALID_USAGE) from exc
     destination = output if output is not None else path
     _write(
@@ -316,18 +308,18 @@ def _write(
         try:
             write_whole(beside, copy)
         except OSError as exc:
-            typer.echo(f"error: could not write {beside}: {exc}", err=True)
+            say(f"error: could not write {beside}: {exc}")
             raise typer.Exit(code=_INVALID_USAGE) from exc
     try:
         write_whole(destination, document)
     except OSError as exc:
         if isinstance(copy, bytes):
             beside.unlink(missing_ok=True)
-        typer.echo(f"error: could not write {destination}: {exc}", err=True)
+        say(f"error: could not write {destination}: {exc}")
         raise typer.Exit(code=_INVALID_USAGE) from exc
     typer.echo(said)
     if isinstance(copy, bytes):
-        typer.echo(f"copied the exchanges {path} records → {beside}", err=True)
+        say(f"copied the exchanges {path} records → {beside}")
     elif copy is None and not shared:
         remove_earlier_exchanges(destination, owned=owned)
 
@@ -361,10 +353,9 @@ def _exchanges_to_copy(path: Path, destination: Path, digest: str | None) -> byt
     own, beside = exchanges_path(path), exchanges_path(destination)
     kept = _exchanges_bytes(own)
     if kept is None or _digest_of(kept) != digest:
-        typer.echo(
+        say(
             f"warning: {own} is not the exchanges {path} records, so none were copied "
-            f"beside {destination}",
-            err=True,
+            f"beside {destination}"
         )
         return None
     if not os.path.lexists(beside):
@@ -372,10 +363,9 @@ def _exchanges_to_copy(path: Path, destination: Path, digest: str | None) -> byt
     there = _exchanges_bytes(beside)
     if there is not None and _digest_of(there) == digest:
         return True
-    typer.echo(
+    say(
         f"error: {beside} holds other exchanges than the ones {path} records, and the copy "
-        f"at {destination} would claim them — choose another --output",
-        err=True,
+        f"at {destination} would claim them — choose another --output"
     )
     raise typer.Exit(code=_INVALID_USAGE)
 

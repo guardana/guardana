@@ -29,6 +29,7 @@ from guardana.cli._sidecar import (
     refuse_writing_over_an_input,
     refuse_writing_over_named_inputs,
 )
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core._path_spelling import portable_ref
 from guardana.core.gate import gate_outcome
@@ -122,7 +123,7 @@ def import_observations(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI 
     )
     result = EvidenceRedactor(prof.privacy).redact_result(result)
     for line in _describe(read):
-        typer.echo(line, err=True)
+        say(line)
 
     outcome = gate_outcome(result, prof.policy)
     deployment = detect_deployment(ai_system, environment, None)
@@ -188,12 +189,12 @@ def _declared_target(read: ObservationRead, privacy: RedactionPolicy) -> str | N
 def _read_or_exit(path: Path, dialect: ObservationDialect | None) -> ObservationRead:
     """Read the results file, or exit `3` naming what was wrong with it."""
     if inspect_or_exit(path, "nothing was imported") is None:
-        typer.echo(f"error: {path} does not exist, so there is nothing to import", err=True)
+        say(f"error: {path} does not exist, so there is nothing to import")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     try:
         return read_observations(path, dialect)
     except TraceLoadError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 

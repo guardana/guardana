@@ -35,6 +35,7 @@ from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._reporting import check_reporter_url, submit_safely
 from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._run_meta import build_manifest, calibrations_or_exit, detect_deployment
+from guardana.cli._stderr import one_line, say
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted
@@ -197,7 +198,7 @@ def _cycle_failure_warning(
         else:
             quoting = MessageQuoting(_withholding(privacy, secrets))
             said = describe_failure(exc, ref, quoting, _REMEDIES)
-        typer.echo(f"warning: monitor cycle {cycle} failed, continuing: {said}", err=True)
+        say(f"warning: monitor cycle {cycle} failed, continuing: {said}")
 
     return warn
 
@@ -325,7 +326,7 @@ def _refuse_an_unusable_interval(interval: float) -> None:
     try:
         MonitorConfig(interval_seconds=interval)
     except ValueError as exc:
-        raise typer.BadParameter(str(exc), param_hint="'--interval'") from exc
+        raise typer.BadParameter(one_line(str(exc)), param_hint="'--interval'") from exc
 
 
 def monitor(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is the command's surface
@@ -400,10 +401,9 @@ def monitor(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this i
     if trials is not None:
         prof = replace(prof, trials=trials)
     if prof.privacy.keep_exchanges:
-        typer.echo(
+        say(
             "warning: privacy.keep_exchanges is set, and monitor keeps no exchanges; "
-            "`guardana probe --format json --output` keeps them beside a saved run",
-            err=True,
+            "`guardana probe --format json --output` keeps them beside a saved run"
         )
     resolved = resolve_trust(plugins, allow_plugin, prof)
     registry = Registry.discover(resolved.trust)
@@ -542,18 +542,15 @@ def _exit_with_worst(summary: MonitorSummary, deliveries: AlertDeliveries) -> No
     the profile required and the collector did not acknowledge turns a final `0`, `1` or
     `2` into `8`; a stop's code stays.
     """
-    typer.echo(
+    say(
         f"monitor: {summary.cycles} cycle(s) sampled, {summary.alerts} alert(s), "
-        f"{summary.unsampled} cycle(s) not sampled",
-        err=True,
+        f"{summary.unsampled} cycle(s) not sampled"
     )
     code = ExitCode(summary.exit_code)
     if code is ExitCode.OK and summary.unsampled:
         code = ExitCode.TARGET_UNAVAILABLE
     if deliveries.unacknowledged:
-        typer.echo(
-            f"monitor: {deliveries.unacknowledged} alert deliveries not acknowledged", err=True
-        )
+        say(f"monitor: {deliveries.unacknowledged} alert deliveries not acknowledged")
         if code in _REPLACED_BY_A_FAILED_DELIVERY:
             code = ExitCode.OUTPUT_FAILED
     if code is not ExitCode.OK:

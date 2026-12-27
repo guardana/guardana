@@ -29,6 +29,7 @@ from guardana.cli._plugins import (
     warn_about_load_errors,
 )
 from guardana.cli._profile import resolve_profile
+from guardana.cli._stderr import say, say_lines
 from guardana.cli.exit_codes import ExitCode
 from guardana.core._yaml import load_yaml
 from guardana.core.entrypoints import RENDERER_GROUP, REPORTER_GROUP
@@ -117,14 +118,13 @@ def validate(
             distributions = [distribution for distribution, _, _ in discovery.packs]
             silent = discovery.unmanifested
     except PackError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
     if not manifests:
-        typer.echo(
+        say(
             f"no pack declared a {'manifest' if manifest is None else 'readable manifest'} — "
-            f"nothing was validated, which is not the same as nothing being wrong",
-            err=True,
+            f"nothing was validated, which is not the same as nothing being wrong"
         )
         raise typer.Exit(code=ExitCode.INDETERMINATE)
 
@@ -139,12 +139,11 @@ def validate(
         # were written against. Counting only the manifests found would report a
         # clean bill of health over a subset whose size the reader cannot see.
         shown = ", ".join(silent[:_NAMED_IN_A_WARNING])
-        typer.echo(
+        say(
             f"{len(silent)} installed package(s) register extensions (rules, evaluators, "
             f"targets, catalogues, renderers or reporters) and declare no manifest, so "
             f"nothing here says whether this build can load them: "
-            f"{shown}" + (" …" if len(silent) > _NAMED_IN_A_WARNING else ""),
-            err=True,
+            f"{shown}" + (" …" if len(silent) > _NAMED_IN_A_WARNING else "")
         )
         raise typer.Exit(code=ExitCode.INDETERMINATE)
     raise typer.Exit(code=ExitCode.OK)
@@ -156,7 +155,7 @@ def _write_lock(path: Path, present: Lock) -> None:
     try:
         write_whole(path, document.encode("utf-8"))
     except OSError as exc:
-        typer.echo(f"error: could not write the lock to {path}: {exc}", err=True)
+        say(f"error: could not write the lock to {path}: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 
@@ -210,16 +209,15 @@ def lock(
     )
     packs = _installed_packs(resolved)
     if not packs:
-        typer.echo(
+        say(
             "no installed pack declares a manifest, so there is nothing to pin — which "
-            "is not the same as nothing being installed",
-            err=True,
+            "is not the same as nothing being installed"
         )
         raise typer.Exit(code=ExitCode.INDETERMINATE)
     try:
         present = lock_of(packs, _installed(registry, outputs), writing=not check)
     except PackError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INDETERMINATE) from exc
 
     if not check:
@@ -231,25 +229,23 @@ def lock(
     try:
         locked = _read_lock(path)
     except (PackError, OSError) as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
     refusal = incomparable(locked, present)
     if refusal is not None:
-        typer.echo(f"error: {refusal}", err=True)
+        say(f"error: {refusal}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     if locked.migrated_from is not None:
-        typer.echo(
+        say(
             f"note: {path} is lock schema {locked.migrated_from}, whose `<id>: <digest>` "
             f"lines trip secret scanners — rewrite it with `guardana pack lock` once this "
-            f"check is clean",
-            err=True,
+            f"check is clean"
         )
     elif locked.schema_version < present.schema_version:
-        typer.echo(
+        say(
             f"note: {path} is lock schema {locked.schema_version}, which pins no outputs, "
-            f"and this build has outputs to pin — rewrite it with `guardana pack lock`",
-            err=True,
+            f"and this build has outputs to pin — rewrite it with `guardana pack lock`"
         )
 
     drift = compare(locked, present)
@@ -267,7 +263,7 @@ def _installed_packs(resolved: ResolvedTrust) -> tuple[tuple[str, str, PackManif
     try:
         return discover_packs(resolved.trust).packs
     except PackError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 
@@ -288,12 +284,11 @@ def _discover_completely(
     outputs = discover_outputs(resolved.trust)
     unaccounted = _warn_about_outputs(outputs, resolved)
     if registry.load_errors or unaccounted:
-        typer.echo(
+        say(
             f"error: {len(registry.load_errors) + unaccounted} extension(s) were refused "
             f"by plugin trust, failed to load or are installed by more than one "
             f"distribution, so what this build actually registers is unproven — "
-            f"{consequence}; see the warning(s) above",
-            err=True,
+            f"{consequence}; see the warning(s) above"
         )
         raise typer.Exit(code=ExitCode.INDETERMINATE)
     return registry, outputs
@@ -307,32 +302,29 @@ def _warn_about_outputs(outputs: OutputDiscovery, resolved: ResolvedTrust) -> in
     """Warn about every output trust refused, that failed or that collides; return how many."""
     for entry_point in outputs.refused:
         noun = _GROUP_NOUNS[entry_point.group]
-        typer.echo(
+        say(
             f"warning: the {noun} {entry_point.name} comes from "
             f"{_described(entry_point.distribution, entry_point.version)}, which plugin "
-            f"trust {resolved.trust.describe()} does not admit",
-            err=True,
+            f"trust {resolved.trust.describe()} does not admit"
         )
     if outputs.refused and not resolved.stated:
         first, *rest = admission_forms(list(refused_distributions(outputs.refused)))
         lines = [f"  to load them, state the trust, narrowest first: {first}"]
         lines.extend(f"    or {form}" for form in rest)
-        typer.echo("\n".join(lines), err=True)
+        say_lines(lines)
     for entry_point, reason in outputs.failed:
         noun = _GROUP_NOUNS[entry_point.group]
-        typer.echo(
+        say(
             f"warning: the {noun} {entry_point.name} from "
             f"{_described(entry_point.distribution, entry_point.version)} could not be "
-            f"loaded: {reason}",
-            err=True,
+            f"loaded: {reason}"
         )
     for key, distributions in sorted(outputs.collisions.items()):
         kind, _, name = key.partition(":")
-        typer.echo(
+        say(
             f"warning: the {_OUTPUT_NOUNS[kind]} {name} is installed by "
             f"{len(distributions)} distributions ({', '.join(distributions)}); selecting it "
-            f"is refused",
-            err=True,
+            f"is refused"
         )
     return len(outputs.refused) + len(outputs.failed) + len(outputs.collisions)
 
@@ -413,11 +405,10 @@ def _warn_about_unpinnable(present: Lock) -> None:
     if not present.unlocked:
         return
     shown = present.unlocked[:_NAMED_IN_A_WARNING]
-    typer.echo(
+    say(
         f"note: {len(present.unlocked)} extension(s) are registered by packages that declare "
         f"no manifest, so they are recorded but not attributed to a pack: "
-        f"{', '.join(shown)}" + (" …" if len(present.unlocked) > len(shown) else ""),
-        err=True,
+        f"{', '.join(shown)}" + (" …" if len(present.unlocked) > len(shown) else "")
     )
 
 

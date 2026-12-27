@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.contract import ContractError, SecurityContract, load_contract
 from guardana.core.formats.names import file_suffix
@@ -27,7 +28,6 @@ from guardana.core.rule import Rule
 from guardana.core.runner import refused_by_this_run
 from guardana.core.target import dimensions_of
 from guardana.core.trace import Dimension
-from guardana.report._text import printable
 from guardana.rules.contract import ContractCompilation, compile_contract, compile_contracts
 
 _SUFFIXES = (".yaml", ".yml")
@@ -101,10 +101,30 @@ def load_contracts_or_exit(paths: list[Path]) -> list[SecurityContract]:
     """Read every contract, or exit `3` naming each bad file."""
     read = read_contracts(paths)
     for problem in read.problems:
-        typer.echo(f"error: {problem}", err=True)
+        say(f"error: {problem}")
     if read.problems:
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     return list(read.contracts)
+
+
+def contract_conflicts(contracts: Sequence[SecurityContract]) -> tuple[str, ...]:
+    """Return the refusal a run gives when two of `contracts` produce one rule id.
+
+    Contracts about different AI systems never meet in one run, so each system a contract
+    names is compiled for on its own, as the run about it does.
+    """
+    systems = dict.fromkeys(
+        contract.applies_to.ai_system
+        for contract in contracts
+        if contract.applies_to.ai_system is not None
+    )
+    problems: list[str] = []
+    for ai_system in systems or (None,):
+        try:
+            compile_contracts(contracts, ai_system)
+        except ContractError as exc:
+            problems.append(str(exc))
+    return tuple(dict.fromkeys(problems))
 
 
 def contract_files(path: Path) -> list[Path]:
@@ -262,7 +282,7 @@ def wire_contracts(
     try:
         compiled = compile_contracts(contracts, ai_system)
     except ContractError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     for rule in compiled.rules:
         registry.register_rule(rule)
@@ -292,13 +312,13 @@ def name_contract_rules(registry: Registry, contracts: Sequence[SecurityContract
 def name_profile_contract_rules(registry: Registry, profile: Profile, *, warn: bool) -> None:
     """Name on `registry` the rule ids of every contract the profile names that reads.
 
-    With `warn`, each contract that does not read is named on stderr, once and in one line.
+    With `warn`, each contract that does not read, and each refusal a run gives two that
+    produce one rule id, is named on stderr, once and in one line.
     """
     read = read_contracts(contract_paths(profile, []))
     if warn:
-        for problem in dict.fromkeys(read.problems):
-            in_one_line = " ".join(line.strip() for line in problem.splitlines())
-            typer.echo(f"warning: {printable(in_one_line)}", err=True)
+        for problem in dict.fromkeys((*read.problems, *contract_conflicts(read.contracts))):
+            say(f"warning: {problem}")
     name_contract_rules(registry, read.contracts)
 
 

@@ -3,6 +3,7 @@ import os
 from urllib.error import HTTPError, URLError
 
 import typer
+from guardana.cli._stderr import one_line, say
 from guardana.core.manifest import DeploymentRef, RunManifest
 from guardana.core.output import RESERVED_REPORTER_NAMES, is_output_name, sanitise_reason
 from guardana.core.report import ScanResult
@@ -92,7 +93,7 @@ def check_reporter_url(url: str | None) -> None:
     try:
         check_collector_url(url.removeprefix(_SERVER_SCHEME))
     except ValueError as exc:
-        raise typer.BadParameter(str(exc), param_hint="--reporter") from exc
+        raise typer.BadParameter(one_line(str(exc)), param_hint="--reporter") from exc
 
 
 _MAX_DETAIL_BYTES = 64 * 1024
@@ -155,23 +156,18 @@ def submit_safely(  # noqa: PLR0913 — a destination, a run, and whether it mus
         # reason, and telling that operator to "check the schema version" sends
         # them after the wrong thing entirely — the same mistake as reading a
         # database outage as a rejected credential.
-        typer.echo(
+        say(
             f"{level}: the collector rejected this submission (HTTP {exc.code}): "
-            f"{sanitise_reason(_why(exc), secrets)}{suffix}",
-            err=True,
+            f"{sanitise_reason(_why(exc), secrets)}{suffix}"
         )
         return False
     except _NOT_DELIVERED as exc:
-        typer.echo(
-            f"{level}: could not submit to reporter: {sanitise_reason(str(exc), secrets)}{suffix}",
-            err=True,
-        )
+        say(f"{level}: could not submit to reporter: {sanitise_reason(str(exc), secrets)}{suffix}")
         return False
     if reporter.accepted_uncompared:
         named = f"run {run.run_id}" if run is not None else "this run"
-        typer.echo(
+        say(
             f"warning: the collector accepted {named} as a retry without comparing it: the run "
-            f"it holds predates content digests, so different content would not be noticed",
-            err=True,
+            f"it holds predates content digests, so different content would not be noticed"
         )
     return True

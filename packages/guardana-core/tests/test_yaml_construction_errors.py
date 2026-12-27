@@ -5,7 +5,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 from _yaml_input_cases import DEEPLY_NESTED, UNBUILDABLE_BLOCK_SCALARS, UNBUILDABLE_SCALARS
+from guardana.core._yaml import load_yaml
 from guardana.core.contract import ContractError, load_contract
 from guardana.core.fixtures import FixturesError, load_fixtures
 from guardana.core.pack import PackError, load_manifest
@@ -162,3 +164,52 @@ def test_a_document_nested_past_the_stack_keeps_the_documented_error(
     message = str(caught.value)
     assert message.startswith(prefix.format(path=path))
     assert "nests deeper" in message
+
+
+@pytest.mark.parametrize("reader", _READERS)
+@pytest.mark.parametrize(
+    ("body", "place"),
+    [
+        ('name: x\napi_key: "sk-live-EXAMPLE" oops: [\n', "line 2, column 28"),
+        ("name: x\nsk-live-EXAMPLE: b: c\n", "line 2, column 19"),
+        ("name: x\napi_key: !vault sk-live-EXAMPLE\n", "line 2, column 10"),
+        ("name: x\n{sk-live-EXAMPLE: 1}: y\n", "line 2, column 1"),
+        ('name: "sk-live-EXAMPLE \\UFFFFFFFF"\n', "line 1, column 26"),
+    ],
+    ids=["syntax", "nested-value", "unknown-tag", "mapping-as-key", "escape-out-of-range"],
+)
+def test_a_document_that_cannot_be_read_says_where_and_quotes_none_of_it(
+    tmp_path: Path,
+    reader: tuple[Callable[[Path], object], type[Exception], str],
+    body: str,
+    place: str,
+) -> None:
+    load, error, _prefix = reader
+    path = tmp_path / "input.yaml"
+    path.write_text(body, encoding="utf-8")
+
+    with pytest.raises(error) as caught:
+        load(path)
+
+    message = str(caught.value)
+    assert place in message
+    assert "sk-live" not in message
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "*hunter2secret",
+        "!hunter2secret",
+        "!hunter2'secret",
+        "!!hunter2secret",
+        "!hunter2!secret x",
+        "[&hunter2 a, &hunter2 b, *hunter2secret]",
+    ],
+)
+def test_an_unquoted_password_that_reads_as_yaml_syntax_is_not_quoted(value: str) -> None:
+    with pytest.raises(yaml.YAMLError) as raised:
+        load_yaml(f"name: x\npassword: {value}\n")
+
+    assert "hunter2" not in str(raised.value)
+    assert "line 2, column" in str(raised.value)

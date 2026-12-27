@@ -9,6 +9,7 @@ from guardana.cli._formats import ReportFormat
 from guardana.cli._plugins import DEFAULT_MODE, resolve_trust
 from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._profile_files import ProfileFiles, read_profile_files
+from guardana.cli._stderr import one_line, say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.profile import Profile
 from guardana.core.registry import Registry
@@ -107,7 +108,7 @@ def validate(
     """
     prof = resolve_profile(profile, preset)
     _refuse_problems(_read_files(prof))
-    typer.echo(f"✓ {prof.name} is valid.")
+    typer.echo(one_line(f"✓ {prof.name} is valid."))
 
 
 def _read_files(profile: Profile) -> ProfileFiles:
@@ -119,7 +120,7 @@ def _read_files(profile: Profile) -> ProfileFiles:
 def _refuse_problems(files: ProfileFiles) -> None:
     """Print each problem and exit `3`, as the run would on the first of them."""
     for problem in files.problems:
-        typer.echo(f"error: {problem}", err=True)
+        say(f"error: {problem}")
     if files.problems:
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
@@ -131,9 +132,9 @@ def explain(
 ) -> None:
     """Print the settings actually in force, defaults included, and exit `3` on a problem.
 
-    A contract, calibration or rule the profile names and a run could not load, or an
-    include pattern none of the profile's rules matches, is printed as a problem and
-    fails the command, as it would fail the run.
+    A contract, calibration or rule the profile names and a run could not load, contracts
+    that produce one rule id, or an include pattern none of the profile's rules matches, is
+    printed as a problem and fails the command, as it would fail the run.
     """
     prof = resolve_profile(profile, preset)
     files = _read_files(prof)
@@ -150,16 +151,17 @@ def _print_human(resolved: dict[str, object]) -> None:
         if section == "problems":
             continue
         if not isinstance(values, dict):
-            typer.echo(f"{section}: {values}")
+            typer.echo(one_line(f"{section}: {values}"))
             continue
         typer.echo(f"{section}:")
         for key, value in values.items():
             if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
                 typer.echo(f"  {key}:")
                 for item in value:
-                    typer.echo(f"    - {', '.join(f'{k}: {v}' for k, v in item.items())}")
+                    described = ", ".join(f"{k}: {v}" for k, v in item.items())
+                    typer.echo(one_line(f"    - {described}"))
             else:
-                typer.echo(f"  {key}: {value}")
+                typer.echo(one_line(f"  {key}: {value}"))
 
 
 config_app.command(name="validate")(validate)

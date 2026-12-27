@@ -48,7 +48,7 @@ def test_the_starter_first_run_keeps_its_exit_codes_on_a_cp1252_pipe(tmp_path: P
     assert "✓" in doctor.stdout.decode("utf-8")
 
 
-def test_a_narrow_stream_is_switched_to_utf8_and_a_utf8_stream_is_left_alone(
+def test_a_narrow_stream_is_switched_to_utf8_and_a_utf8_stream_escapes_what_it_cannot_carry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     narrow = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
@@ -58,10 +58,37 @@ def test_a_narrow_stream_is_switched_to_utf8_and_a_utf8_stream_is_left_alone(
 
     cli_main._write_every_character()
 
+    wide.write("\ud800")
+    wide.flush()
+    assert wide.buffer.getvalue() == b"\\ud800"
     narrow.write("✖ naïve")
     narrow.flush()
     assert narrow.buffer.getvalue().decode("utf-8") == "✖ naïve"
-    assert (wide.encoding, wide.errors) == ("UTF-8", "strict")
+    assert (wide.encoding, wide.errors) == ("UTF-8", "backslashreplace")
+
+
+def test_a_stream_of_the_c_locale_escapes_every_surrogate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="surrogateescape")
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    cli_main._write_every_character()
+
+    stream.write("\ud800 \udcff")
+    stream.flush()
+    assert stream.buffer.getvalue() == b"\\ud800 \\udcff"
+
+
+def test_a_stream_that_already_carries_every_surrogate_keeps_its_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lenient = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="replace")
+    monkeypatch.setattr(sys, "stdout", lenient)
+
+    cli_main._write_every_character()
+
+    assert lenient.errors == "replace"
 
 
 def test_a_missing_stream_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:

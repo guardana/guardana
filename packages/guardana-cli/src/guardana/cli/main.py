@@ -8,6 +8,7 @@ from typing import NoReturn
 
 import typer
 from guardana.cli._exit import print_debug_traceback
+from guardana.cli._stderr import say
 from guardana.cli.analyze_trace import analyze_trace
 from guardana.cli.baseline import baseline_app
 from guardana.cli.calibrate import calibrate_command
@@ -153,15 +154,22 @@ _TYPER_INTERRUPT_EXIT = 130
 
 
 def _write_every_character() -> None:
-    """Switch stdout and stderr to UTF-8 when their encoding cannot carry every character.
+    """Switch stdout and stderr to UTF-8 that escapes what it cannot carry.
 
     A Windows pipe or redirect uses the ANSI code page, which has no `✖` or `✓` and no
     character a scanned file's name or evidence may hold; writing one would end the
     command as an internal error. UTF-8 is what Python's UTF-8 mode writes and CI logs read.
+    UTF-8 itself has no form for a lone surrogate, which a YAML escape or a file name can hold,
+    and `surrogateescape`, which Python picks under the `C` and `C.UTF-8` locales, carries only
+    some.
     """
     for stream in (sys.stdout, sys.stderr):
-        if isinstance(stream, io.TextIOWrapper) and codecs.lookup(stream.encoding).name != "utf-8":
+        if not isinstance(stream, io.TextIOWrapper):
+            continue
+        if codecs.lookup(stream.encoding).name != "utf-8":
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        elif stream.errors in ("strict", "surrogateescape"):
+            stream.reconfigure(errors="backslashreplace")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -188,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 def _exit_interrupted() -> NoReturn:
-    typer.echo("guardana: interrupted before the command finished.", err=True)
+    say("guardana: interrupted before the command finished.")
     raise SystemExit(int(ExitCode.INTERRUPTED))
 
 
@@ -198,10 +206,9 @@ def _exit_redaction_bound(error: RedactionBoundError) -> NoReturn:
     The code is `5`, unless the run had already stopped: a stop keeps its own code.
     """
     print_debug_traceback(error)
-    typer.echo(
+    say(
         f"error: the run's results could not be redacted: {error.pattern} {error.failure} "
-        "— nothing was written or sent",
-        err=True,
+        "— nothing was written or sent"
     )
     stopped = error.stopped_by
     code = ExitCode.INTERNAL_ERROR if stopped is None else ExitCode(stop_exit_code(stopped))
@@ -210,9 +217,8 @@ def _exit_redaction_bound(error: RedactionBoundError) -> NoReturn:
 
 def _exit_internal_error(error: Exception) -> NoReturn:
     print_debug_traceback(error)
-    typer.echo(
+    say(
         f"guardana: internal error ({type(error).__name__}); this is a Guardana defect, "
-        "please report it. Set GUARDANA_DEBUG=1 to print the traceback.",
-        err=True,
+        "please report it. Set GUARDANA_DEBUG=1 to print the traceback."
     )
     raise SystemExit(int(ExitCode.INTERNAL_ERROR))

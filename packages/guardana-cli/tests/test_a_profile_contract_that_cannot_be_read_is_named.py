@@ -226,6 +226,19 @@ def test_a_scan_names_every_contract_it_cannot_read_and_not_the_one_it_can(tmp_p
     assert str(tmp_path / "missing.yaml") in missing
 
 
+def test_a_scan_warns_once_about_contracts_no_run_could_grade_together(tmp_path: Path) -> None:
+    _workspace(tmp_path)
+    (tmp_path / "one.yaml").write_text(_CONTRACT, encoding="utf-8")
+    (tmp_path / "two.yaml").write_text(_CONTRACT, encoding="utf-8")
+    _profile(tmp_path, "one.yaml", "two.yaml")
+
+    result, _report = _scan_json(tmp_path)
+
+    assert result.exit_code == ExitCode.OK, result.output
+    (warning,) = _warnings(result)
+    assert "two contracts produce the rule id 'contract.checkout.never-shell'" in warning
+
+
 def test_a_scan_says_nothing_about_a_contract_it_can_read(tmp_path: Path) -> None:
     _workspace(tmp_path)
     (tmp_path / "good.yaml").write_text(_CONTRACT, encoding="utf-8")

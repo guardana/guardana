@@ -18,6 +18,7 @@ from guardana.cli._paths import is_file, is_link
 from guardana.cli._plugins import admission_forms
 from guardana.cli._reporting import split_reporter
 from guardana.cli._sidecar import digest_of
+from guardana.cli._stderr import say, say_lines
 from guardana.cli.exit_codes import ExitCode, code_for
 from guardana.core.budget import BudgetExhausted
 from guardana.core.gate import GateOutcome
@@ -70,7 +71,7 @@ def refuse_selection(exc: OutputSelectionError) -> typer.Exit:
         first, *rest = admission_forms(list(exc.distributions))
         lines.append(f"  to load it, state the trust, narrowest first: {first}")
         lines.extend(f"    or {form}" for form in rest)
-    typer.echo("\n".join(lines), err=True)
+    say_lines(lines)
     return typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
@@ -128,10 +129,9 @@ def refuse_output_beside(flag: str, given: object, output: Path | None) -> None:
     would later be read as this one.
     """
     if given is not None and output is not None:
-        typer.echo(
+        say(
             f"error: {flag} writes no report, so --output {output} would be left as it is "
-            f"— pass one or the other",
-            err=True,
+            f"— pass one or the other"
         )
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
@@ -139,10 +139,7 @@ def refuse_output_beside(flag: str, given: object, output: Path | None) -> None:
 def warn_without_a_reporter(delivery_required: bool, reporter: str | None) -> None:
     """Say once on stderr that the profile requires a delivery this run cannot make."""
     if delivery_required and not reporter:
-        typer.echo(
-            "warning: the profile sets delivery.required, and this run names no --reporter",
-            err=True,
-        )
+        say("warning: the profile sets delivery.required, and this run names no --reporter")
 
 
 def select_outputs(
@@ -240,7 +237,7 @@ class RunOutputs:
         self._settled = True
         if self.reporter is not None:
             line = format_delivery_line(self.reporter.name, self.reporter.destination, delivery)
-            typer.echo(line, err=True)
+            say(line)
 
     def write(
         self, verification: Verification, output: Path | None, *, keeps_exchanges: bool = False
@@ -283,10 +280,9 @@ class RunOutputs:
         except BoundaryError as exc:
             print_debug_traceback(exc.__cause__ or exc)
             _print_verdict(verification)
-            typer.echo(
+            say(
                 f"error: the run could not be redacted for the format {exc.name}: {exc.reason} "
-                f"— nothing was written; {_DEFECT}",
-                err=True,
+                f"— nothing was written; {_DEFECT}"
             )
             _remove_earlier(output)
             self._not_produced(verification, ExitCode.INTERNAL_ERROR)
@@ -299,10 +295,9 @@ class RunOutputs:
     ) -> NoReturn:
         owner = exc.origin.distribution or "the distribution that installed it"
         _print_verdict(verification)
-        typer.echo(
+        say(
             f"error: the format {exc.name} from {_distribution(exc.origin)} failed: "
-            f"{sanitise_reason(exc.reason)} — nothing was written; report it to {owner}",
-            err=True,
+            f"{sanitise_reason(exc.reason)} — nothing was written; report it to {owner}"
         )
         _remove_earlier(output)
         self._not_produced(verification, ExitCode.OUTPUT_FAILED)
@@ -316,7 +311,7 @@ class RunOutputs:
         """Say the report was not produced to the reporter or collector, then exit with `code`."""
         self.not_sent(NOT_PRODUCED)
         if self.collector:
-            typer.echo(f"warning: nothing was forwarded to the collector: {NOT_PRODUCED}", err=True)
+            say(f"warning: nothing was forwarded to the collector: {NOT_PRODUCED}")
         raise typer.Exit(code=_unless_stopped(verification, code))
 
     def deliver(self, verification: Verification) -> Delivery | None:
@@ -334,10 +329,9 @@ class RunOutputs:
             self._delivering = False
             print_debug_traceback(exc.__cause__ or exc)
             _print_verdict(verification)
-            typer.echo(
+            say(
                 f"error: the run could not be redacted for the reporter {exc.name}: "
-                f"{exc.reason} — nothing was sent; {_DEFECT}",
-                err=True,
+                f"{exc.reason} — nothing was sent; {_DEFECT}"
             )
             self._line(Delivery(DeliveryStatus.NOT_SENT, detail=f"redaction failed: {exc.reason}"))
             raise typer.Exit(code=_unless_stopped(verification, ExitCode.INTERNAL_ERROR)) from exc
@@ -363,10 +357,9 @@ class RunOutputs:
         failed = self._delivery is not None and self._delivery.status is DeliveryStatus.UNKNOWN
         if delivery_required:
             if self._delivery is not None and self._delivery.status is not DeliveryStatus.DELIVERED:
-                typer.echo(
+                say(
                     f"error: the profile sets delivery.required, and the delivery was "
-                    f"{self._delivery.status}",
-                    err=True,
+                    f"{self._delivery.status}"
                 )
                 failed = True
             failed = failed or collector_acknowledged is False
@@ -437,14 +430,13 @@ def remove_earlier_exchanges(
     sidecar = exchanges_path(output)
     partner = recorded_by_partner(output)
     if partner is not None:
-        typer.echo(f"warning: kept {sidecar}: it holds the exchanges {partner} recorded", err=True)
+        say(f"warning: kept {sidecar}: it holds the exchanges {partner} recorded")
         return
     if owned is None or digest_of(sidecar) != owned:
         if is_file(sidecar) or is_link(sidecar):
-            typer.echo(
+            say(
                 f"warning: kept {sidecar}: no run saved at {output} before this one recorded "
-                f"it, so it is not an earlier run's exchanges",
-                err=True,
+                f"it, so it is not an earlier run's exchanges"
             )
         return
     if keep_protected and _protected(sidecar):
@@ -463,10 +455,9 @@ def _protected(path: Path) -> bool:
     """
     if not path.is_file() or os.access(path, os.W_OK):
         return False
-    typer.echo(
+    say(
         f"warning: kept {path}: it is not writable, so it still holds what was there "
-        f"before this run",
-        err=True,
+        f"before this run"
     )
     return True
 
@@ -478,9 +469,9 @@ def _remove(path: Path, *, removed: str, kept: str) -> None:
     try:
         path.unlink()
     except OSError as exc:
-        typer.echo(f"warning: {kept}: could not remove it: {exc}", err=True)
+        say(f"warning: {kept}: could not remove it: {exc}")
         return
-    typer.echo(removed, err=True)
+    say(removed)
 
 
 def _end_unacknowledged(verification: Verification) -> NoReturn:
@@ -493,7 +484,7 @@ def _end_unacknowledged(verification: Verification) -> NoReturn:
 
 def print_verdict(outcome: GateOutcome, code: ExitCode) -> None:
     """Print the line that says which verdict, and which code, a replaced exit stands for."""
-    typer.echo(f"the run's verdict: {outcome} (exit {int(code)})", err=True)
+    say(f"the run's verdict: {outcome} (exit {int(code)})")
 
 
 def _print_verdict(verification: Verification) -> None:

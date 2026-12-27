@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.profile import (
     PRESET_NAMES,
@@ -32,6 +33,6 @@ def resolve_profile(profile_path: Path | None, preset_name: str | None) -> Profi
         if profile_path is not None:
             return load_profile(profile_path)
     except (ProfileError, ValueError) as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     return default_profile()

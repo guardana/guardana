@@ -219,8 +219,9 @@ contracts:
   - ./contracts/support.yaml
 ```
 
-A missing path, a directory with no contracts or a file that fails to parse causes
-`guardana analyze-trace` to exit `3`. Only `guardana analyze-trace` grades contracts.
+`guardana analyze-trace` exits `3` for a missing path, a directory with no contracts, a
+file that fails to parse, two contracts that produce the same rule id or one contract
+listed twice. Only `guardana analyze-trace` grades contracts.
 `guardana config validate --profile`, `guardana config explain --profile` and
 `guardana doctor --profile` also exit `3` for these problems.
 

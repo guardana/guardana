@@ -9,6 +9,7 @@ would be the same failure as a budget nothing enforces.
 from dataclasses import replace
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import Budgets, parse_duration
 
@@ -28,7 +29,7 @@ def override(  # noqa: PLR0913 — one keyword per budget flag
         try:
             seconds = parse_duration(max_duration)
         except ValueError as exc:
-            typer.echo(f"error: {exc}", err=True)
+            say(f"error: {exc}")
             raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     return replace(
         budgets,

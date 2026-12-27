@@ -4,6 +4,7 @@ from typing import TypeVar
 from urllib.error import URLError
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.evaluator.config import JudgeUnavailableError, safe_url
 from guardana.core.monitor import TargetStoppedError
@@ -64,7 +65,7 @@ def report_target_stop(verification: Verification) -> None:
     The run is saved and gated as any other; this names the cause the exit code `4` stands for.
     """
     for message in verification.stop_messages:
-        typer.echo(f"error: {message}", err=True)
+        say(f"error: {message}")
 
 
 def run_judged(action: Callable[[], T]) -> T:
@@ -76,7 +77,7 @@ def run_judged(action: Callable[[], T]) -> T:
     try:
         return action()
     except JudgeUnavailableError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.TARGET_UNAVAILABLE) from exc
 
 
@@ -113,11 +114,11 @@ def run_against_endpoint(
     try:
         return run_judged(action)
     except TargetStoppedError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.TARGET_UNAVAILABLE) from exc
     except (URLError, OSError, EndpointError) as exc:
         said = describe_failure(exc, shown, quoting, remedies_for(accepts))
-        typer.echo(f"error: {said}", err=True)
+        say(f"error: {said}")
         raise typer.Exit(code=ExitCode.TARGET_UNAVAILABLE) from exc
 
 

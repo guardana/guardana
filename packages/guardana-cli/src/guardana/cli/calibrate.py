@@ -22,6 +22,7 @@ from guardana.cli._plugins import (
     warn_about_load_errors,
 )
 from guardana.cli._profile import resolve_profile
+from guardana.cli._stderr import one_line, say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted
 from guardana.core.calibration import CalibrationReport, calibrate
@@ -112,7 +113,7 @@ def calibrate_command(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI fl
     try:
         samples = load_corpus(corpus or bundled_corpus())
     except CorpusError as exc:
-        raise typer.BadParameter(str(exc)) from exc
+        raise typer.BadParameter(one_line(str(exc))) from exc
 
     report = _measure(grader, samples, registry.evaluator_origin(evaluator), prof.privacy)
     typer.echo(_render(report, len(samples), starter=corpus is None))
@@ -149,10 +150,9 @@ def _measure(
             f"of evaluator {grader.id!r}", lambda: calibrate(grader, samples), privacy=privacy
         )
     except BudgetExhausted as exc:
-        typer.echo(
+        say(
             f"error: {exc} — the calibration stopped before every sample was graded, "
-            f"so nothing was measured or recorded",
-            err=True,
+            f"so nothing was measured or recorded"
         )
         raise typer.Exit(code=ExitCode.BUDGET_EXHAUSTED) from exc
     except typer.Exit as exc:
@@ -207,11 +207,10 @@ def _end_with_failed_evaluator(
     """
     print_debug_traceback(exc)
     owner = origin.distribution or "the distribution that installed it"
-    typer.echo(
+    say(
         f"error: evaluator {evaluator!r} raised {type(raised).__name__} while grading — "
         f"nothing was measured or recorded; report it to {owner}. "
-        f"Set GUARDANA_DEBUG=1 to print the traceback.",
-        err=True,
+        f"Set GUARDANA_DEBUG=1 to print the traceback."
     )
     raise typer.Exit(code=ExitCode.INTERNAL_ERROR) from exc
 
@@ -226,17 +225,14 @@ def _record(report: CalibrationReport, corpus: Path | None, destination: Path) -
     caveat" is not available: the manifest carries the number, not the prose.
     """
     if not report.is_reliable:
-        typer.echo(
-            f"error: not recording an unreliable measurement — {report.caveat}",
-            err=True,
-        )
+        say(f"error: not recording an unreliable measurement — {report.caveat}")
         return
     existing: dict[str, RecordedCalibration] = {}
     if destination.exists():
         try:
             existing = load_calibrations(destination)
         except CalibrationStoreError as exc:
-            raise typer.BadParameter(str(exc)) from exc
+            raise typer.BadParameter(one_line(str(exc))) from exc
     measured = RecordedCalibration(
         evaluator=report.evaluator_id,
         dataset_digest=corpus_digest(corpus or bundled_corpus()),
@@ -261,7 +257,11 @@ def _record(report: CalibrationReport, corpus: Path | None, destination: Path) -
             specificity=report.specificity,
         )
     existing[report.evaluator_id] = measured
-    write_calibrations(destination, existing)
+    try:
+        write_calibrations(destination, existing)
+    except OSError as exc:
+        say(f"error: could not write the measurement to {destination}: {exc}")
+        raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     typer.echo(f"recorded {report.evaluator_id} in {destination}")
 
 

@@ -5,6 +5,7 @@ import sys
 import traceback
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode, code_for
 from guardana.core.gate import GateOutcome
 from guardana.core.profile import ProfileError
@@ -31,7 +32,7 @@ def refuse_unenforceable_budget(exc: Exception) -> typer.Exit:
     always "you asked for a ceiling nothing here can hold", which is a `3` and not
     a security verdict.
     """
-    typer.echo(f"error: {exc}", err=True)
+    say(f"error: {exc}")
     return typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
@@ -41,7 +42,7 @@ def refuse_invalid_profile(exc: ProfileError) -> typer.Exit:
     A `3`, never the gate's code: a typo in `guardana.yaml` must not read as a
     security verdict, nor as a crash.
     """
-    typer.echo(f"error: {exc}", err=True)
+    say(f"error: {exc}")
     return typer.Exit(code=ExitCode.INVALID_USAGE)
 
 

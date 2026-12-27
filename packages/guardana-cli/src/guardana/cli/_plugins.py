@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import typer
+from guardana.cli._stderr import say, say_lines
 from guardana.core.entrypoints import InstalledEntryPoint
 from guardana.core.plugins import PluginMode, PluginTrust, normalize_distribution
 from guardana.core.profile import Profile
@@ -114,10 +115,7 @@ def warn_about_load_errors(registry: Registry, resolved: ResolvedTrust, *, what:
     """
     errors = registry.load_errors if resolved.stated else load_failures(registry)
     for error in errors:
-        typer.echo(
-            f"warning: could not load {what} — {error.source} ({error.stage}): {error.reason}",
-            err=True,
-        )
+        say(f"warning: could not load {what} — {error.source} ({error.stage}): {error.reason}")
 
 
 def admission_forms(distributions: Sequence[str]) -> tuple[str, ...]:
@@ -175,7 +173,7 @@ def hint_refused_plugins(registry: Registry, resolved: ResolvedTrust) -> None:
     first, *rest = admission_forms(list(named))
     lines.append(f"  to load them, state the trust, narrowest first: {first}")
     lines.extend(f"    or {form}" for form in rest)
-    typer.echo("\n".join(lines), err=True)
+    say_lines(lines)
 
 
 __all__ = [
