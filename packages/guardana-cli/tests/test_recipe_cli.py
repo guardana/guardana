@@ -8,8 +8,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import threading
+import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -764,6 +766,23 @@ def test_a_mistyped_recipe_name_leaves_its_neighbours_artifact_alone(
     assert _invoke("run", str(recipe)).exit_code == ExitCode.OK
 
     result = _invoke("run", str(tmp_path / "guardana-recipe.yml"))
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert _status(recipe) == "complete"
+    assert (_artifact(recipe) / "run.json").is_file()
+
+
+@pytest.mark.parametrize("name", ["guardana-recipe.lock.yaml", "run.json"])
+def test_a_run_of_a_file_a_run_writes_leaves_the_finished_artifact_alone(
+    tmp_path: Path, wire: _Wire, name: str
+) -> None:
+    recipe = _team(tmp_path, wire.url)
+    _locked(recipe)
+    assert _invoke("run", str(recipe)).exit_code == ExitCode.OK
+    if name == "run.json":
+        shutil.copy(_artifact(recipe) / name, tmp_path / name)
+
+    result = _invoke("run", str(tmp_path / name))
 
     assert result.exit_code == ExitCode.INVALID_USAGE
     assert _status(recipe) == "complete"
@@ -1808,3 +1827,125 @@ def test_unbuildable_profile_scalars_refuse_recipe_before_sending(
     assert "Traceback" not in text
     assert wire.requests == []
     assert lock.read_bytes() == before
+
+
+_NAMES_A_RUN_WRITES = (
+    "run.json",
+    "report.txt",
+    "junit.xml",
+    "run.exchanges.jsonl",
+    "guardana-recipe.lock.yaml",
+    MARKER,
+)
+
+
+def _named(tmp_path: Path, url: str, name: str) -> tuple[Path, str]:
+    """A team's recipe under another file name, and its text."""
+    recipe = _team(tmp_path, url)
+    renamed = recipe.rename(tmp_path / name)
+    return renamed, renamed.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", _NAMES_A_RUN_WRITES)
+def test_a_recipe_named_like_a_file_a_run_writes_is_refused_before_anything_is_sent(
+    tmp_path: Path, wire: _Wire, name: str
+) -> None:
+    recipe, text = _named(tmp_path, wire.url, name)
+
+    locked = _invoke("lock", str(recipe))
+    checked = _invoke("lock", "--check", str(recipe))
+    ran = _invoke("run", str(recipe))
+
+    for result in (locked, checked, ran):
+        assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+        assert f"a recipe file cannot be named {name}" in normalised(result.output)
+    assert recipe.read_text(encoding="utf-8") == text
+    assert wire.requests == []
+    out = _artifact(recipe)
+    assert sorted(p.name for p in out.iterdir()) == [MARKER, "junit.xml", "report.txt"]
+    assert json.loads((out / MARKER).read_text(encoding="utf-8"))["status"] == "refused"
+    suite = fromstring((out / "junit.xml").read_text(encoding="utf-8"))  # noqa: S314 — our own output
+    assert suite.get("errors") == "1"
+
+
+def test_a_recipe_that_is_a_link_to_its_own_lock_is_refused_and_kept(
+    tmp_path: Path, wire: _Wire
+) -> None:
+    held, text = _named(tmp_path, wire.url, "guardana-recipe.lock.yaml")
+    recipe = tmp_path / "guardana-recipe.yaml"
+    recipe.symlink_to(held.name)
+
+    for arguments in (("lock",), ("lock", "--check"), ("run",)):
+        result = _invoke(*arguments, str(recipe))
+        assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+        assert "are the same file" in normalised(result.output)
+    assert held.read_text(encoding="utf-8") == text
+    assert wire.requests == []
+
+
+def test_the_names_refused_to_a_recipe_are_every_name_a_run_writes(
+    tmp_path: Path, wire: _Wire
+) -> None:
+    recipe = _team(tmp_path, wire.url, extra="privacy:\n  keep_exchanges: true\n")
+    with recipe.open("a", encoding="utf-8") as file:
+        file.write("output:\n  exchanges: true\n")
+    _locked(recipe)
+
+    assert _invoke("run", str(recipe)).exit_code == ExitCode.OK
+
+    written = {p.name for p in _artifact(recipe).iterdir()}
+    assert written == {recipe.name, *_NAMES_A_RUN_WRITES}
+
+
+@pytest.mark.parametrize("name", ["RUN.JSON", "Guardana-Recipe.Lock.yaml"])
+def test_a_recipe_named_like_a_written_file_in_another_case_is_refused_where_they_are_one_file(
+    tmp_path: Path, wire: _Wire, name: str
+) -> None:
+    recipe, text = _named(tmp_path, wire.url, name)
+    if not (tmp_path / name.lower()).exists():
+        os.link(recipe, tmp_path / name.lower())
+
+    locked = _invoke("lock", str(recipe))
+    ran = _invoke("run", str(recipe))
+
+    assert locked.exit_code == ExitCode.INVALID_USAGE, locked.output
+    assert ran.exit_code == ExitCode.INVALID_USAGE, ran.output
+    assert f"a run writes its own {name.lower()}" in normalised(ran.output)
+    assert recipe.read_text(encoding="utf-8") == text
+    assert wire.requests == []
+
+
+def test_a_recipe_named_like_a_written_file_in_another_case_runs_where_they_are_two_files(
+    tmp_path: Path, wire: _Wire
+) -> None:
+    recipe, text = _named(tmp_path, wire.url, "RUN.JSON")
+    if (tmp_path / "run.json").exists():
+        pytest.skip("this disk opens both names as one file")
+    _locked(recipe)
+
+    result = _invoke("run", str(recipe))
+
+    assert result.exit_code == ExitCode.OK, result.output
+    out = _artifact(recipe)
+    assert (out / "RUN.JSON").read_text(encoding="utf-8") == text
+    assert "run" in json.loads((out / "run.json").read_text(encoding="utf-8"))
+
+
+def test_a_recipe_file_whose_name_has_two_unicode_forms_marks_its_artifact_by_either(
+    tmp_path: Path, wire: _Wire
+) -> None:
+    composed = "za\u017c\u00f3\u0142\u0107.yaml"
+    recipe, text = _named(tmp_path, wire.url, composed)
+    decomposed = tmp_path / unicodedata.normalize("NFD", composed)
+    if not decomposed.exists():
+        os.link(recipe, decomposed)
+    _locked(recipe)
+    assert _invoke("run", str(recipe)).exit_code == ExitCode.OK
+    recipe.write_text(f"{text}unknown: 1\n", encoding="utf-8")
+
+    result = _invoke("run", str(decomposed))
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    marker = json.loads((_artifact(recipe) / MARKER).read_text(encoding="utf-8"))
+    assert marker["status"] == "refused"
+    assert not (_artifact(recipe) / "run.json").exists()

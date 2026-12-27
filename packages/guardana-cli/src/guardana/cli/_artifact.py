@@ -12,7 +12,8 @@ import reprlib
 import shutil
 import stat
 import tempfile
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 from guardana.cli._paths import inspect_or_exit, is_directory, is_file, is_link, uninspected
@@ -90,6 +91,38 @@ def _a_plain_name(name: str) -> bool:
     return name not in {"", ".."} and "\0" not in name and Path(name).name == name
 
 
+def is_one_name(directory: Path, name: str, other: str) -> bool:
+    """Whether `name` and `other` are one name in `directory`, in the same Unicode form or not.
+
+    Some disks open a file by every Unicode form of its name and others keep the forms
+    apart, so the disk is asked. Another case is another name, on any disk.
+    """
+    if name == other:
+        return True
+    if unicodedata.normalize("NFC", name) != unicodedata.normalize("NFC", other):
+        return False
+    try:
+        return os.path.samestat((directory / name).lstat(), (directory / other).lstat())
+    except OSError:
+        return False
+
+
+def stored_names(
+    directory: Path, listed: Iterable[str], entries: Collection[str]
+) -> dict[str, str]:
+    """Map each name in `listed` that is among the `entries` of `directory` to its spelling there.
+
+    A disk may store a name in another Unicode form than a run wrote it in.
+    """
+    by_form = {unicodedata.normalize("NFC", entry): entry for entry in entries}
+    stored: dict[str, str] = {}
+    for name in listed:
+        entry = name if name in entries else by_form.get(unicodedata.normalize("NFC", name))
+        if entry is not None and is_one_name(directory, name, entry):
+            stored[name] = entry
+    return stored
+
+
 def claim(directory: Path, recipe: str) -> None:
     """Put a placeholder in `directory` saying the run has not finished.
 
@@ -120,8 +153,9 @@ def claim(directory: Path, recipe: str) -> None:
 def publish(directory: Path, files: Mapping[str, str], status: str) -> None:
     """Replace `directory` with exactly `files` and the marker, in one rename where possible.
 
-    Raises `OSError` when it cannot, with what was in `directory` still there. Files a finished
-    run wrote whole are then kept beside it, and a note on the error names where.
+    Raises `OSError` when it cannot, with what was in `directory` still there, and when the
+    disk takes two of the names for one. Files a finished run wrote whole are then kept beside
+    it, and a note on the error names where.
     """
     parent = directory.parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -130,12 +164,14 @@ def publish(directory: Path, files: Mapping[str, str], status: str) -> None:
     try:
         for name, text in files.items():
             # Bytes, so no platform translates line endings away from what a digest covers.
+            (staging / name).touch(exist_ok=False)
             (staging / name).write_bytes(text.encode("utf-8", "backslashreplace"))
         marker = {
             "schema_version": ARTIFACT_SCHEMA_VERSION,
             "status": status,
             "files": sorted(files),
         }
+        (staging / MARKER).touch(exist_ok=False)
         (staging / MARKER).write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
         whole = True
         retired = _swap_in(staging, directory)
@@ -237,6 +273,10 @@ def _by_writer(directory: Path) -> tuple[list[str], list[str]]:
         entry.name: is_directory(entry) and not is_link(entry) for entry in directory.iterdir()
     }
     listed = read_index(directory) if folders else None
-    indexed = set() if listed is None else {MARKER, *listed}
+    indexed = (
+        set()
+        if listed is None
+        else set(stored_names(directory, [MARKER, *listed], folders.keys()).values())
+    )
     written = sorted(name for name, folder in folders.items() if name in indexed and not folder)
     return written, sorted(folders.keys() - set(written))

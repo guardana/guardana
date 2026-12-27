@@ -219,7 +219,9 @@ to send anything when a pin moved, runs otherwise, and writes one directory a re
 guardana recipe lock --check         # in CI: fail when a pin moved, without writing
 guardana recipe run                  # check the pins, run, write the artifact directory
 </code></pre>
-<p>Each command reads <code>./guardana-recipe.yaml</code> unless you name another recipe file.</p>
+<p>Each command reads <code>./guardana-recipe.yaml</code> unless you name another recipe file. A recipe file
+cannot have the name of a file the run writes, as listed under the artifact table, or, for the
+lock, <code>guardana-recipe.lock.yaml</code>. The command exits <code>3</code> for such a name.</p>
 <h2 id="the-recipe">The recipe</h2>
 <p>You write the recipe; Guardana never rewrites it.</p>
 <pre><code class="language-yaml">schema_version: 1
@@ -456,16 +458,16 @@ path) has its generated scripts hashed too, so its pin can differ by installer.<
 </ul>
 <p>A distribution stays under <code>unpinned</code>, with the reason, when it holds more than 20,000 files or
 256 MiB (an editable install's <code>.pth</code> files and finders count toward both), when one of those
-<code>.pth</code> files or finders is larger than 64 KiB, when a symlink leads outside its directory, when
-a file in its editable directory is not a regular file (a FIFO, a device, a socket) or changes
-between the listing of the directory and its hashing, when its editable install loads code
-from outside its directory or maps its packages in a way Guardana cannot read, when it has no
-<code>RECORD</code> to read, when its <code>RECORD</code> lists an entry inside the install root without a hash, or
-when a file it installed outside the install root cannot be read or is not a regular file (a
-FIFO, a device, a socket). <code>unpinned</code> maps each
-<code>rule:&lt;id&gt;</code>, <code>evaluator:&lt;id&gt;</code> and <code>target:&lt;scheme&gt;</code> it registers — or <code>distribution:&lt;name&gt;</code>
-when it registers none of them — to that reason. <code>recipe run</code> computes the lock again on every
-run, so it hashes each editable tree again, within the same bounds.</p>
+<code>.pth</code> files or finders is larger than 64 KiB, when a symlink leads outside its directory or
+cannot be read, when a file in its editable directory is not a regular file (a FIFO, a device,
+a socket) or changes between the listing of the directory and its hashing, when its editable
+install loads code from outside its directory or maps its packages in a way Guardana cannot
+read, when it has no <code>RECORD</code> to read, when its <code>RECORD</code> lists an entry inside the install root
+without a hash, or when a file it installed outside the install root cannot be read or is not a
+regular file (a FIFO, a device, a socket). <code>unpinned</code> maps each <code>rule:&lt;id&gt;</code>, <code>evaluator:&lt;id&gt;</code>
+and <code>target:&lt;scheme&gt;</code> it registers — or <code>distribution:&lt;name&gt;</code> when it registers none of them —
+to that reason. <code>recipe run</code> computes the lock again on every run, so it hashes each editable
+tree again, within the same bounds.</p>
 <p>A lock written before <code>sources</code> existed (schema 1) is still read, with no <code>sources</code>; compared
 with the current configuration it drifts <code>source_added</code> for each distribution the lock now
 pins, beside the <code>guardana_changed</code> an upgrade brings. Run <code>guardana recipe lock</code> again.</p>

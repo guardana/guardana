@@ -8,6 +8,7 @@ Each test installs a fake distribution into a directory of its own on `sys.path`
 import ast
 import base64
 import dis
+import errno
 import hashlib
 import importlib
 import importlib.machinery
@@ -2416,4 +2417,180 @@ def test_a_path_entry_inside_an_archive_before_an_editable_finder_leaves_it_unpi
 
     assert pinned == (
         f"its {_FINDER}.py could be shadowed by {inside}, which Guardana cannot look into"
+    )
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(
+            "mode",
+            marks=pytest.mark.skipif(
+                os.chmod not in os.supports_follow_symlinks,
+                reason="a link has no mode of its own here",
+            ),
+        ),
+        pytest.param(
+            "failing readlink",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="needs unprivileged links"),
+        ),
+    ]
+)
+def unreadable(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[Path], None]:
+    """Return a function that makes a link unreadable, its target still opening through it."""
+    read = os.readlink
+    closed: set[str] = set()
+
+    def readlink(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> str:
+        if Path(path).name in closed:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return read(path, dir_fd=dir_fd)
+
+    def by_mode(link: Path) -> None:
+        os.chmod(link, 0, follow_symlinks=False)  # noqa: PTH101 — `Path.chmod` follows links
+
+    def by_failure(link: Path) -> None:
+        closed.add(link.name)
+        monkeypatch.setattr(os, "readlink", readlink)
+
+    return by_mode if request.param == "mode" else by_failure
+
+
+_UNREADABLE = f"its directory cannot be read: {os.strerror(errno.EACCES)}"
+
+
+@pytest.mark.parametrize("linked", ["helper.py", "vendored", "chained.py"])
+def test_a_symlink_that_cannot_be_read_leaves_the_directory_unpinned(
+    tmp_path: Path, unreadable: Callable[[Path], None], linked: str
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "helper.py").write_text("secret = 1\n", encoding="utf-8")
+    link = root / "src/acme_pack" / linked
+    if linked == "vendored":
+        link.symlink_to(outside, target_is_directory=True)
+    elif linked == "helper.py":
+        link.symlink_to(outside / "helper.py")
+    else:
+        (outside / "hop.py").symlink_to("helper.py")
+        link.symlink_to(outside / "hop.py")
+        link = outside / "hop.py"
+    unreadable(link)
+
+    assert tree_pin(root) == _UNREADABLE
+
+
+def test_a_symlink_that_loops_leaves_the_directory_unpinned(tmp_path: Path) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    (root / "src/acme_pack/loop.py").symlink_to("loop.py")
+
+    assert tree_pin(root) == f"its directory cannot be read: {os.strerror(errno.ELOOP)}"
+
+
+def test_a_symlink_to_a_loop_behind_a_missing_part_leaves_the_directory_unpinned(
+    tmp_path: Path,
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    (root / "loop").symlink_to("loop")
+    (root / "src/acme_pack/far.py").symlink_to("missing/../../../loop")
+
+    assert isinstance(tree_pin(root), str)
+
+
+def test_a_path_entry_that_loops_behind_a_missing_part_raises_nothing(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    (tmp_path / "loop").symlink_to("loop")
+    (tmp_path / "far").symlink_to("missing/../loop")
+    before = _with_finder(site, root, _finder({"acme_pack": str(root / "src/acme_pack")}, {}))
+    monkeypatch.setattr(sys, "path", [str(tmp_path / "far"), *sys.path])
+
+    after = pin_distribution_source("acme-pack")
+
+    assert isinstance(before, SourcePin)
+    assert after == before
+
+
+def test_a_checkout_behind_an_unreadable_link_named_as_a_site_directory_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unreadable: Callable[[Path], None]
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _install(checkout, "acme-linked", record="")
+    link = tmp_path / "site-packages"
+    link.symlink_to(checkout, target_is_directory=True)
+    monkeypatch.syspath_prepend(str(link))
+    importlib.invalidate_caches()
+    assert moves_under_one_version("acme-linked") is True
+    unreadable(link)
+
+    assert moves_under_one_version("acme-linked") is True
+
+
+def test_an_editable_install_reached_through_a_link_that_cannot_be_read_stays_unpinned(
+    tmp_path: Path, site: Path, unreadable: Callable[[Path], None]
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    link = tmp_path / "linked"
+    link.symlink_to(root, target_is_directory=True)
+    _editable(site, link)
+    assert isinstance(pin_distribution_source("acme-pack"), SourcePin)
+    unreadable(link)
+
+    assert pin_distribution_source("acme-pack") == _UNREADABLE
+
+
+def test_a_path_file_loading_code_through_a_link_that_cannot_be_read_stays_unpinned(
+    tmp_path: Path, site: Path, unreadable: Callable[[Path], None]
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    link = root / "code"
+    link.symlink_to(outside, target_is_directory=True)
+    _editable_with(site, root, {"acme.pth": f"{link}\n"})
+    unreadable(link)
+
+    assert pin_distribution_source("acme-pack") == (
+        f"its acme.pth loads code from {link}, which cannot be followed: "
+        f"{os.strerror(errno.EACCES)}"
+    )
+
+
+def test_an_unreadable_link_among_what_a_pin_leaves_out_changes_no_pin_when_it_lies_elsewhere(
+    tmp_path: Path, site: Path, unreadable: Callable[[Path], None]
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    _editable(site, root)
+    lock = tmp_path / "guardana-recipe.lock.yaml"
+    lock.symlink_to(tmp_path / "stored.yaml")
+    first = pin_distribution_source("acme-pack")
+    unreadable(lock)
+
+    assert isinstance(first, SourcePin)
+    assert pin_distribution_source("acme-pack", leave_out=[lock]) == first
+
+
+def test_a_finder_shadowed_through_a_link_that_cannot_be_read_leaves_it_unpinned(
+    tmp_path: Path,
+    site: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unreadable: Callable[[Path], None],
+) -> None:
+    root = _source_tree(tmp_path / "acme-pack")
+    _shadowed(site, root)
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    (planted / f"{_FINDER}.py").write_text("raise SystemExit('shadowed')\n", encoding="utf-8")
+    earlier = tmp_path / "earlier"
+    earlier.symlink_to(planted, target_is_directory=True)
+    monkeypatch.syspath_prepend(str(earlier))
+    unreadable(earlier)
+
+    assert pin_distribution_source("acme-pack") == (
+        f"its {_FINDER}.py is shadowed by {earlier / f'{_FINDER}.py'}, "
+        "which Python could import in its place"
     )

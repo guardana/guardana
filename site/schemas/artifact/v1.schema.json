@@ -26,7 +26,14 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^[^/\\\\]+$"
+        "pattern": "^[^/\\x00]+$",
+        "not": {
+          "enum": [
+            ".",
+            ".."
+          ]
+        },
+        "description": "The name of a file in this directory, as a run on Linux or macOS accepts it. A run also refuses text that is not valid Unicode. On Windows a run also refuses a name holding a backslash or a drive."
       },
       "uniqueItems": true
     }

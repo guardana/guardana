@@ -10,6 +10,7 @@ directory or a URL.
 
 import importlib.metadata
 import json
+import os
 import site
 import sysconfig
 from collections.abc import Callable, Iterable, Mapping
@@ -1085,12 +1086,15 @@ _SITE_DIRECTORY_NAMES = frozenset({"site-packages", "dist-packages"})
 
 
 def _in_site_directory(location: Path) -> bool:
-    """Whether `location` is a directory an installer puts distributions into."""
+    """Whether `location` is a directory an installer puts distributions into.
+
+    One that cannot be followed, such as an unreadable link, is not taken for one by its name.
+    """
     known = {*site.getsitepackages(), site.getusersitepackages()}
     known.update(sysconfig.get_paths()[key] for key in ("purelib", "platlib"))
     try:
-        resolved = location.resolve()
-        directories = {Path(path).resolve() for path in known}
+        resolved = Path(os.path.realpath(location, strict=True))
+        directories = {Path(os.path.realpath(path)) for path in known}
     except OSError:
         return False
     return resolved.name in _SITE_DIRECTORY_NAMES or resolved in directories

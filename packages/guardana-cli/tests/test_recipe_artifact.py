@@ -5,6 +5,8 @@ import itertools
 import json
 import os
 import sys
+import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 from xml.etree.ElementTree import fromstring
 
@@ -14,6 +16,7 @@ from guardana.cli import recipe as recipe_cli
 from guardana.cli._artifact import (
     ARTIFACT_SCHEMA_VERSION,
     MARKER,
+    ArtifactIndexError,
     ArtifactRefusedError,
     claim,
     publish,
@@ -489,3 +492,153 @@ def test_a_recipe_named_with_a_backslash_still_runs_twice(tmp_path: Path) -> Non
     claim(out, "support-bot")
 
     assert not (out / "team\\recipe.yaml").exists()
+
+
+_NAMES_OF_FILES = (
+    "run.json",
+    "team\\recipe.yaml",
+    "c:recipe.yaml",
+    ".hidden",
+    "...",
+    " ",
+    "two\nlines",
+    "ends with a line\n",
+    "..\n",
+    "za\u017c\u00f3\u0142\u0107.yaml",
+    "\U0001f600.yaml",
+    "not utf-8 \udc80\udcff",
+)
+_NAMES_OF_NO_FILE = (
+    "",
+    ".",
+    "..",
+    "/",
+    "/run.json",
+    "a/b",
+    "a/",
+    "./run.json",
+    "../run.json",
+    "a/\n",
+    "a\0b",
+    "\0",
+)
+_NAMES_OF_INVALID_UNICODE = ("\ud800", "a\udc7f", "\udd00b", "\udfff")
+"""Refused by a run alone: many regular expression engines cannot spell a surrogate."""
+
+
+@pytest.mark.skipif(os.sep != "/", reason="a backslash and a drive separate directories here")
+@pytest.mark.parametrize(
+    ("name", "accepted"),
+    [(name, True) for name in _NAMES_OF_FILES] + [(name, False) for name in _NAMES_OF_NO_FILE],
+    ids=ascii,
+)
+def test_the_published_schema_accepts_exactly_the_names_a_run_accepts(
+    tmp_path: Path, name: str, accepted: bool
+) -> None:
+    index = {"schema_version": ARTIFACT_SCHEMA_VERSION, "status": "complete", "files": [name]}
+    validator = Draft202012Validator(json.loads(_SCHEMA.read_text(encoding="utf-8")))
+
+    assert _run_accepts(tmp_path, name) is accepted
+    assert validator.is_valid(index) is accepted
+
+
+@pytest.mark.parametrize("name", _NAMES_OF_INVALID_UNICODE, ids=ascii)
+def test_a_run_refuses_a_name_that_is_no_valid_unicode(tmp_path: Path, name: str) -> None:
+    assert not _run_accepts(tmp_path, name)
+
+
+def _run_accepts(directory: Path, name: str) -> bool:
+    index = {"schema_version": ARTIFACT_SCHEMA_VERSION, "status": "complete", "files": [name]}
+    (directory / MARKER).write_text(json.dumps(index), encoding="utf-8")
+    try:
+        return read_index(directory) == [name]
+    except ArtifactIndexError:
+        return False
+
+
+def test_a_file_named_like_another_of_the_run_never_takes_its_place(tmp_path: Path) -> None:
+    out = tmp_path / "artifact"
+
+    with pytest.raises(FileExistsError):
+        publish(out, {"run.json": "{}", MARKER: "a recipe"}, status="complete")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+_COMPOSED = "za\u017c\u00f3\u0142\u0107.yaml"
+_DECOMPOSED = unicodedata.normalize("NFD", _COMPOSED)
+
+
+@pytest.fixture
+def decomposing_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """List every name decomposed and open it by either form, as HFS+ does."""
+    listed, status, unlink = Path.iterdir, Path.lstat, Path.unlink
+
+    def stored(path: Path) -> Path:
+        return path.with_name(unicodedata.normalize("NFC", path.name))
+
+    def iterdir(self: Path) -> Iterator[Path]:
+        for entry in listed(self):
+            yield entry.with_name(unicodedata.normalize("NFD", entry.name))
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(Path, "lstat", lambda self: status(stored(self)))
+    monkeypatch.setattr(
+        Path,
+        "unlink",
+        lambda self, missing_ok=False: unlink(stored(self), missing_ok=missing_ok),
+    )
+
+
+@pytest.mark.usefixtures("decomposing_disk")
+def test_a_name_the_disk_stores_decomposed_is_the_one_the_run_wrote(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "artifact"
+    publish(out, {_COMPOSED: "x", "run.json": "{}"}, status="complete")
+    assert _DECOMPOSED in {entry.name for entry in out.iterdir()}
+
+    claim(out, "support-bot")
+
+    assert {entry.name for entry in out.iterdir()} == {MARKER, "junit.xml", "report.txt"}
+    assert [entry.name for entry in tmp_path.iterdir()] == ["artifact"]
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.usefixtures("decomposing_disk")
+@pytest.mark.parametrize("removes", [True, False])
+def test_marking_refused_keeps_the_index_whole_where_names_are_stored_decomposed(
+    tmp_path: Path, removes: bool
+) -> None:
+    out = tmp_path / "artifact"
+    publish(out, {_COMPOSED: "x", "run.json": "{}"}, status="complete")
+
+    recipe_cli._mark_refused_in_place(out, "a reason", inputs=[], removes=lambda _name: removes)
+
+    kept = [] if removes else ["run.json", _COMPOSED]
+    assert read_index(out) == sorted(["junit.xml", "report.txt", *kept])
+    claim(out, "support-bot")
+
+
+def test_a_file_whose_name_only_looks_like_a_listed_one_is_never_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Most Linux disks keep the two forms apart, so the other one is somebody else's file."""
+    out = tmp_path / "artifact"
+    out.mkdir()
+    (out / _DECOMPOSED).write_text("mine", encoding="utf-8")
+    (out / MARKER).write_bytes(_index(files=[_COMPOSED]))
+    status = Path.lstat
+
+    def exact(self: Path) -> os.stat_result:
+        if self.name not in os.listdir(self.parent):  # noqa: PTH208
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self))
+        return status(self)
+
+    monkeypatch.setattr(Path, "lstat", exact)
+
+    with pytest.raises(ArtifactRefusedError, match="did not write"):
+        claim(out, "support-bot")
+    recipe_cli._mark_refused_in_place(out, "a reason", inputs=[], removes=lambda _name: True)
+
+    assert (out / _DECOMPOSED).read_text(encoding="utf-8") == "mine"
