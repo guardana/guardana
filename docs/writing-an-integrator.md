@@ -188,8 +188,11 @@ writer = resume_trace(path, trace_id=session, producer="acme-hook",
 ```
 
 It creates the file on the session's first event and continues it on every later one.
-It refuses a producer whose `instrumented` changed halfway through a session, a second
-session writing into the first one's file, and a file that has already signed off.
+It refuses a producer whose `instrumented` changes halfway through a session, a second
+session writing into the first one's file, a file that has already signed off, a file
+over 64 MiB, a path that is not a regular file and a file emptied, shortened, replaced
+or removed while the writer is open. `finish()` refuses to sign off a trace with more than 20,000
+spans.
 
 Two things change in this shape, and both are worth knowing before you start:
 

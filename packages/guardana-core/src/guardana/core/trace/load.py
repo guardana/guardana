@@ -14,11 +14,12 @@ producer that does not emit them, and both must stop the consent rule from runni
 import hashlib
 import io
 import json
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, BinaryIO, TextIO
 
 from guardana.core.fingerprint import DigestKind, DocumentDigest
 from guardana.core.formats._stream import open_regular_raw
@@ -67,14 +68,17 @@ def detect_dialect(path: Path) -> Dialect:
     a JSON object at all is refused here rather than producing an empty trace, which
     is the shape a mistyped path takes.
     """
+    with _opened_text(path) as handle:
+        return _dialect_of(path, handle)
+
+
+def _opened_text(path: Path) -> TextIO:
+    """Open a trace as text whose line endings arrive as they were written."""
     try:
-        handle = io.TextIOWrapper(
-            io.BufferedReader(open_regular_raw(path)), encoding="utf-8", newline=""
-        )
+        raw = open_regular_raw(path)
     except OSError as exc:
         raise TraceLoadError(f"{path} could not be read: {exc}") from exc
-    with handle:
-        return _dialect_of(path, handle)
+    return io.TextIOWrapper(io.BufferedReader(raw), encoding="utf-8", newline="")
 
 
 def _dialect_of(path: Path, handle: TextIO) -> Dialect:
@@ -402,6 +406,73 @@ def _records(path: Path, handle: TextIO) -> _Records:
         raise TraceLoadError(
             f"{path} is not UTF-8 text, so it is not a JSONL trace: {exc}"
         ) from exc
+
+
+def first_record(path: Path, handle: BinaryIO) -> str | None:
+    """Return the first record of the trace open at its start, or `None` when it holds none.
+
+    `handle` stays open. Raises `TraceLoadError` when a ceiling was reached before a
+    record was read.
+    """
+    text = io.TextIOWrapper(handle, encoding="utf-8", newline="")
+    try:
+        record = next(_records(path, text), None)
+    finally:
+        text.detach()
+    if isinstance(record, _TooLong):
+        raise TraceLoadError(f"{path} opens with a record this build cannot read: {record.reason}")
+    if isinstance(record, _Overflow):
+        raise TraceLoadError(f"{path} holds no record within the {MAX_TRACE_BYTES} bytes read")
+    return record
+
+
+_TAIL_BYTES = 8 * 1024
+"""How much of the end of a trace is read first when looking for its last record."""
+
+_LINE_BREAKS = re.compile(r"[\r\n]+")
+_LINE_BREAK = re.compile(rb"[\r\n]")
+
+
+def last_record(handle: BinaryIO, size: int) -> str | None:
+    """Return the last record in the first `size` bytes, reading backwards from their end.
+
+    What is read grows with that record and the blank lines after it, never with the
+    records before it. `None` means there is no record, or that the last one is over the
+    record ceiling, which the reader counts as unreadable. Raises `UnicodeDecodeError`
+    when the part read is not UTF-8.
+    """
+    window = _TAIL_BYTES
+    while True:
+        start = max(0, size - window)
+        handle.seek(start)
+        block = handle.read(size - start)
+        cut = 0
+        if start:
+            line_break = _LINE_BREAK.search(block)
+            cut = len(block) if line_break is None else line_break.start()
+        for line in reversed(_LINE_BREAKS.split(block[cut:].decode("utf-8"))):
+            if line.strip():
+                return line.strip()
+        if not start:
+            return None
+        unfinished = block[:cut].decode("utf-8", errors="ignore").strip()
+        if _utf8_size(unfinished) > MAX_RECORD_BYTES:
+            return None
+        window *= 2
+
+
+def count_spans(path: Path) -> int | None:
+    """Count the records after the header, or `None` when a reader would stop before the last.
+
+    Counts what `read_trace` counts against a footer, unreadable records included.
+    """
+    spans = -1
+    with _opened_text(path) as handle:
+        for record in _records(path, handle):
+            if isinstance(record, _Overflow) or spans >= MAX_SPANS:
+                return None
+            spans += 1
+    return spans
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,11 +15,11 @@ That is what makes it worth having. One example lets a contract be written aroun
 the second is what shows the recording surface is general. Two things had to exist
 before this one could work at all, and neither was obvious from the first:
 
-- **`resume_trace`.** Opening a file for writing on every event truncates it, so a
-  naive port of the plugin would leave one span per session under a header claiming the
-  rest. `resume_trace` creates the file on the session's first event and continues it on
-  every later one, refusing a producer whose declaration changed halfway through and a
-  file that has already signed off.
+- **`resume_trace`.** Opening a file for writing on every event truncates it, so a naive
+  port of the plugin would leave one span per session under a header claiming the rest.
+  `resume_trace` creates the file on the session's first event and continues it on every
+  later one, refusing a producer whose declaration changed halfway through, a file that
+  has already signed off and a file larger than the reader accepts.
 - **A correlation store.** The approval arrives in one process and the effect it
   authorised in the next. [`pending.py`](src/guardana_trace_hook/pending.py) is the
   whole of it: a JSON object beside the trace, keyed by the `tool_call_id` both events

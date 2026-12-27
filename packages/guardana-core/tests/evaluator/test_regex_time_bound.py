@@ -144,6 +144,49 @@ def test_closing_the_evaluator_leaves_no_worker_running() -> None:
     assert evaluator._worker.pid is None
 
 
+def test_a_worker_slower_to_exit_than_a_close_waits_is_still_reaped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(regex, "_EXIT_TIMEOUT_SECONDS", 0)
+    evaluator = RegexEvaluator(search_timeout=_SHORT)
+    evaluator.evaluate(Exchange.single_reply("warm up"), _expect("warm"))
+    process = _alive(evaluator)
+
+    evaluator.close()
+
+    # `returncode` is only read: `poll` would reap the process this asserts was reaped.
+    deadline = time.monotonic() + _HANG_GUARD_SECONDS
+    while process.returncode is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert process.returncode is not None
+
+
+def test_a_close_never_waits_for_a_worker_that_does_not_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    evaluator = RegexEvaluator(search_timeout=_SHORT)
+    evaluator.evaluate(Exchange.single_reply("warm up"), _expect("warm"))
+    process = _alive(evaluator)
+    with monkeypatch.context() as patched:
+        patched.setattr(regex, "_EXIT_TIMEOUT_SECONDS", 0.05)
+        patched.setattr(process, "kill", lambda: None)
+        patched.setattr(process, "poll", lambda: None)
+        waited: list[float | None] = []
+        real_wait = process.wait
+
+        def wait(timeout: float | None = None) -> int:
+            waited.append(timeout)
+            return real_wait(timeout=timeout)
+
+        patched.setattr(process, "wait", wait)
+        evaluator.close()
+        assert waited[0] == 0.05
+
+    # Its input is closed, so the worker ends by itself and the relay reaps it.
+    process.wait(timeout=_HANG_GUARD_SECONDS)
+    assert None not in waited
+
+
 def test_an_evaluator_that_is_collected_stops_its_worker() -> None:
     evaluator = RegexEvaluator(search_timeout=_SHORT)
     evaluator.evaluate(Exchange.single_reply("warm up"), _expect("warm"))
