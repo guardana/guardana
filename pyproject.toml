@@ -251,7 +251,7 @@ conformance = [
     # release of theirs never changes what the suite means. Nothing under
     # `packages/*/src` may import `mcp` or `a2a` (the import-linter contract below),
     # and the clean-install check and the isolated example suites never install it.
-    "mcp==2.3.0",
+    "mcp==2.4.1",
     "a2a-sdk[http-server]==1.4.1",
     "uvicorn",
 ]
