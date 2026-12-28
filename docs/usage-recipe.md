@@ -17,7 +17,9 @@ guardana recipe lock --check         # in CI: fail when a pin moved, without wri
 guardana recipe run                  # check the pins, run, write the artifact directory
 ```
 
-Each command reads `./guardana-recipe.yaml` unless you name another recipe file.
+Each command reads `./guardana-recipe.yaml` unless you name another recipe file. A recipe file
+cannot have the name of a file the run writes, as listed under the artifact table, or, for the
+lock, `guardana-recipe.lock.yaml`. The command exits `3` for such a name.
 
 ## The recipe
 
@@ -217,16 +219,16 @@ imports it is.
 
 A distribution stays under `unpinned`, with the reason, when it holds more than 20,000 files or
 256 MiB (an editable install's `.pth` files and finders count toward both), when one of those
-`.pth` files or finders is larger than 64 KiB, when a symlink leads outside its directory, when
-a file in its editable directory is not a regular file (a FIFO, a device, a socket) or changes
-between the listing of the directory and its hashing, when its editable install loads code
-from outside its directory or maps its packages in a way Guardana cannot read, when it has no
-`RECORD` to read, when its `RECORD` lists an entry inside the install root without a hash, or
-when a file it installed outside the install root cannot be read or is not a regular file (a
-FIFO, a device, a socket). `unpinned` maps each
-`rule:<id>`, `evaluator:<id>` and `target:<scheme>` it registers — or `distribution:<name>`
-when it registers none of them — to that reason. `recipe run` computes the lock again on every
-run, so it hashes each editable tree again, within the same bounds.
+`.pth` files or finders is larger than 64 KiB, when a symlink leads outside its directory or
+cannot be read, when a file in its editable directory is not a regular file (a FIFO, a device,
+a socket) or changes between the listing of the directory and its hashing, when its editable
+install loads code from outside its directory or maps its packages in a way Guardana cannot
+read, when it has no `RECORD` to read, when its `RECORD` lists an entry inside the install root
+without a hash, or when a file it installed outside the install root cannot be read or is not a
+regular file (a FIFO, a device, a socket). `unpinned` maps each `rule:<id>`, `evaluator:<id>`
+and `target:<scheme>` it registers — or `distribution:<name>` when it registers none of them —
+to that reason. `recipe run` computes the lock again on every run, so it hashes each editable
+tree again, within the same bounds.
 
 A lock written before `sources` existed (schema 1) is still read, with no `sources`; compared
 with the current configuration it drifts `source_added` for each distribution the lock now

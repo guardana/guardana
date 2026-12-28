@@ -16,8 +16,10 @@ from guardana.cli._artifact import (
     ArtifactIndexError,
     ArtifactRefusedError,
     claim,
+    is_one_name,
     publish,
     read_index,
+    stored_names,
     with_notes,
 )
 from guardana.cli._atomic import write_whole
@@ -51,6 +53,7 @@ from guardana.core.plan import build_plan
 from guardana.core.plugins import PluginTrust
 from guardana.core.profile import Profile, ProfileError, load_profile
 from guardana.core.recipe import (
+    LOCK_NAME,
     RECIPE_NAME,
     LockDrift,
     LockDriftKind,
@@ -103,6 +106,9 @@ RecipeArgument = Annotated[Path, typer.Argument(help="The recipe file.", show_de
 
 _DEFAULT_CONCURRENCY = 4
 _VERDICT = "run.json"
+_EXCHANGES = "run.exchanges.jsonl"
+_WRITTEN_BY_A_RUN = (_VERDICT, "report.txt", "junit.xml", _EXCHANGES, LOCK_NAME, MARKER)
+"""The fixed names in an artifact, beside which the recipe is copied under its own name."""
 _SPELLING = Spelling(
     url="subject.connection.url",
     provider="subject.connection.provider",
@@ -347,7 +353,7 @@ def _mark_refused_in_place(
     try:
         # A case-insensitive disk opens `RUN.JSON` as `run.json`, so names are compared as the
         # directory spells them.
-        by_a_run = set(listed) & _names_in(directory)
+        by_a_run = stored_names(directory, listed, _names_in(directory)).keys()
         for name in [name for name in reports if name not in by_a_run]:
             if os.path.lexists(directory / name):
                 say(
@@ -366,7 +372,7 @@ def _mark_refused_in_place(
             [name for name in listed if name in by_a_run - reports.keys() and removes(name)],
             inputs,
         )
-        remaining = sorted({*listed, *written} & _names_in(directory))
+        remaining = sorted(stored_names(directory, {*listed, *written}, _names_in(directory)))
         if marking:
             _stage_into(directory, MARKER, _refused_marker(remaining))
     except OSError as exc:
@@ -452,12 +458,17 @@ def _refuse_unreadable(path: Path, reason: str) -> None:
     """Mark the artifact an unreadable recipe names as refused, when an earlier run wrote one.
 
     Only a directory whose index lists this recipe's own copy is touched: a mistyped path
-    creates nothing and marks no other recipe's artifact. Every string the recipe holds
+    creates nothing and marks no other recipe's artifact, and neither does one of a file a
+    run writes, which every index lists. Every string the recipe holds
     counts as a file it reads and only the earlier verdict is removed; a recipe that does
     not parse could read any file there, so nothing is touched.
     """
     directory = artifact_directory_of(path)
-    if not is_file(path) or path.name not in (_indexed_files(directory) or ()):
+    if not is_file(path) or _name_a_run_writes(path) is not None:
+        return
+    if not any(
+        is_one_name(path.parent, path.name, name) for name in _indexed_files(directory) or ()
+    ):
         return
     named = paths_named_leniently(path)
     if named is None:
@@ -518,6 +529,7 @@ def _checked(read: _Read) -> tuple[_Prepared, str]:
 def _prepare(read: _Read) -> _Prepared:
     """Build the registry and the lock of the recipe's run, sending nothing and reading no key."""
     recipe = read.recipe
+    _refuse_a_name_a_run_writes(recipe)
     profile = resolve_profile(recipe.profile, None)
     resolved = resolve_trust(None, None, profile)
     registry = Registry.discover(resolved.trust)
@@ -581,6 +593,36 @@ def _prepare(read: _Read) -> _Prepared:
         plan.shortfall,
         installed,
     )
+
+
+def _refuse_a_name_a_run_writes(recipe: Recipe) -> None:
+    """Refuse a recipe file whose copy in the artifact would take the place of a run's own file.
+
+    The lock is among those files, and one written beside a recipe of its name would replace
+    the recipe itself.
+    """
+    path = recipe.path
+    name = _name_a_run_writes(path)
+    if name is not None:
+        raise _Refusal(
+            f"{path}: a recipe file cannot be named {path.name}, since a run writes its own "
+            f"{name} beside a copy of the recipe; rename the recipe file"
+        )
+    if same_file(path, recipe.lock_path):
+        raise _Refusal(
+            f"{path} and {recipe.lock_path} are the same file, and the lock would replace the "
+            f"recipe; keep the recipe in a file of its own"
+        )
+
+
+def _name_a_run_writes(path: Path) -> str | None:
+    """Return the name of a run's own file that `path` has, in another case too on some disks."""
+    for name in _WRITTEN_BY_A_RUN:
+        if path.name == name or (
+            path.name.casefold() == name.casefold() and same_file(path, path.with_name(name))
+        ):
+            return name
+    return None
 
 
 def _refuse_broken_regressions(registry: Registry, current: RecipeLock) -> None:
@@ -905,14 +947,14 @@ def _publish(
     if prepared.lock.unpinned:
         pins = f"{pins}; {_unpinned(prepared.lock)}"
     files = {
-        "run.json": json.dumps(verification.document(), indent=2) + "\n",
+        _VERDICT: json.dumps(verification.document(), indent=2) + "\n",
         "report.txt": f"{report}\n\n{pins}\n",
         "junit.xml": get_renderer("junit", run=run_manifest).render(verification.result),
         recipe.path.name: recipe_text,
         recipe.lock_path.name: lock_text,
     }
     if verification.exchanges is not None and recipe.keep_exchanges:
-        files["run.exchanges.jsonl"] = render_recording(verification.exchanges)
+        files[_EXCHANGES] = render_recording(verification.exchanges)
     unwritten: OSError | None = None
     try:
         publish(recipe.output, files, status="complete")

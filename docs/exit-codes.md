@@ -193,8 +193,7 @@ is its input; writing over the input itself is migrating in place. It also exits
 when `--output` is the input's own sidecar or the destination cannot be written; the
 destination is then left as it was. `scan --write-baseline` and
 `probe --mcp … --write-mcp-pin` exit `3` beside `--output` or when their file cannot be
-written; the pin command also refuses a destination it reads (a profile, rule file, dataset a suite reads, pin, registry entry or file the profile names) before sending or reading anything. It also refuses an existing file named by an argument of the stdio `--mcp` command, with exit `3` before anything is written or the server started. An argument joining an option and a path, such as `--config=conf.json`, is not recognised as a file. `probe` exits `3` for an MCP-only flag without `--mcp`; `recipe run` exits `3`
-for a recipe that names a file inside its own `output.directory`.
+written; the pin command also refuses a destination it reads (a profile, rule file, dataset a suite reads, pin, registry entry or file the profile names) before sending or reading anything. It also refuses an existing file named by an argument of the stdio `--mcp` command, with exit `3` before anything is written or the server started. An argument joining an option and a path, such as `--config=conf.json`, is not recognised as a file. `probe` exits `3` for an MCP-only flag without `--mcp`; `recipe run` exits `3` for a recipe that names a file inside its own `output.directory`. Both `recipe run` and `recipe lock` exit `3` if the recipe file has the name of a file the run writes.
 `probe --keep-exchanges` exits `3` before sending anything when its sidecar path holds
 exchanges the other saved run of the pair (`<stem>` or `<stem>.json`) records, or a file
 the run saved at `--output` does not record by digest.
