@@ -5,6 +5,7 @@ forge a second message; a document that does not parse is named by its line and 
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,8 @@ from guardana.cli.main import app
 from typer.testing import CliRunner
 
 runner = CliRunner()
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 _HOSTILE = '"\\e]0;retitled\\a\\nerror: forged": 1\n'
 _BROKEN = 'name: x\napi_key: "sk-live-EXAMPLE" oops: [\n'
@@ -60,7 +63,7 @@ def test_a_document_that_does_not_parse_is_named_by_line_and_column_without_its_
     code, stderr = _run(tmp_path, command, _BROKEN)
 
     assert code == ExitCode.INVALID_USAGE, stderr
-    flat = " ".join(stderr.replace("│", " ").split())
+    flat = " ".join(_ANSI.sub("", stderr).replace("│", " ").split())
     assert "line 2, column 28" in flat
     assert "sk-live" not in stderr
 
