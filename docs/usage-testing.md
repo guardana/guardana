@@ -37,6 +37,18 @@ A path that does not exist raises `ValueError` rather than passing. A scan point
 at a typo finds nothing, and "no findings" from a directory nobody looked in is
 the worst shape of false green there is — the same refusal `guardana scan` makes.
 
+## Baseline-aware verification
+
+`assert_secure` does not accept a baseline argument. It therefore cannot apply
+the accepted waivers from a baseline file, and findings covered by those waivers
+can still fail the assertion.
+
+If your verification workflow needs to honor an existing baseline, use the
+Python API's `Verifier` instead. Its `scan()` and `run()` methods accept a
+`baseline` argument, allowing verification to apply the reviewed baseline.
+
+See [Python API: run a target](python-api.md#run-a-target) for an example.
+
 ## What a failure looks like
 
 ```

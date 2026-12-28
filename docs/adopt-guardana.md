@@ -66,7 +66,7 @@ More: [Profiles](profiles.md), [Initialize a profile](usage-init.md)
 
 ## 4. Accept the existing backlog deliberately
 
-Create `guardana-baseline.yaml` to record one waiver per current finding. Each waiver contains placeholder text for its reason and approver; you must replace both before the file is usable. Waivers can carry an expiry, and verification fails while a placeholder or an expired waiver remains; an expired waiver stops waiving. Gate scans with the reviewed baseline so you can accept the backlog deliberately. Run `guardana baseline update` to remove only waivers whose findings are confirmed gone; it never adds a waiver.
+Create `guardana-baseline.yaml` to record one waiver per current finding. Each waiver contains placeholder text for its reason and approver; you must replace both before the file is usable. Waivers can carry an expiry, and an expired waiver stops waiving. Before every verification, review each waiver's expiry and confirm that the waiver is still justified; renew or remove waivers that are no longer appropriate. Verification fails while a placeholder or an expired waiver remains. Gate scans with the reviewed baseline so you can accept the backlog deliberately. Run `guardana baseline update` to remove only waivers whose findings are confirmed gone; it never adds a waiver.
 
 ```bash
 guardana baseline create path/to/project --profile guardana.yaml
