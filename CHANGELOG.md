@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The pickle rule judges tar files inside zips and tars as it does on disk.** A clean tar named `model.pt` no longer reports a callable import because its first member's name, such as `cat.pkl` or `images/a.png`, starts with a pickle opcode. A `.bin`, `.sav`, `.p` or `.model` tar that also opens as HDF5 and whose first member starts with `x` no longer counts as unread `pickle`. Gate impact: `0` instead of `1` for the clean archive, and `0` instead of `2` for the second case when all applicable rules ran and found nothing. Harmful members still give `1`.
 - **The collector page keeps finding titles clear of the `INDETERMINATE` badge.** The badge column fits the longest label, leaving the start of the title visible. Gate impact: none.
+- **`resume_trace` reads less per event and keeps spans when processes start the same trace together.** For 800 events in an 802 KB file, reads fall from 321 MB to 14 MB. `TraceWriteError` covers files over 64 MiB, non-regular paths and files emptied, shortened, replaced or removed while open. `finish()` leaves traces over 20,000 spans unfinished. Only carriage returns and line feeds end records, so raw `U+0085`, `U+2028` and `U+2029` no longer split them. Gate impact: traces wrongly flagged for lost records and spans previously lost during concurrent starts can be graded. No other exit codes change.
+- **The regular expression evaluator reaps killed search processes on loaded machines.** Its output thread collects the process after it is killed. Gate impact: none.
 
 ## [1.9.0] - 2026-12-27 — the ninth minor release
 

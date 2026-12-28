@@ -31,6 +31,10 @@ _START_TIMEOUT_SECONDS = 30.0
 """How long a fresh worker may take to start, so a slow start never reads as a slow search."""
 
 _EXIT_TIMEOUT_SECONDS = 1.0
+"""How long `stop` waits for a killed worker, so closing an evaluator never stalls on one."""
+
+_REAP_TIMEOUT_SECONDS = 30.0
+"""How long the relay thread, which nobody waits for, waits to reap a killed worker."""
 
 _SPAN_FIELDS = 4
 
@@ -130,10 +134,11 @@ class _SearchWorker:
             raise _NotSearchedError("regex worker answered out of turn; not evaluated")
 
     def stop(self) -> None:
-        """Kill the worker, if one is running, and reap it.
+        """Kill the worker, if one is running, and wait briefly until it is gone.
 
         Only the input pipe is closed here: the relay thread may be blocked reading the
-        output, and it closes that pipe itself once the killed worker's output ends.
+        output, and it closes that pipe itself once the killed worker's output ends. It also
+        reaps a worker the system takes longer to end than this waits.
         """
         with self._handle:
             process, self._process = self._process, None
@@ -231,7 +236,11 @@ def _span(item: object, length: int) -> tuple[int, int, int, int] | None:
 
 
 def _relay(process: subprocess.Popen[bytes], replies: queue.Queue[bytes]) -> None:
-    """Hand each line the worker writes to `replies`, then an empty line once its output ends."""
+    """Hand each line the worker writes to `replies`, then an empty line once its output ends.
+
+    The worker is then reaped here, on a thread nobody waits for, so no caller has to
+    outwait a slow exit. It is killed first: without its output it can answer nothing.
+    """
     stdout = process.stdout
     try:
         if stdout is not None:
@@ -243,6 +252,10 @@ def _relay(process: subprocess.Popen[bytes], replies: queue.Queue[bytes]) -> Non
             with contextlib.suppress(OSError):
                 stdout.close()
         replies.put(b"")
+        with contextlib.suppress(OSError):
+            process.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=_REAP_TIMEOUT_SECONDS)
 
 
 class RegexEvaluator(Evaluator):

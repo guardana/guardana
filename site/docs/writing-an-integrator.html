@@ -374,8 +374,11 @@ writer = resume_trace(path, trace_id=session, producer=&quot;acme-hook&quot;,
                       instrumented=[...], sinks=SinkMap(...))
 </code></pre>
 <p>It creates the file on the session's first event and continues it on every later one.
-It refuses a producer whose <code>instrumented</code> changed halfway through a session, a second
-session writing into the first one's file, and a file that has already signed off.</p>
+It refuses a producer whose <code>instrumented</code> changes halfway through a session, a second
+session writing into the first one's file, a file that has already signed off, a file
+over 64 MiB, a path that is not a regular file and a file emptied, shortened, replaced
+or removed while the writer is open. <code>finish()</code> refuses to sign off a trace with more than 20,000
+spans.</p>
 <p>Two things change in this shape, and both are worth knowing before you start:</p>
 <p><strong>Signing off is a separate act from closing.</strong> <code>close()</code> releases the file; <code>finish()</code>
 writes the footer and then releases it. Leaving a <code>with resume_trace(...)</code> block only

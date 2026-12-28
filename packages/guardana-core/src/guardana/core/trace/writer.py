@@ -18,7 +18,10 @@ This is a convenience over the file format, never the only door in. The contract
 first-class producer.
 """
 
+import contextlib
+import io
 import json
+import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,9 +29,12 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO
 
+from guardana.core.formats._stream import open_regular_raw
 from guardana.core.trace import _native
 from guardana.core.trace._parse import TraceLoadError, text_tuple
 from guardana.core.trace.effect import EffectStatus, SideEffect, SinkKind
+from guardana.core.trace.limits import MAX_SPANS, MAX_TRACE_BYTES
+from guardana.core.trace.load import count_spans, first_record, last_record
 from guardana.core.trace.model import TRACE_SCHEMA_VERSION, Dimension
 from guardana.core.trace.presence import dimensions_of
 from guardana.core.trace.serialize import span_of
@@ -56,6 +62,10 @@ _EFFECT_STATUS = {
 whether the call worked has not established that it landed, and reporting an attempt
 as a consequence attributes to a system the very thing it might have refused.
 """
+
+
+_KNOWN_END_BYTES = 4 * 1024
+"""How much of what a resumed trace ended with is compared before the next record."""
 
 
 class TraceWriteError(Exception):
@@ -162,14 +172,22 @@ def resume_trace(  # noqa: PLR0913 — the same keywords `open_trace` takes, by 
     the rest.
 
     Takes the same keywords as `open_trace` so a hook script can call it unconditionally
-    with one set of arguments, and refuses the two ways continuing goes wrong: a
-    producer whose declaration changed halfway through a session, and a file that has
-    already signed off.
+    with one set of arguments, and refuses the ways continuing goes wrong: a producer
+    whose declaration changed halfway through a session, a file that has already signed
+    off, one over the byte ceiling of a reader, and one that lost records while it was open.
+    `finish` also refuses to sign off more spans than a reader reads.
+
+    An event reads the header and the end of the file, never the spans between them, so
+    a session costs what it holds. The spans are counted once, by `finish`.
     """
     declared = frozenset(instrumented)
     _refuse_effects_without_sinks(declared, sinks)
-    existing = _existing_trace(path)
-    if existing is None:
+    session = _Session(path, trace_id, declared)
+    started = session.look()
+    handle = _opened(path, "a")
+    try:
+        if not started and os.fstat(handle.fileno()).st_size:
+            started = session.look()
         header = _header(
             declared,
             trace_id=trace_id,
@@ -178,12 +196,10 @@ def resume_trace(  # noqa: PLR0913 — the same keywords `open_trace` takes, by 
             recorded_at=recorded_at,
             attributes=attributes,
         )
-        return TraceWriter(_opened(path, "w"), header, declared, sinks)
-    existing.refuse_unless_continuable(path, trace_id, declared)
-    handle = _opened(path, "a")
-    if not existing.ends_with_newline:
-        handle.write("\n")
-    return TraceWriter(handle, None, declared, sinks, spans=existing.spans)
+        return TraceWriter(handle, None if started else header, declared, sinks, session=session)
+    except BaseException:
+        handle.close()
+        raise
 
 
 def _refuse_effects_without_sinks(declared: frozenset[Dimension], sinks: SinkMap | None) -> None:
@@ -225,18 +241,16 @@ def _header(  # noqa: PLR0913 — one parameter per fact the header records
 
 @dataclass(frozen=True, slots=True)
 class _ExistingTrace:
-    """What one pass over a file already on disk says about continuing it.
+    """What the two ends of a file already on disk say about continuing it.
 
-    Counted rather than parsed. Only the first and last records are read as JSON; the
-    spans between them are lines, because the count is all a footer needs and parsing
-    every one of them on every hook invocation would make a session quadratic in its
-    own length.
+    The spans between them are not read: parsing or even counting them on every hook
+    invocation would make a session quadratic in its own length.
     """
 
     header: Mapping[str, object]
-    spans: int
+    size: int
+    end: bytes
     closed: bool
-    ends_with_newline: bool
 
     def refuse_unless_continuable(
         self, path: Path, trace_id: str, declared: frozenset[Dimension]
@@ -267,18 +281,111 @@ class _ExistingTrace:
             )
 
 
+class _Session:
+    """The file a resumed trace continues, which other processes may append to as well.
+
+    They only append, so what this writer last saw at the end stays where it was. A file that
+    no longer holds it there lost records, and the footer would count only the ones left.
+    """
+
+    def __init__(self, path: Path, trace_id: str, declared: frozenset[Dimension]) -> None:
+        self._path = path.absolute()
+        self._trace_id = trace_id
+        self._declared = declared
+        self._end: int | None = None
+        self._known = b""
+
+    def look(self) -> bool:
+        """Return whether the file holds a trace, refusing one that must not be continued."""
+        existing = _existing_trace(self._path)
+        if existing is None:
+            return False
+        existing.refuse_unless_continuable(self._path, self._trace_id, self._declared)
+        self._end = existing.size
+        self._known = existing.end
+        return True
+
+    def before_append(self, handle: IO[str]) -> str:
+        """Return what has to precede the next record, looking again at a file that changed."""
+        if self._end is None:
+            return ""
+        opened = os.fstat(handle.fileno())
+        try:
+            replaced = not os.path.samestat(opened, self._path.stat())
+        except FileNotFoundError:
+            replaced = True
+        if (
+            replaced
+            or not self._still_holds_its_end(self._end)
+            or (opened.st_size != self._end and not self.look())
+        ):
+            raise TraceWriteError(
+                f"{self._path} was removed, replaced, emptied or shortened while this trace was "
+                f"being written, so spans recorded before this one are gone from it"
+            )
+        _refuse_past_ceiling(self._path, self._end)
+        return "" if self._known.endswith((b"\n", b"\r")) else "\n"
+
+    def _still_holds_its_end(self, end: int) -> bool:
+        try:
+            with io.BufferedReader(open_regular_raw(self._path)) as file:
+                file.seek(end - len(self._known))
+                return file.read(len(self._known)) == self._known
+        except FileNotFoundError:
+            return False
+
+    def appended(self, handle: IO[str], text: str) -> None:
+        """Note where the file ends now that this writer has appended `text` to it."""
+        self._end = handle.tell()
+        self._known = text.replace("\n", os.linesep).encode("utf-8")[-_KNOWN_END_BYTES:]
+
+    def spans(self) -> int:
+        """Count the spans every process wrote, refusing to sign off more than a reader reads."""
+        try:
+            spans = count_spans(self._path)
+        except TraceLoadError as exc:
+            raise TraceWriteError(f"{self._path} could not be read to sign it off: {exc}") from exc
+        if spans is None:
+            raise TraceWriteError(
+                f"{self._path} is past what a reader reads ({MAX_SPANS} spans, "
+                f"{MAX_TRACE_BYTES} bytes), so a footer would claim complete a trace nobody "
+                f"can grade whole"
+            )
+        return spans
+
+
+def _refuse_past_ceiling(path: Path, size: int) -> None:
+    """Refuse a file already over the byte ceiling.
+
+    Judged by what the file holds and never by what the next record would add: a span
+    refused under the ceiling would leave a file that still reads as complete without it.
+    """
+    if size > MAX_TRACE_BYTES:
+        raise TraceWriteError(
+            f"{path} is {size} bytes, over the {MAX_TRACE_BYTES} a reader reads, so nothing "
+            f"appended to it would ever be graded; record the rest under another path"
+        )
+
+
 def _existing_trace(path: Path) -> _ExistingTrace | None:
-    """Read what is already there, or `None` when this is the session's first event."""
+    """Read both ends of what is already there, or `None` when nothing was recorded yet."""
     try:
-        text = path.read_text(encoding="utf-8")
+        with io.BufferedReader(open_regular_raw(path)) as handle:
+            first = first_record(path, handle)
+            if first is None:
+                return None
+            # Taken after a record was read, so it covers one another process just wrote.
+            size = os.fstat(handle.fileno()).st_size
+            _refuse_past_ceiling(path, size)
+            last = last_record(handle, size)
+            known = min(size, _KNOWN_END_BYTES)
+            handle.seek(size - known)
+            end = handle.read(known)
     except FileNotFoundError:
         return None
-    except (OSError, UnicodeDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, TraceLoadError) as exc:
         raise TraceWriteError(f"{path} could not be read to continue it: {exc}") from exc
-    lines = [line for line in text.splitlines() if line.strip()]
-    if not lines:
-        return None
-    header = _readable(path, lines[0], "header")
+    header = _readable(path, first, "header")
     if _native.VERSION_KEY not in header:
         raise TraceWriteError(
             f"{path} does not open with a native trace header, so there is nothing here to "
@@ -286,9 +393,9 @@ def _existing_trace(path: Path) -> _ExistingTrace | None:
         )
     return _ExistingTrace(
         header=header,
-        spans=len(lines) - 1,
-        closed=_signed_off(lines[-1]) if len(lines) > 1 else False,
-        ends_with_newline=text.endswith("\n"),
+        size=size,
+        end=end,
+        closed=last is not None and _signed_off(last),
     )
 
 
@@ -339,15 +446,16 @@ class TraceWriter:
         instrumented: frozenset[Dimension],
         sinks: SinkMap | None,
         *,
-        spans: int = 0,
+        session: _Session | None = None,
         session_scope: bool = False,
         header_with_first_span: bool = False,
     ) -> None:
         """Take an opened file, and write the header before anything else can happen.
 
-        `header` is `None` when the file already carries one, and `spans` is then how
-        many another process already wrote — a footer counting only this invocation's
-        spans would read as records lost on the way here.
+        `header` is `None` when the file already carries one. `session` is the file as
+        every process of a resumed trace shares it, and the footer then counts what the
+        file holds — one counting only this invocation's spans would read as records lost
+        on the way here.
 
         `session_scope` says whether leaving a `with` block ends the *session* or only
         this writer's use of the file. It is the one real difference between a producer
@@ -359,7 +467,8 @@ class TraceWriter:
         self._handle = handle
         self._instrumented = instrumented
         self._sinks = sinks
-        self._spans = spans
+        self._spans = 0
+        self._session = session
         self._session_scope = session_scope
         self._unmapped: set[str] = set()
         self._closed = False
@@ -403,7 +512,14 @@ class TraceWriter:
         if self._closed:
             return
         if not self._pending:
-            self._append({_native.FOOTER_KEY: TRACE_SCHEMA_VERSION, "spans": self._spans})
+            try:
+                spans = self._spans if self._session is None else self._session.spans()
+                self._append({_native.FOOTER_KEY: TRACE_SCHEMA_VERSION, "spans": spans})
+            except TraceWriteError:
+                if self._session is not None:
+                    with contextlib.suppress(OSError):
+                        self.close()
+                raise
         self.close()
 
     def close(self) -> None:
@@ -516,9 +632,14 @@ class TraceWriter:
 
     def _append(self, *records: Mapping[str, object]) -> None:
         """Append records in one write and flush them, so a crash keeps what came before."""
+        text = "".join(json.dumps(r, sort_keys=True) + "\n" for r in records)
         try:
-            self._handle.write("".join(json.dumps(r, sort_keys=True) + "\n" for r in records))
+            if self._session is not None:
+                text = self._session.before_append(self._handle) + text
+            self._handle.write(text)
             self._handle.flush()
+            if self._session is not None:
+                self._session.appended(self._handle, text)
         except OSError as exc:
             raise TraceWriteError(f"this trace could not be written to: {exc}") from exc
 
