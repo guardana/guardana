@@ -2299,14 +2299,19 @@ class _CountingPattern:
 
 
 @pytest.mark.parametrize(
-    ("name", "header", "qualname"),
-    [("model.pkl", b"\x80\x04", "a" * 20_000), ("model.bin", b"", "a" * 20_000 + "-")],
-    ids=["a-named-pickle", "a-headerless-bin-naming-no-dotted-callable"],
+    ("name", "spelled"),
+    [
+        ("model.pkl", (b"\x80\x04", "a" * 20_000, b"N.")),
+        ("model.bin", (b"", "a" * 20_000 + "-", b"N.")),
+        ("model.bin", (b"", "b-" * 10_000 + ".a", b"\xff")),
+    ],
+    ids=["a-named-pickle", "a-headerless-bin-naming-an-odd-callable", "one-that-breaks-off"],
 )
 def test_a_global_a_memo_repeats_is_judged_and_held_once_however_often(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, header: bytes, qualname: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, spelled: tuple[bytes, str, bytes]
 ) -> None:
     """BINGET, BINGET, STACK_GLOBAL, POP names a long global again for six bytes."""
+    header, qualname, tail = spelled
     machines: list[_PickleMachine] = []
     step = _PickleMachine.step
 
@@ -2326,17 +2331,20 @@ def test_a_global_a_memo_repeats_is_judged_and_held_once_however_often(
     monkeypatch.setattr(_PickleMachine, "step", recording)
     monkeypatch.setattr(pickle_opcode, "_is_allowed", counting)
     monkeypatch.setattr(pickle_opcode, "_IDENTIFIER", identifier)
+    hyphenated = _CountingPattern(pickle_opcode._HYPHENATED_IMPORT)
+    monkeypatch.setattr(pickle_opcode, "_HYPHENATED_IMPORT", hyphenated)
     repeats = 10_000
     named = b"\x8c\x02os\x94X" + struct.pack("<I", len(qualname)) + qualname.encode()
-    content = header + named + b"\x94\x930" + b"h\x00h\x01\x930" * repeats + b"N."
+    content = header + named + b"\x94\x930" + b"h\x00h\x01\x930" * repeats + tail
 
     findings, unread = _scan(tmp_path, content, name)
 
-    assert findings == ([_critical(f"os.{qualname}")] if header else [])
+    assert findings == [_critical(f"os.{qualname}")]
     assert unread == []
     once = len(qualname) + len("os.")
     assert sum(judged) <= len(machines) * once
     assert identifier.read <= 8 * once
+    assert hyphenated.read <= 8 * once
     kept = [ref for machine in machines for ref in machine.refs]
     assert len(kept) > repeats
     assert len({id(ref) for ref in kept}) <= len(machines)

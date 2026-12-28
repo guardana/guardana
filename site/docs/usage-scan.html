@@ -688,7 +688,10 @@ finding for a Lambda marker in the file, and beside the missing-signature reason
 of the other finding does not hide it.
 A <code>.keras</code> file that starts with neither a zip local file header nor the end record of an empty zip archive is checked the same way and reported as not scanned with the same two reasons where applicable. <code>zipfile</code> finds the archive from its end, so Keras can read the config while a loader that opens files by content reads the leading bytes. An
 HDF5 file holding a fractal heap stored compressed, where an attribute such as the model
-config is kept as bytes no search can read, is reported as not scanned. A <code>TFOpLambda</code> or
+config is kept as bytes no search can read, is reported as not scanned.
+An HDF5 file holding a value stored as a NumPy type (an opaque value tagged <code>NUMPY:</code>)
+other than a date or a time span is reported as not scanned because <code>model_config</code> may
+be stored as such a value. A <code>TFOpLambda</code> or
 <code>SlicingOpLambda</code> layer, which tf_keras rebuilds by calling the TensorFlow function its
 config names, is a <code>high</code> finding, like a Lambda layer, when that function is more than
 tensor arithmetic (anything outside <code>math</code>, <code>nn</code>, <code>linalg</code>, <code>__operators__</code> and the other
@@ -1127,9 +1130,14 @@ suffix so every rule reads it in each format it opens as, or exclude it with
 </table></div>
 <p>If the profile omits the rule for one of the file's formats, the run is
 <code>indeterminate</code> (exit <code>2</code>). The <code>unexamined_component</code> shortfall names the unread
-format. A finding on the file does not count as reading its other formats. A <code>.zip</code> or
-<code>.tar</code> archive that is also HDF5 counts as read by no built-in rule, and the shortfall
-names <code>zip-archive</code> or <code>tar-archive</code>.</p>
+format. A finding on the file does not count as reading its other formats. A <code>.zip</code> or <code>.tar</code> archive that is also HDF5 counts as read when <code>pickle_opcode</code> and
+<code>keras_lambda</code> both read it. If the profile omits either rule, the run is
+<code>indeterminate</code>.</p>
+<p>For files ending in <code>.zip</code>, <code>.tar</code>, <code>.package</code>, <code>.tgz</code>, <code>.tbz2</code>, <code>.tbz</code>, <code>.txz</code>,
+<code>.tzst</code>, <code>.gz</code>, <code>.gzip</code>, <code>.z</code>, <code>.xz</code>, <code>.bz2</code>, <code>.lzma</code>, <code>.lz4</code>, <code>.zst</code> or <code>.zstd</code>,
+<code>keras_lambda</code> searches for a Lambda layer if the file contains the HDF5 signature and
+either the name <code>model_config</code> or a compressed HDF5 heap. <code>tf_keras</code> opens HDF5 files by
+their bytes regardless of the file name.</p>
 <h2 id="example-output-with-findings---format-human-the-default">Example output with findings (<code>--format human</code>, the default)</h2>
 <pre><code class="language-console">$ guardana scan ./some-model-repo
 ✖ [CRITICAL] guardana.supply_chain.pickle_opcode — Dangerous pickle opcode (arbitrary code on load)

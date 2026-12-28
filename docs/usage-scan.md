@@ -383,7 +383,10 @@ finding for a Lambda marker in the file, and beside the missing-signature reason
 of the other finding does not hide it.
 A `.keras` file that starts with neither a zip local file header nor the end record of an empty zip archive is checked the same way and reported as not scanned with the same two reasons where applicable. `zipfile` finds the archive from its end, so Keras can read the config while a loader that opens files by content reads the leading bytes. An
 HDF5 file holding a fractal heap stored compressed, where an attribute such as the model
-config is kept as bytes no search can read, is reported as not scanned. A `TFOpLambda` or
+config is kept as bytes no search can read, is reported as not scanned.
+An HDF5 file holding a value stored as a NumPy type (an opaque value tagged `NUMPY:`)
+other than a date or a time span is reported as not scanned because `model_config` may
+be stored as such a value. A `TFOpLambda` or
 `SlicingOpLambda` layer, which tf_keras rebuilds by calling the TensorFlow function its
 config names, is a `high` finding, like a Lambda layer, when that function is more than
 tensor arithmetic (anything outside `math`, `nn`, `linalg`, `__operators__` and the other
@@ -800,9 +803,15 @@ suffix so every rule reads it in each format it opens as, or exclude it with
 
 If the profile omits the rule for one of the file's formats, the run is
 `indeterminate` (exit `2`). The `unexamined_component` shortfall names the unread
-format. A finding on the file does not count as reading its other formats. A `.zip` or
-`.tar` archive that is also HDF5 counts as read by no built-in rule, and the shortfall
-names `zip-archive` or `tar-archive`.
+format. A finding on the file does not count as reading its other formats. A `.zip` or `.tar` archive that is also HDF5 counts as read when `pickle_opcode` and
+`keras_lambda` both read it. If the profile omits either rule, the run is
+`indeterminate`.
+
+For files ending in `.zip`, `.tar`, `.package`, `.tgz`, `.tbz2`, `.tbz`, `.txz`,
+`.tzst`, `.gz`, `.gzip`, `.z`, `.xz`, `.bz2`, `.lzma`, `.lz4`, `.zst` or `.zstd`,
+`keras_lambda` searches for a Lambda layer if the file contains the HDF5 signature and
+either the name `model_config` or a compressed HDF5 heap. `tf_keras` opens HDF5 files by
+their bytes regardless of the file name.
 
 ## Example output with findings (`--format human`, the default)
 

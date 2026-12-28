@@ -291,6 +291,38 @@ decompression. A larger member can pass. The rule does not search records this w
 inside an archive named as a model (`.pt`, `.npz`) because the loader reads them from
 inside it. Scan the unpacked directory.
 
+### HDF5 models with unlisted file names can scan clean
+
+`tf_keras.models.load_model` recognises HDF5 models by their bytes under any file name.
+The `keras_lambda` rule reads `.h5`, `.hdf5` and the other names in the scan guide's
+table. Guardana neither lists nor reads models with names outside the table, such as
+`model.txt` or `model.foo`, so the scan can end clean. Save these models as `.h5` or
+`.keras`.
+
+### Reusing a pickle memo can hide a callable
+
+Guardana reads consecutive pickles like `pickle.load`, each with an empty memo (a table
+of previously seen values). Repeated `load()` calls on one `pickle.Unpickler` retain the
+memo. A crafted later pickle can refer to a different callable than Guardana sees, so
+the scan can end clean. `torch.load`, `joblib.load` and `numpy.load` do not read this
+way. Create a new `Unpickler` for each pickle.
+
+### Headerless pickles that resemble text
+
+In files with names that do not say pickle, such as `.bin`, `.sav`, `.dat`, `.model`,
+only a compression suffix or no suffix, the scan can miss pickles of protocol `0` or `1`
+that import names other than plain ASCII identifiers, such as `my-tool`. It can miss a
+second pickle, an import with trailing text or a space in the name, and an incomplete
+pickle. Harm requires a matching module installed or beside the file. The scan reports
+these pickles under `.pkl` or `.pt` names. Use `.pkl` for pickles.
+
+### Imports from ordinary tar and text files
+
+`pickle.load` reads the first bytes of tar and text files as opcodes. A first tar member
+named `cnotes.txt` makes it try to import `notes`. Guardana cannot distinguish these
+files from ordinary ones, so the scan can end clean. Harm requires a module of that name
+installed or beside the file. Open tars with `tarfile`, never with `pickle.load`.
+
 ### A file whose name fixes its format also opens in another format
 
 The rules for `.gguf`, `.safetensors`, `.onnx`, `.h5`, `.hdf5`, `.keras`, every `.pb`

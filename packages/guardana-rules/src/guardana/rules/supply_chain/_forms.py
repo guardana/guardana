@@ -33,6 +33,30 @@ SAVED_MODEL = "tensorflow-savedmodel"
 SHARED_SUFFIXES = (".bin", ".sav", ".p", ".model", ".dat", "")
 """Names that say nothing of the format, which every rule that opens files by content reads."""
 
+PACKED_SUFFIXES = (
+    ".zip",
+    ".tar",
+    ".package",
+    ".tgz",
+    ".tbz2",
+    ".tbz",
+    ".txz",
+    ".tzst",
+    ".gz",
+    ".gzip",
+    ".z",
+    ".xz",
+    ".bz2",
+    ".lzma",
+    ".lz4",
+    ".zst",
+    ".zstd",
+)
+"""Names of an archive or a compressed file, which a loader that goes by the bytes opens as the
+HDF5 model it may be as well: a plain tar whose first member is one already is."""
+PACKED_LISTINGS = ("zip-archive", "tar-archive", "sagemaker-model")
+"""What the inventory lists a file under one of these names as."""
+
 GGUF_MAGIC = b"GGUF"
 ZIP_HEADS = (b"PK\x03\x04", b"PK\x05\x06")
 """A zip's first local header, and the end record an empty zip starts with."""

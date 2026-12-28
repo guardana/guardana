@@ -32,6 +32,7 @@ from guardana.rules.supply_chain._forms import (
     KERAS,
     KERAS_HDF5,
     KERAS_MEMBERS,
+    PACKED_SUFFIXES,
     PICKLE,
     PICKLE_PROTO_HEADS,
     PYTORCH,
@@ -75,6 +76,9 @@ _MAX_CONFIG_BYTES = 16 * 1024 * 1024
 # A fractal heap header (signature, version 0, heap id length) declaring I/O filters: the
 # HDF5 library decompresses the attributes stored in it, which a byte search never sees.
 _FILTERED_HEAP = re.compile(rb"FRHP\x00[\s\S]{2}(?!\x00\x00)[\s\S]{2}")
+# `h5py` reads a value stored under this tag as the NumPy type it names, and so a model config
+# as text four bytes wide, which a byte search never sees. It writes the tag for dates only.
+_NUMPY_TYPED = re.compile(rb"NUMPY:(?![<>=|]?[mM]8)")
 # The module hint on a byte-level match is best-effort: the finding never depends
 # on it, so its decoding is bounded per marker and in total parsed characters.
 _ATTEMPTS_PER_MARKER = 16
@@ -86,6 +90,12 @@ _HDF5_SUFFIXES = (".h5", ".hdf5")
 # other formats share, are read when the signature sits where the HDF5 library looks for
 # it: the names loaders open by content, no suffix included, and those HDF5 is saved under.
 _HDF5_SNIFFED_SUFFIXES = (*SHARED_SUFFIXES, ".hdf", ".weights", ".tf")
+# The root attribute Keras rebuilds a model from; it refuses an HDF5 file without one.
+# HDF5 ends the name at a NUL or at the length the attribute's message gives it, which stands
+# before it with the sizes of its type and shape and, in the newest message, a byte of encoding.
+_MODEL_CONFIG_ATTRIBUTE = re.compile(rb"model_config\x00|[\x0c\x0d]\x00[\s\S]{4,5}model_config")
+_SEARCH_CHUNK_BYTES = 1024 * 1024
+_SEARCH_OVERLAP_BYTES = 32
 # An unzipped Keras model is a directory holding `config.json`; one beside any of
 # Keras' own files is read, while a lone `config.json` belongs to anything.
 _DIRECTORY_CONFIG = "config.json"
@@ -685,7 +695,22 @@ class KerasLambdaRule(ArtifactRule):
             elif head is not None:
                 yield self._unscanned(path, head, ctx)
                 ctx.examined(path)
+        for path in target.iter_files(PACKED_SUFFIXES):
+            yield from self._scan_packed_name(path, ctx)
         yield from self._scan_tf_keras_metadata(target, ctx)
+
+    def _scan_packed_name(self, path: Path, ctx: RuleContext) -> Iterator[Finding]:
+        """Scan a file named as an archive or a compressed file that also opens as HDF5.
+
+        A plain tar whose first member is an HDF5 dataset opens as one, so the file is judged
+        only when it may hold the config Keras needs.
+        """
+        signature, _, others = _hdf5_signature_or_loader_head(path)
+        if not signature:
+            return
+        if _may_hold_a_model_config(path):
+            yield from self._byte_scan(path, ctx, fallback_reason=None, others=others)
+        ctx.examined(path, KERAS_HDF5, unread=others)
 
     def _scan_tf_keras_metadata(self, target: FileReader, ctx: RuleContext) -> Iterator[Finding]:
         """Search the layer metadata a tf_keras SavedModel is revived from."""
@@ -802,7 +827,8 @@ class KerasLambdaRule(ArtifactRule):
 
         `others` names what a file read as HDF5 also opens as, and is None for any other
         file. An HDF5 file holding a compressed heap, where an attribute is stored as bytes no
-        search can read, is reported unread beside whatever the search found. One read whole
+        search can read, or a value stored as a NumPy type, which may be text the search does not
+        know, is reported unread beside whatever the search found. One read whole
         without the HDF5 signature is no model the library opens, so a search that found
         nothing in it is reported unread, never clean. One whose first bytes a loader that
         opens files by content reads, before any HDF5 data, is reported unread whatever the
@@ -832,6 +858,12 @@ class KerasLambdaRule(ArtifactRule):
             yield self._unscanned(
                 path,
                 "it holds an HDF5 heap stored compressed, where its model config may sit unread",
+                ctx,
+            )
+        if hdf5 and _NUMPY_TYPED.search(data) is not None:
+            yield self._unscanned(
+                path,
+                "it holds a value stored as a NumPy type, where its model config may sit unread",
                 ctx,
             )
 
@@ -1061,6 +1093,27 @@ def _hdf5_signature_or_loader_head(path: Path) -> tuple[bool, str | None, tuple[
     if _FROM_THE_FIRST_BYTE.intersection(others):
         return False, _loaded_as(head), ()
     return False, _OTHER_FORM if others else None, ()
+
+
+def _may_hold_a_model_config(path: Path) -> bool:
+    """Whether an HDF5 file names a model config anywhere, or holds a heap that may hide one.
+
+    A file that cannot be read to its end may hold one, so it counts.
+    """
+    tail = b""
+    try:
+        with open_regular(path) as handle:
+            while chunk := handle.read(_SEARCH_CHUNK_BYTES):
+                data = tail + chunk
+                if (
+                    _MODEL_CONFIG_ATTRIBUTE.search(data) is not None
+                    or _FILTERED_HEAP.search(data) is not None
+                ):
+                    return True
+                tail = data[-_SEARCH_OVERLAP_BYTES:]
+    except OSError:
+        return True
+    return False
 
 
 def _read_json_file(path: Path) -> object:

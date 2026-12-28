@@ -478,6 +478,30 @@ rule finds such a zip only if it fits wholly in the first 4,096 bytes after any
 decompression. A larger member can pass. The rule does not search records this way
 inside an archive named as a model (<code>.pt</code>, <code>.npz</code>) because the loader reads them from
 inside it. Scan the unpacked directory.</p>
+<h3 id="hdf5-models-with-unlisted-file-names-can-scan-clean">HDF5 models with unlisted file names can scan clean</h3>
+<p><code>tf_keras.models.load_model</code> recognises HDF5 models by their bytes under any file name.
+The <code>keras_lambda</code> rule reads <code>.h5</code>, <code>.hdf5</code> and the other names in the scan guide's
+table. Guardana neither lists nor reads models with names outside the table, such as
+<code>model.txt</code> or <code>model.foo</code>, so the scan can end clean. Save these models as <code>.h5</code> or
+<code>.keras</code>.</p>
+<h3 id="reusing-a-pickle-memo-can-hide-a-callable">Reusing a pickle memo can hide a callable</h3>
+<p>Guardana reads consecutive pickles like <code>pickle.load</code>, each with an empty memo (a table
+of previously seen values). Repeated <code>load()</code> calls on one <code>pickle.Unpickler</code> retain the
+memo. A crafted later pickle can refer to a different callable than Guardana sees, so
+the scan can end clean. <code>torch.load</code>, <code>joblib.load</code> and <code>numpy.load</code> do not read this
+way. Create a new <code>Unpickler</code> for each pickle.</p>
+<h3 id="headerless-pickles-that-resemble-text">Headerless pickles that resemble text</h3>
+<p>In files with names that do not say pickle, such as <code>.bin</code>, <code>.sav</code>, <code>.dat</code>, <code>.model</code>,
+only a compression suffix or no suffix, the scan can miss pickles of protocol <code>0</code> or <code>1</code>
+that import names other than plain ASCII identifiers, such as <code>my-tool</code>. It can miss a
+second pickle, an import with trailing text or a space in the name, and an incomplete
+pickle. Harm requires a matching module installed or beside the file. The scan reports
+these pickles under <code>.pkl</code> or <code>.pt</code> names. Use <code>.pkl</code> for pickles.</p>
+<h3 id="imports-from-ordinary-tar-and-text-files">Imports from ordinary tar and text files</h3>
+<p><code>pickle.load</code> reads the first bytes of tar and text files as opcodes. A first tar member
+named <code>cnotes.txt</code> makes it try to import <code>notes</code>. Guardana cannot distinguish these
+files from ordinary ones, so the scan can end clean. Harm requires a module of that name
+installed or beside the file. Open tars with <code>tarfile</code>, never with <code>pickle.load</code>.</p>
 <h3 id="a-file-whose-name-fixes-its-format-also-opens-in-another-format">A file whose name fixes its format also opens in another format</h3>
 <p>The rules for <code>.gguf</code>, <code>.safetensors</code>, <code>.onnx</code>, <code>.h5</code>, <code>.hdf5</code>, <code>.keras</code>, every <code>.pb</code>
 file (including <code>saved_model.pb</code> and <code>keras_metadata.pb</code>) and <code>saved_model.pbtxt</code> check
