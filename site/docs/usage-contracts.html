@@ -484,8 +484,9 @@ contracts:
   - ./contracts/checkout.yaml
   - ./contracts/support.yaml
 </code></pre>
-<p>A missing path, a directory with no contracts or a file that fails to parse causes
-<code>guardana analyze-trace</code> to exit <code>3</code>. Only <code>guardana analyze-trace</code> grades contracts.
+<p><code>guardana analyze-trace</code> exits <code>3</code> for a missing path, a directory with no contracts, a
+file that fails to parse, two contracts that produce the same rule id or one contract
+listed twice. Only <code>guardana analyze-trace</code> grades contracts.
 <code>guardana config validate --profile</code>, <code>guardana config explain --profile</code> and
 <code>guardana doctor --profile</code> also exit <code>3</code> for these problems.</p>
 <p>A mistyped path would otherwise run the built-ins, grade none of your invariants, and

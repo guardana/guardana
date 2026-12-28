@@ -15,8 +15,8 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
-import typer
 from guardana.cli._paths import inspect_or_exit, is_directory, is_file, is_link, uninspected
+from guardana.cli._stderr import say
 from guardana.core.formats._stream import read_regular
 from guardana.report.junit import unfinished_document
 
@@ -130,7 +130,7 @@ def publish(directory: Path, files: Mapping[str, str], status: str) -> None:
     try:
         for name, text in files.items():
             # Bytes, so no platform translates line endings away from what a digest covers.
-            (staging / name).write_bytes(text.encode("utf-8"))
+            (staging / name).write_bytes(text.encode("utf-8", "backslashreplace"))
         marker = {
             "schema_version": ARTIFACT_SCHEMA_VERSION,
             "status": status,
@@ -194,19 +194,15 @@ def _drop(retired: Path, directory: Path) -> None:
             (retired / name).unlink()
         retired.rmdir()
     except OSError as exc:
-        typer.echo(
+        say(
             f"warning: {directory} was replaced and {retired}, which held what was in it, could "
-            f"not be removed: {exc}",
-            err=True,
+            f"not be removed: {exc}"
         )
 
 
 def _warn_kept(retired: Path, directory: Path, reason: str) -> None:
     """Say that what was in `directory` is in `retired`, and the `reason` it was not deleted."""
-    typer.echo(
-        f"warning: {directory} was replaced and what was in it is kept as {retired}: {reason}",
-        err=True,
-    )
+    say(f"warning: {directory} was replaced and what was in it is kept as {retired}: {reason}")
 
 
 def _refuse_foreign_files(directory: Path) -> None:

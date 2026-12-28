@@ -13,6 +13,7 @@ from guardana.cli._plugins import (
 )
 from guardana.cli._profile import resolve_profile
 from guardana.cli._rules_loading import refuse_uninspectable_rules
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.registry import Registry
 from guardana.core.rule import Rule
@@ -85,10 +86,9 @@ def rules(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is 
             if registry.refused
             else ""
         )
-        typer.echo(
+        say(
             f"error: no rule was loaded{refusal} — nothing was listed, which is "
-            f"not the same as nothing being installed",
-            err=True,
+            f"not the same as nothing being installed"
         )
         raise typer.Exit(code=ExitCode.INDETERMINATE)
     if format == RulesFormat.json:

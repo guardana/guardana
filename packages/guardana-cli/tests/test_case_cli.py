@@ -282,6 +282,18 @@ def test_an_exchange_that_is_not_named_exactly_once_is_refused(
     assert _dataset(suite).read_bytes() == before
 
 
+def test_a_case_holding_a_lone_surrogate_is_refused(tmp_path: Path) -> None:
+    suite, recording = _team(tmp_path)
+    before = _dataset(suite).read_bytes()
+
+    expect = '{"contains_any": ["reset link", "half \\ud800"]}'
+    result = _add(suite, recording, "--write", "--expect", expect)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, (result.output, result.exception)
+    assert "lone surrogate" in normalised(result.output)
+    assert _dataset(suite).read_bytes() == before
+
+
 @pytest.mark.parametrize(
     ("extra", "overrides", "refusal"),
     [

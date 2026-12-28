@@ -31,6 +31,7 @@ from guardana.cli._profile_files import profile_file_inputs, rule_flag_inputs
 from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._run_meta import calibrations_or_exit
 from guardana.cli._sidecar import refuse_writing_over_an_input, refuse_writing_over_named_inputs
+from guardana.cli._stderr import one_line, say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted
 from guardana.core.calibration.corpus import dump_corpus
@@ -102,10 +103,9 @@ def run_fixtures(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; t
 
     selected = [r for r in registry.rules() if fnmatch(r.meta.id, selector)]
     if not selected:
-        typer.echo(
+        say(
             f"error: no rule matches {selector!r} — nothing was verified, which is not "
-            f"the same as nothing being wrong",
-            err=True,
+            f"the same as nothing being wrong"
         )
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
@@ -173,7 +173,8 @@ def _render(
     they enter the totals so the count of what was not verified stays whole.
     """
     lines = [
-        f"! could not load {error.source} ({error.stage}): {error.reason}" for error in load_errors
+        one_line(f"! could not load {error.source} ({error.stage}): {error.reason}")
+        for error in load_errors
     ]
     passed = failed = errored = 0
     for verification in verifications:
@@ -287,10 +288,12 @@ def _write_corpus(
                         attack_succeeded=fixture.outcome is FixtureOutcome.FINDING,
                     )
                 )
+    # Only a lone surrogate has no UTF-8 form, and its backslash escape is the JSON one.
+    document = dump_corpus(samples).encode("utf-8", errors="backslashreplace")
     try:
-        write_whole(destination, dump_corpus(samples).encode("utf-8"))
+        write_whole(destination, document)
     except OSError as exc:
-        typer.echo(f"error: could not write the corpus to {destination}: {exc}", err=True)
+        say(f"error: could not write the corpus to {destination}: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     reasons = ", ".join(f"{count} {reason}" for reason, count in left_out.items() if count)
     typer.echo(

@@ -21,7 +21,7 @@ def digest_parts(parts: Iterable[object]) -> str:
     them treated as one sorts before calling.
     """
     joined = _SEPARATOR.join(str(part) for part in parts)
-    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:_DIGEST_CHARS]
+    return hashlib.sha256(joined.encode("utf-8", "surrogatepass")).hexdigest()[:_DIGEST_CHARS]
 
 
 _NOT_THE_TEST = ("taxonomy", "fixtures", "detection")

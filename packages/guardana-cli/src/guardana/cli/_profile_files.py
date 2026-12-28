@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 from guardana.cli._contracts import (
     ReadContracts,
+    contract_conflicts,
     contract_files,
     contract_paths,
     name_contract_rules,
@@ -42,12 +43,15 @@ class ProfileFiles:
     or rule in them that would fail to load."""
     includes: tuple[str, ...] = ()
     """The refusal a run gives an include pattern that matches none of the loaded rules."""
+    conflicts: tuple[str, ...] = ()
+    """The refusal a run gives contracts that load and produce one rule id between them."""
 
     @property
     def problems(self) -> tuple[str, ...]:
-        """Every problem: contracts, calibrations, rule paths, then include patterns."""
+        """Every problem: contracts, conflicts, calibrations, rule paths, then include patterns."""
         return (
             *self.contracts.problems,
+            *self.conflicts,
             *self.calibrations.problems,
             *self.rule_paths,
             *self.includes,
@@ -86,6 +90,7 @@ def read_profile_files(profile: Profile, registry: Registry) -> ProfileFiles:
         calibrations=read_profile_calibrations(profile),
         rule_paths=tuple(rule_path_problems(profile, registry)),
         includes=_unmatched_includes(profile, registry, contracts),
+        conflicts=contract_conflicts(contracts.contracts),
     )
 
 

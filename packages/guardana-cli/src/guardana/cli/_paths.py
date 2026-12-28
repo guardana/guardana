@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 
 
@@ -29,7 +30,7 @@ def inspect_or_exit(
     except (FileNotFoundError, NotADirectoryError, ValueError):
         return None
     except OSError as exc:
-        typer.echo(f"error: {uninspected(path, exc)}, so {consequence}", err=True)
+        say(f"error: {uninspected(path, exc)}, so {consequence}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 

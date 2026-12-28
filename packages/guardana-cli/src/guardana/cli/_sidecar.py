@@ -7,6 +7,7 @@ from pathlib import Path
 
 import typer
 from guardana.cli._paths import is_directory, is_file
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.recording import Recording
 from guardana.core.report import ReportLoadError, load_report
@@ -67,7 +68,7 @@ def refuse_writing_over_an_input(
             )
         else:
             continue
-        typer.echo(f"error: {problem} — choose another --output", err=True)
+        say(f"error: {problem} — choose another --output")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
@@ -185,4 +186,4 @@ def _problem(path: Path, run: Path, digest: str) -> str | None:
 
 
 def _warn(problem: str) -> None:
-    typer.echo(f"warning: {problem}; grading it as given", err=True)
+    say(f"warning: {problem}; grading it as given")

@@ -30,6 +30,7 @@ from guardana.cli._plugins import (
 )
 from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._profile_files import read_profile_files
+from guardana.cli._stderr import one_line
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.entrypoints import (
     GROUPS,
@@ -430,7 +431,7 @@ def _is_installed(name: str) -> bool:
 def _profile_files(profile: Profile, registry: Registry) -> list[Check]:
     """Fail on each contract, calibration or rule the profile names and a run refuses."""
     return [
-        Check("profile files", Level.FAIL, problem)
+        Check("profile files", Level.FAIL, one_line(problem))
         for problem in read_profile_files(profile, registry).problems
     ]
 
@@ -442,7 +443,7 @@ def _policy(profile: Profile) -> list[Check]:
     somebody may have made deliberately. What must not happen is making it
     silently — a gate you think you configured and did not is worse than no gate.
     """
-    checks: list[Check] = [Check("profile", Level.OK, f"{profile.name} parsed")]
+    checks: list[Check] = [Check("profile", Level.OK, one_line(f"{profile.name} parsed"))]
     fail_on = profile.policy.fail_on
     if not fail_on.fail_on_error:
         checks.append(
@@ -457,8 +458,10 @@ def _policy(profile: Profile) -> list[Check]:
             Check(
                 "rules.exclude",
                 Level.WARN,
-                f"{len(profile.policy.exclude)} pattern(s) exclude rules: "
-                f"{', '.join(profile.policy.exclude)}",
+                one_line(
+                    f"{len(profile.policy.exclude)} pattern(s) exclude rules: "
+                    f"{', '.join(profile.policy.exclude)}"
+                ),
             )
         )
     if profile.privacy.mode is EvidenceMode.FULL:
@@ -506,7 +509,9 @@ def doctor(
         *_allowed_plugins(resolved, everything),
     ]
     for check in checks:
-        typer.echo(f"{_MARK[check.level]} {check.name}: {check.detail}")
+        # A detail lays out its own lines; what each one quotes is still escaped.
+        for line in f"{_MARK[check.level]} {check.name}: {check.detail}".split("\n"):
+            typer.echo(one_line(line))
     failures = [c for c in checks if c.level is Level.FAIL]
     warnings = [c for c in checks if c.level is Level.WARN]
     typer.echo("")

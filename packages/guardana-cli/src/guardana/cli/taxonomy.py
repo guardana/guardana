@@ -26,6 +26,7 @@ from guardana.cli._plugins import (
     warn_about_load_errors,
 )
 from guardana.cli._profile import resolve_profile
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.entrypoints import TAXONOMY_GROUP
 from guardana.core.registry import Registry
@@ -206,7 +207,7 @@ def _explain(reference: str, format: TaxonomyFormat, *, refused: int, failed: in
     except TaxonomyError as exc:
         # An under-specified reference, which is a different failure from a typo:
         # the message names every edition that defines the id.
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=_INVALID_USAGE) from exc
     if found is None:
         if refused or failed:
@@ -219,17 +220,15 @@ def _explain(reference: str, format: TaxonomyFormat, *, refused: int, failed: in
                 unloaded.append(f"{refused} provider(s) were refused by plugin trust")
             if failed:
                 unloaded.append(f"{failed} provider(s) failed to load")
-            typer.echo(
+            say(
                 f"error: no loaded catalogue defines {reference!r} — "
                 f"{' and '.join(unloaded)}, so this may be theirs rather than missing; "
-                f"see the warning(s) above",
-                err=True,
+                f"see the warning(s) above"
             )
             raise typer.Exit(code=ExitCode.INDETERMINATE)
-        typer.echo(
+        say(
             f"error: no installed catalogue defines {reference!r}; "
-            f"run `guardana taxonomy` to list what is installed",
-            err=True,
+            f"run `guardana taxonomy` to list what is installed"
         )
         raise typer.Exit(code=_INVALID_USAGE)
     related = correspondents(found)

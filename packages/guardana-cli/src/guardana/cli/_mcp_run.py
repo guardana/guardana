@@ -20,6 +20,7 @@ import typer
 from guardana.cli._atomic import write_whole
 from guardana.cli._errors import EndpointFlag, remedies_for
 from guardana.cli._evaluators import judge_endpoint
+from guardana.cli._stderr import one_line, say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted, Budgets
 from guardana.core.calibration.store import RecordedCalibration
@@ -134,7 +135,7 @@ def registry_entry_from(path: Path | None) -> RegistryEntry | None:
     try:
         return RegistryEntry.load(path)
     except RegistryEntryError as exc:
-        raise typer.BadParameter(str(exc), param_hint="'--mcp-registry-entry'") from exc
+        raise typer.BadParameter(one_line(str(exc)), param_hint="'--mcp-registry-entry'") from exc
 
 
 def refuse_userinfo(address: str) -> None:
@@ -162,10 +163,7 @@ def refuse_an_unsplittable_command(address: str | None) -> None:
     try:
         shlex.split(address)
     except ValueError as exc:
-        typer.echo(
-            f"error: the --mcp command cannot be split into a program and its arguments: {exc}",
-            err=True,
-        )
+        say(f"error: the --mcp command cannot be split into a program and its arguments: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 
@@ -263,10 +261,10 @@ def started(connection: McpConnection) -> McpServerTarget:
     try:
         return build_mcp_target(connection)
     except EndpointError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.TARGET_UNAVAILABLE) from exc
     except McpError as exc:
-        raise typer.BadParameter(str(exc), param_hint="'--mcp'") from exc
+        raise typer.BadParameter(one_line(str(exc)), param_hint="'--mcp'") from exc
 
 
 def write_pin(connection: McpConnection, path: Path, budgets: Budgets | None = None) -> int:
@@ -285,7 +283,7 @@ def write_pin(connection: McpConnection, path: Path, budgets: Budgets | None = N
         try:
             tools = target.list_tools()
         except BudgetExhausted as exc:
-            typer.echo(f"error: {exc}; no pin was written", err=True)
+            say(f"error: {exc}; no pin was written")
             raise typer.Exit(code=ExitCode.BUDGET_EXHAUSTED) from exc
         except (McpError, EndpointError, HTTPError) as exc:
             quoting = MessageQuoting.of(RedactionPolicy(), target.sent_secrets())
@@ -293,13 +291,13 @@ def write_pin(connection: McpConnection, path: Path, budgets: Budgets | None = N
                 said = f"could not read the manifest of {target.ref}: {quoting.spans(str(exc))}"
             else:
                 said = describe_failure(exc, target.ref, quoting, _REMEDIES)
-            typer.echo(f"error: {said}", err=True)
+            say(f"error: {said}")
             raise typer.Exit(code=ExitCode.TARGET_UNAVAILABLE) from exc
         try:
             document = json.dumps(pin_document(target.ref, tools), indent=2) + "\n"
             write_whole(path, document.encode("utf-8"))
         except OSError as exc:
-            typer.echo(f"error: could not write the pin to {path}: {exc}", err=True)
+            say(f"error: could not write the pin to {path}: {exc}")
             raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     finally:
         target.close()
@@ -370,10 +368,9 @@ def _say_an_unchecked_pin(pin: Path, verification: Verification) -> None:
     for gap in verification.result.coverage_shortfall:
         if gap.kind is ShortfallKind.DEMANDED_CHECK and gap.name == _PIN_RULE_ID:
             if _PIN_RULE_ID not in verification.result.rules_run:
-                typer.echo(
+                say(
                     f"warning: --mcp-pin {pin} was given and the pinned manifest was not "
-                    f"checked: {gap.detail}",
-                    err=True,
+                    f"checked: {gap.detail}"
                 )
             return
 

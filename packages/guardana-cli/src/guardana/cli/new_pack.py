@@ -12,6 +12,7 @@ from typing import Annotated
 import typer
 import yaml
 from guardana.cli._paths import inspect_or_exit, uninspected
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core import __version__ as core_version
 from guardana.core.pack import EXTENSION_API_VERSION, MANIFEST_NAME
@@ -90,7 +91,7 @@ def _core_range(version: str) -> tuple[str, str]:
 
 
 def _refuse(message: str) -> typer.Exit:
-    typer.echo(f"error: {message}", err=True)
+    say(f"error: {message}")
     return typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
@@ -155,7 +156,10 @@ def _manifest(names: _Names, catalog: Path) -> str:
     Read back from the files, a rule that failed to write is a rule the manifest
     does not claim.
     """
-    ids = [yaml.safe_load(path.read_text())["id"] for path in sorted(catalog.glob("*.yaml"))]
+    ids = [
+        yaml.safe_load(path.read_text(encoding="utf-8"))["id"]
+        for path in sorted(catalog.glob("*.yaml"))
+    ]
     lines = [names.render(_template("manifest_header.yaml.tmpl")), "  rules:\n"]
     lines.extend(f"    - {rule_id}\n" for rule_id in ids)
     lines.append(f"  targets:\n    - {names.klass}Target\n")
@@ -186,8 +190,11 @@ def new_pack(
 
     package = target / "src" / names.module
     catalog = package / "catalog"
-    catalog.mkdir(parents=True, exist_ok=True)
-    (target / "tests").mkdir(exist_ok=True)
+    for directory in (catalog, target / "tests"):
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as exc:
+            raise _refuse(f"could not write the pack to {target}: {exc}") from exc
 
     written = []
     for key in shapes:
@@ -230,5 +237,8 @@ def new_pack(
 
 
 def _write(path: Path, content: str) -> Path:
-    path.write_text(content)
+    try:
+        path.write_text(content, encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise _refuse(f"could not write the pack to {path}: {exc}") from exc
     return path

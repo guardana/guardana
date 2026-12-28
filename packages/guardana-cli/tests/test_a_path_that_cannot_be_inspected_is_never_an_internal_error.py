@@ -8,6 +8,7 @@ inside a `try`, and the answer is the same everywhere.
 import errno
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from guardana.core.testing import RefusingTransport
 from typer.testing import CliRunner
 
 runner = CliRunner()
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 needs_links = pytest.mark.skipif(sys.platform == "win32", reason="needs unprivileged links")
 needs_unix_modes = pytest.mark.skipif(
@@ -600,7 +603,7 @@ def test_a_named_path_that_is_not_there_keeps_its_message_and_exit_code(
     result = runner.invoke(app, command.split())
 
     assert result.exit_code == code, result.output
-    said = " ".join(result.output.replace("│", " ").split())
+    said = " ".join(_ANSI.sub("", result.output).replace("│", " ").split())
     assert sentence in said
     assert "cannot be inspected" not in said
 
@@ -806,7 +809,7 @@ _NULL_PATHS: list[tuple[str, str, str, ExitCode, str]] = [
         "rules.yaml",
         "scan t --profile rules.yaml --format json --output new.json",
         ExitCode.INDETERMINATE,
-        "could not load rule — a\0b: ",
+        "could not load rule — a\\x00b: ",
     ),
     (
         "a suite's dataset",
@@ -834,7 +837,7 @@ _NULL_PATHS: list[tuple[str, str, str, ExitCode, str]] = [
         "nested.yaml",
         "recipe run nested.yaml",
         ExitCode.INVALID_USAGE,
-        "could not load rule — a\0b: ",
+        "could not load rule — a\\x00b: ",
     ),
 ]
 

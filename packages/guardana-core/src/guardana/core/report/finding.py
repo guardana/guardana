@@ -54,4 +54,4 @@ class Finding:
 def fingerprint_of(rule_id: str, path: str, summary: str) -> str:
     """Hash a finding's rule id, file path and evidence summary into its short fingerprint."""
     key = f"{rule_id}\x00{path}\x00{summary}"
-    return hashlib.sha256(key.encode()).hexdigest()[:16]
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:16]

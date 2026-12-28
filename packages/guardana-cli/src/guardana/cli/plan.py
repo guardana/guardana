@@ -60,6 +60,7 @@ from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._run_meta import calibrations_or_exit
 from guardana.cli._safety_flags import parse_impact
 from guardana.cli._sidecar import refusal_unless_its_run_recorded, warn_unless_its_run_recorded
+from guardana.cli._stderr import say, say_lines
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted, Budgets
@@ -329,10 +330,7 @@ def _explain_what_the_run_cannot_pass(
         if any(error is refusal for refusal in refusals):
             continue
         others += 1
-        # A reason can span lines (a YAML parser's excerpt); the warning above keeps
-        # it whole, and a cause stays one line.
-        where = f"{error.source} ({error.stage}): {' '.join(error.reason.split())}"
-        causes.append(f"  • would not run — {where}")
+        causes.append(f"  • would not run — {error.source} ({error.stage}): {error.reason}")
     lines = [header, *dict.fromkeys(causes)]
     if OpenQuestion.ERRORS in blockers:
         advice = "fix them, or set fail_on.fail_on_error: false to accept them"
@@ -340,7 +338,7 @@ def _explain_what_the_run_cannot_pass(
             "  fail_on_error is on, so these errors leave the run indeterminate"
             + (f"; {advice}" if others else "; admit the refused plugins as above")
         )
-    typer.echo("\n".join(lines), err=True)
+    say_lines(lines)
     return cannot_pass
 
 
@@ -388,7 +386,7 @@ def _note_what_only_the_run_can_tell(run_plan: RunPlan, profile: Profile, kind: 
             f"grades, so a rule below {fail_on.min_graded_share * 100:g}% is checked after it"
         )
     if notes:
-        typer.echo("\n".join(notes), err=True)
+        say_lines(notes)
 
 
 def _registry_for(profile: Profile, rules: list[Path], *, resolved: ResolvedTrust) -> Registry:
@@ -721,7 +719,7 @@ def plan_grade(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; thi
     try:
         refuse_other_trials(target.recording, registry)
     except RecordingRefusedError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     _emit(
         _refusing_invalid_profile(
@@ -756,12 +754,12 @@ def recorded_target_or_exit(path: Path, *, require_run_digest: bool = False) -> 
     try:
         recording = read_recording(path)
     except RecordingError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     if not require_run_digest:
         warn_unless_its_run_recorded(path, recording)
     elif (refusal := refusal_unless_its_run_recorded(path, recording)) is not None:
-        typer.echo(f"error: {refusal}; refused by {RUN_DIGEST_FLAG}", err=True)
+        say(f"error: {refusal}; refused by {RUN_DIGEST_FLAG}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     return RecordedTarget(recording)
 

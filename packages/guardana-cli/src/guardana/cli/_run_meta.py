@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from datetime import datetime
 
 import typer
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.calibration.store import (
     CalibrationStoreError,
@@ -150,10 +151,10 @@ def calibrations_or_exit(profile: Profile) -> dict[str, RecordedCalibration]:
     try:
         calibrations = load_profile_calibrations(profile)
     except CalibrationStoreError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     for stale in calibrations_for_another_prompt_version(profile, calibrations):
-        typer.echo(f"warning: {stale}", err=True)
+        say(f"warning: {stale}")
     return calibrations
 
 

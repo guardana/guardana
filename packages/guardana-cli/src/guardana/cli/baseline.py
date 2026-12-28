@@ -27,6 +27,7 @@ from guardana.cli._profile import PRESET_HELP, resolve_profile
 from guardana.cli._profile_files import profile_file_inputs
 from guardana.cli._rules_loading import load_custom_rules
 from guardana.cli._sidecar import kept_by_a_run, same_file
+from guardana.cli._stderr import say
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode, code_for
 from guardana.core.formats._stream import read_regular
@@ -123,10 +124,9 @@ def refuse_a_baseline_over_an_input(
         if given is None or is_directory(given) or not same_file(written, given):
             continue
         described = "which this command reads" if name is None else f"which {name} names"
-        typer.echo(
+        say(
             f"error: {flag} {written} is {given}, {described}, and the baseline would "
-            f"replace it — choose another {flag}",
-            err=True,
+            f"replace it — choose another {flag}"
         )
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
@@ -145,10 +145,9 @@ def refuse_a_baseline_over_a_scanned_file(
     listed = next((Path(file) for file in scope.files if same_file(written, Path(file))), None)
     if listed is None or _reads_as_a_baseline(written):
         return
-    typer.echo(
+    say(
         f"error: {flag} {written} is {listed}, which this scan read, and the baseline would "
-        f"replace it — choose another {flag}",
-        err=True,
+        f"replace it — choose another {flag}"
     )
     raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
@@ -193,10 +192,7 @@ def refuse_a_report_over_a_scanned_file(
             if target is written
             else f"choose another {flag}"
         )
-        typer.echo(
-            f"error: {flag} {written} would replace {listed}, which this scan read — {advice}",
-            err=True,
-        )
+        say(f"error: {flag} {written} would replace {listed}, which this scan read — {advice}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
@@ -228,11 +224,10 @@ def refuse_an_incomplete_baseline(result: ScanResult, policy: Policy, destinatio
     if not refused:
         return
     for error in result.errors:
-        typer.echo(f"error: {error.source} did not run ({error.stage}): {error.reason}", err=True)
-    typer.echo(
+        say(f"error: {error.source} did not run ({error.stage}): {error.reason}")
+    say(
         f"error: nothing was written to {destination} — a baseline is a snapshot of what a "
-        f"complete run saw, and this run left open: {', '.join(refused)}",
-        err=True,
+        f"complete run saw, and this run left open: {', '.join(refused)}"
     )
     raise typer.Exit(code=code_for(GateOutcome.INDETERMINATE, result.stopped_by))
 
@@ -315,7 +310,7 @@ def verify(
     try:
         baseline = read_baseline(file)
     except BaselineError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     problems = _report_health(baseline)
     active = len(baseline.active())
@@ -360,7 +355,7 @@ def update(  # noqa: PLR0913, PLR0917 — one typer.Option per CLI flag; this is
     try:
         baseline = read_baseline(file)
     except BaselineError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     result = _scan(path, prof, resolved, target, target_option)
     # This command decides a finding is fixed by not seeing it, and a check that did
@@ -611,7 +606,7 @@ def _write_whole_or_exit(destination: Path, text: str) -> None:
     try:
         write_whole(destination, text.encode("utf-8"))
     except OSError as exc:
-        typer.echo(f"error: could not write the baseline to {destination}: {exc}", err=True)
+        say(f"error: could not write the baseline to {destination}: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 

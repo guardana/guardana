@@ -39,6 +39,7 @@ from guardana.cli._sidecar import (
     refuse_writing_over_named_inputs,
     same_file,
 )
+from guardana.cli._stderr import say
 from guardana.cli._target_locator import resolve_target
 from guardana.cli._trace_input import (
     describe_coverage,
@@ -187,7 +188,7 @@ def analyze_trace(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface pl
         # required to have: its assertions become rules, and the dimensions they need
         # join whatever `trace.require` already demanded.
         prof, contracts = wire_contracts(registry, prof, contract_paths(prof, contract), ai_system)
-        typer.echo(trace_source(read), err=True)
+        say(trace_source(read))
         started_at = datetime.now(UTC)
         try:
             result = Runner(registry=registry, profile=prof).run(selected)
@@ -217,9 +218,9 @@ def analyze_trace(  # noqa: C901, PLR0913, PLR0915, PLR0917 — Typer surface pl
         if write_trace is not None:
             _write_native(read, write_trace)
         for line in [*describe_coverage(read, trace_view), *describe_contracts(contracts)]:
-            typer.echo(line, err=True)
+            say(line)
         for gap in result.coverage_shortfall:
-            typer.echo(f"coverage missing ({gap.kind}): {gap.name}: {gap.detail}", err=True)
+            say(f"coverage missing ({gap.kind}): {gap.name}: {gap.detail}")
 
         outcome = gate_outcome(result, prof.policy)
         deployment = detect_deployment(ai_system, environment, deployment_id)
@@ -290,9 +291,7 @@ def _refuse_writing_the_trace_over(
 
 
 def _refuse_the_trace(write_trace: Path, problem: str) -> NoReturn:
-    typer.echo(
-        f"error: --write-trace {write_trace} {problem} — choose another --write-trace", err=True
-    )
+    say(f"error: --write-trace {write_trace} {problem} — choose another --write-trace")
     raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
 
@@ -301,10 +300,9 @@ def _write_native(read: TraceRead, destination: Path) -> None:
     try:
         write_whole(destination, serialize_trace(read.trace).encode("utf-8"))
     except OSError as exc:
-        typer.echo(f"error: could not write the native trace to {destination}: {exc}", err=True)
+        say(f"error: could not write the native trace to {destination}: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
-    typer.echo(
+    say(
         f"wrote the trace in Guardana's native dialect to {destination} — add the dimensions "
-        f"your framework does not record to its header and its spans",
-        err=True,
+        f"your framework does not record to its header and its spans"
     )

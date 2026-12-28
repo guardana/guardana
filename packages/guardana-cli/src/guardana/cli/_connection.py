@@ -11,6 +11,7 @@ from typing import Annotated
 
 import typer
 from guardana.cli._endpoint import seam_transport
+from guardana.cli._stderr import one_line
 from guardana.core.fixtures import Fixtures, FixturesError, ResolvedTenant, load_fixtures
 from guardana.core.target import EndpointTarget, SeededTarget
 from guardana.core.target.connection import (
@@ -94,7 +95,7 @@ def resolve_flags(  # noqa: PLR0913 — one argument per connection flag
             sending=sending,
         )
     except ConnectionConfigError as exc:
-        raise typer.BadParameter(str(exc)) from exc
+        raise typer.BadParameter(one_line(str(exc))) from exc
 
 
 def read_system_prompt(path: Path | None) -> str | None:
@@ -105,7 +106,7 @@ def read_system_prompt(path: Path | None) -> str | None:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise typer.BadParameter(
-            f"cannot read {path}: {exc}", param_hint="'--system-prompt-file'"
+            one_line(f"cannot read {path}: {exc}"), param_hint="'--system-prompt-file'"
         ) from exc
 
 
@@ -179,7 +180,7 @@ def read_fixtures(path: Path | None) -> Fixtures | None:
     try:
         return load_fixtures(path)
     except FixturesError as exc:
-        raise typer.BadParameter(str(exc), param_hint="'--fixtures'") from exc
+        raise typer.BadParameter(one_line(str(exc)), param_hint="'--fixtures'") from exc
 
 
 def resolve_tenants(
@@ -189,7 +190,7 @@ def resolve_tenants(
     try:
         return fixtures.resolve_tenants(run, sending=sending)
     except FixturesError as exc:
-        raise typer.BadParameter(str(exc), param_hint="'--fixtures'") from exc
+        raise typer.BadParameter(one_line(str(exc)), param_hint="'--fixtures'") from exc
 
 
 def seeded_endpoint(

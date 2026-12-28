@@ -261,9 +261,10 @@ or failed one is a check that will not run.</li>
 <code>doctor</code> reads a refused pack's metadata without importing it.</li>
 <li><strong>which settings weaken the gate.</strong> Each is a legitimate choice; making it
 silently is what must not happen.</li>
-<li><strong>whether the files the profile names load.</strong> Each contract, calibration and
-rule under <code>rules.paths</code> goes through the loader a run uses, the rules after the same
-plugin discovery; one a run would refuse is a failure here too.</li>
+<li><strong>whether the files the profile names load.</strong> Each contract, calibration and rule
+under <code>rules.paths</code> goes through the loader a run uses, the rules after the same
+plugin discovery. Any file a run would refuse is a failure here too, as are
+contracts that produce the same rule id.</li>
 <li><strong>whether every <code>rules.include</code> pattern matches a rule.</strong> A pattern that matches no
 discovered rule, rule under <code>rules.paths</code> or rule compiled from the profile's
 <code>contracts:</code> fails the check because it refuses every run
@@ -274,8 +275,9 @@ run's command line. List them under <code>rules.paths</code> or <code>contracts:
 or installs no Guardana entry point, is a warning: its checks would simply be absent.</li>
 </ul>
 <p>Exit <code>3</code> when something is broken — no rules discovered, a plugin that failed to
-load, a file the profile names that a run could not load. Warnings alone exit <code>0</code>:
-they are things worth knowing, not faults.</p>
+load, a file the profile names that a run could not load or contracts that produce
+the same rule id. Warnings alone exit <code>0</code>: they are things worth knowing, not
+faults.</p>
 <h2 id="config-validate--fail-before-you-pay"><code>config validate</code> — fail before you pay</h2>
 <p>Parses the profile, then loads every contract, calibration file and rule under
 <code>rules.paths</code> it names with the loaders a run uses, the rules after discovering the

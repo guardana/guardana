@@ -69,9 +69,10 @@ It answers the questions that are otherwise guessed at:
   `doctor` reads a refused pack's metadata without importing it.
 - **which settings weaken the gate.** Each is a legitimate choice; making it
   silently is what must not happen.
-- **whether the files the profile names load.** Each contract, calibration and
-  rule under `rules.paths` goes through the loader a run uses, the rules after the same
-  plugin discovery; one a run would refuse is a failure here too.
+- **whether the files the profile names load.** Each contract, calibration and rule
+  under `rules.paths` goes through the loader a run uses, the rules after the same
+  plugin discovery. Any file a run would refuse is a failure here too, as are
+  contracts that produce the same rule id.
 - **whether every `rules.include` pattern matches a rule.** A pattern that matches no
   discovered rule, rule under `rules.paths` or rule compiled from the profile's
   `contracts:` fails the check because it refuses every run
@@ -82,8 +83,9 @@ It answers the questions that are otherwise guessed at:
   or installs no Guardana entry point, is a warning: its checks would simply be absent.
 
 Exit `3` when something is broken — no rules discovered, a plugin that failed to
-load, a file the profile names that a run could not load. Warnings alone exit `0`:
-they are things worth knowing, not faults.
+load, a file the profile names that a run could not load or contracts that produce
+the same rule id. Warnings alone exit `0`: they are things worth knowing, not
+faults.
 
 ## `config validate` — fail before you pay
 

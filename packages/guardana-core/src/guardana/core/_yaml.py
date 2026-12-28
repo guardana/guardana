@@ -1,5 +1,6 @@
-"""Safely construct YAML while preserving source context for malformed values."""
+"""Safely construct YAML, saying where a malformed value is without quoting its line."""
 
+import re
 import reprlib
 
 import yaml
@@ -7,13 +8,24 @@ import yaml
 _UNCHECKED = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 """What PyYAML lets out of a document that holds a value it cannot convert."""
 
+_QUOTED_NAME = re.compile(
+    r"(found undefined alias|found duplicate anchor|found undefined tag handle"
+    r"|could not determine a constructor for the tag) (?:'[^']*'|\"[^\"]*\")"
+)
+"""PyYAML's messages that quote a name, which an unquoted password starting so is read as."""
+
+_YAML_TAGS = "tag:yaml.org,2002:"
+"""The prefix of every tag YAML itself defines."""
+
 
 class ScalarSafeLoader(yaml.SafeLoader):
     """Report every value that cannot be constructed through PyYAML's marked error type."""
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
         """Construct a node, preserving source context when a conversion fails."""
-        found = f": {reprlib.repr(node.value)}" if isinstance(node, yaml.ScalarNode) else ""
+        # A value under a tag nobody here defines, such as `!vault`, is one its author marked.
+        shown = isinstance(node, yaml.ScalarNode) and node.tag.startswith(_YAML_TAGS)
+        found = f": {reprlib.repr(node.value)}" if shown else ""
         try:
             value: object = super().construct_object(node, deep)
             if isinstance(value, int):
@@ -38,11 +50,18 @@ class ScalarSafeLoader(yaml.SafeLoader):
 
 
 def load_yaml(text: str, loader_class: type[ScalarSafeLoader] = ScalarSafeLoader) -> object:
-    """Read one safe YAML document, raising a YAML error for every document that is not one."""
+    """Read one safe YAML document, raising a YAML error for every document that is not one.
+
+    The error says the line and column and never quotes the source line, nor the name of an
+    alias, an anchor or a tag, which may be a credential no redactor has seen.
+    """
     loader = loader_class(text)
     try:
         node = _composed(loader)
         return None if node is None else loader.construct_document(node)
+    except yaml.MarkedYAMLError as exc:
+        _drop_excerpt(exc)
+        raise
     except RecursionError as exc:
         # PyYAML composes and constructs recursively, so nesting depth is bounded by the
         # interpreter's stack rather than by the reader; callers already refuse YAMLError.
@@ -51,6 +70,17 @@ def load_yaml(text: str, loader_class: type[ScalarSafeLoader] = ScalarSafeLoader
         raise yaml.YAMLError(f"the document holds a value that cannot be read: {exc}") from exc
     finally:
         loader.dispose()
+
+
+def _drop_excerpt(error: yaml.MarkedYAMLError) -> None:
+    """Leave `error` its lines and columns, without the text PyYAML quotes beside them."""
+    error.context, error.problem = (
+        None if text is None else _QUOTED_NAME.sub(r"\1", text)
+        for text in (error.context, error.problem)
+    )
+    for mark in (error.context_mark, error.problem_mark):
+        if mark is not None:
+            mark.buffer = None
 
 
 def _composed(loader: ScalarSafeLoader) -> yaml.Node | None:

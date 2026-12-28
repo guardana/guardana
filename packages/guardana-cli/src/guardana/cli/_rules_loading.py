@@ -4,6 +4,7 @@ from pathlib import Path
 import typer
 from guardana.cli._contracts import name_profile_contract_rules
 from guardana.cli._paths import uninspected
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.profile import Profile
 from guardana.core.registry import Registry, yaml_rule_files
@@ -36,15 +37,14 @@ def load_custom_rules(
     paths = [Path(p) for p in profile.rule_paths] + extra_paths
     refuse_uninspectable_rules(paths)
     for anchored, in_cwd in _only_in_the_working_directory(profile):
-        typer.echo(
+        say(
             f"warning: rules.paths entry {anchored} does not exist; rule paths are read "
             f"beside the profile, and {in_cwd.resolve()} in the working directory is not "
-            f"loaded — write the entry relative to {profile.source}",
-            err=True,
+            f"loaded — write the entry relative to {profile.source}"
         )
     outcome = registry.load_yaml_rule_dirs(paths)
     for error in outcome.errors:
-        typer.echo(f"warning: could not load rule — {error.source}: {error.reason}", err=True)
+        say(f"warning: could not load rule — {error.source}: {error.reason}")
     name_profile_contract_rules(registry, profile, warn=not refuses_contracts)
     return tuple(dict.fromkeys(outcome.loaded))
 
@@ -58,7 +58,7 @@ def refuse_uninspectable_rules(paths: list[Path]) -> None:
         try:
             yaml_rule_files(path)
         except OSError as exc:
-            typer.echo(f"error: {uninspected(path, exc)}, {_NO_RULES}", err=True)
+            say(f"error: {uninspected(path, exc)}, {_NO_RULES}")
             raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
 
 

@@ -9,6 +9,7 @@ from typing import Annotated, NoReturn
 
 import typer
 from guardana.cli._paths import inspect_or_exit, uninspected
+from guardana.cli._stderr import say
 from guardana.cli.exit_codes import ExitCode
 
 _TEMPLATE = """\
@@ -50,7 +51,10 @@ def init(
     if inspect_or_exit(target, "no policy file was written") is not None:
         typer.echo(f"{target} already exists; not overwriting.")
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
-    target.write_text(_TEMPLATE)
+    try:
+        target.write_text(_TEMPLATE, encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        _refuse(f"could not write the policy file to {target}: {exc}")
     typer.echo(f"Wrote {target}")
 
 
@@ -108,14 +112,18 @@ def _write_starter(directory: Path) -> None:
             _refuse(f"{uninspected(directory, exc)}, so {_NO_STARTER}")
         if occupied:
             _refuse(f"{directory} is not empty; the starter goes into a new or empty directory")
-    for relative, content in _starter_files().items():
-        destination = directory / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(content)
+    files = _starter_files()
+    try:
+        for relative, content in files.items():
+            destination = directory / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
+    except (OSError, ValueError) as exc:
+        _refuse(f"could not write the starter project to {directory}: {exc}")
     typer.echo(f"Wrote a starter project to {directory}")
     typer.echo(f"Next: cd {directory} and follow README.md")
 
 
 def _refuse(message: str) -> NoReturn:
-    typer.echo(f"error: {message}", err=True)
+    say(f"error: {message}")
     raise typer.Exit(code=ExitCode.INVALID_USAGE)

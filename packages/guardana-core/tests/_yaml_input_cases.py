@@ -17,10 +17,10 @@ DEEPLY_NESTED = "name: " + "[" * 5000 + "]" * 5000 + "\n"
 
 UNBUILDABLE_SCALARS = [
     pytest.param("!!int not-an-integer", "not-an-integer", id="bad-int"),
-    pytest.param("!!int", "!!int", id="empty-int"),
-    pytest.param("!!int +", "!!int +", id="sign-only-int"),
+    pytest.param("!!int", "''", id="empty-int"),
+    pytest.param("!!int +", "'+'", id="sign-only-int"),
     pytest.param("!!float not-a-float", "not-a-float", id="bad-float"),
-    pytest.param("!!float", "!!float", id="empty-float"),
+    pytest.param("!!float", "''", id="empty-float"),
     pytest.param("!!bool perhaps", "perhaps", id="bad-bool"),
     pytest.param(
         "!!timestamp not-a-timestamp",
@@ -32,15 +32,15 @@ UNBUILDABLE_SCALARS = [
         "2025-99-99",
         id="bad-date",
     ),
-    pytest.param('!!binary "a"', '!!binary "a"', id="bad-binary"),
-    pytest.param('"\\U00110000"', "U00110000", id="escape-past-unicode"),
-    pytest.param('"\\UFFFFFFFF"', "UFFFFFFFF", id="escape-past-a-machine-integer"),
+    pytest.param('!!binary "a"', "'a'", id="bad-binary"),
+    pytest.param('"\\U00110000"', "out of range", id="escape-past-unicode"),
+    pytest.param('"\\UFFFFFFFF"', "out of range", id="escape-past-a-machine-integer"),
     pytest.param(f"1{':1' * 199}.0", "1:1:1", id="sexagesimal-past-a-float"),
     pytest.param(f"0x{'f' * 5000}", "0xffff", id="integer-too-long-to-print"),
-    pytest.param("!!int {=: x}", "!!int", id="mapping-as-int"),
-    pytest.param("!!bool {=: x}", "!!bool", id="mapping-as-bool"),
-    pytest.param('!!float {=: ""}', "!!float", id="mapping-as-float"),
-    pytest.param("!!timestamp {=: x}", "!!timestamp", id="mapping-as-timestamp"),
+    pytest.param("!!int {=: x}", "found a mapping", id="mapping-as-int"),
+    pytest.param("!!bool {=: x}", "found a mapping", id="mapping-as-bool"),
+    pytest.param('!!float {=: ""}', "found a mapping", id="mapping-as-float"),
+    pytest.param("!!timestamp {=: x}", "found a mapping", id="mapping-as-timestamp"),
 ]
 
 UNBUILDABLE_BLOCK_SCALARS = [

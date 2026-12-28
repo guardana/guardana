@@ -83,6 +83,7 @@ from guardana.cli._sidecar import (
     refuse_writing_over_named_inputs,
     same_file,
 )
+from guardana.cli._stderr import say
 from guardana.cli._target_locator import resolve_target
 from guardana.cli.exit_codes import ExitCode
 from guardana.core.budget import BudgetExhausted
@@ -588,10 +589,9 @@ def _refuse_a_pin_over_an_input(pin: Path | None, named: Iterable[tuple[str, Pat
         return
     for name, given in named:
         if given is not None and not is_directory(given) and same_file(pin, given):
-            typer.echo(
+            say(
                 f"error: --write-mcp-pin {pin} is {given}, which {name} names, and the pin "
-                f"would replace it — choose another --write-mcp-pin",
-                err=True,
+                f"would replace it — choose another --write-mcp-pin"
             )
             raise typer.Exit(code=ExitCode.INVALID_USAGE)
 
@@ -705,7 +705,7 @@ def _carried_out(run: Callable[[], _Run]) -> _Run:
     except ProfileError as exc:
         raise refuse_invalid_profile(exc) from exc
     except UnsupportedTargetError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        say(f"error: {exc}")
         raise typer.Exit(code=ExitCode.INVALID_USAGE) from exc
     except (TargetUnavailableError, JudgeUnreachableError) as exc:
         if exc.__cause__ is not None:
@@ -754,10 +754,9 @@ def _keeping(
     sidecar = exchanges_path(output)
     partner = recorded_by_partner(output)
     if partner is not None:
-        typer.echo(
+        say(
             f"error: {sidecar} holds the exchanges {partner} recorded, and keeping this run's "
-            f"beside {output} would replace them — choose another --output",
-            err=True,
+            f"beside {output} would replace them — choose another --output"
         )
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     replaces = earlier_run_kept(output)
@@ -765,10 +764,9 @@ def _keeping(
         sidecar, "this run's exchanges cannot be kept there", follow_links=False
     )
     if found is not None and stat.S_ISREG(found.st_mode) and replaces is None:
-        typer.echo(
+        say(
             f"error: {sidecar} holds exchanges no run saved at {output} recorded, and keeping "
-            f"this run's beside it would replace them — choose another --output",
-            err=True,
+            f"this run's beside it would replace them — choose another --output"
         )
         raise typer.Exit(code=ExitCode.INVALID_USAGE)
     return prof, replaces
@@ -815,7 +813,7 @@ def _finish_probe(  # noqa: PLR0913 — what the command does with a finished ru
     also when a failed format or reporter boundary ends the command first.
     """
     for stop in verification.judge_stops:
-        typer.echo(f"warning: {stop}", err=True)
+        say(f"warning: {stop}")
     try:
         outputs.write(verification, output, keeps_exchanges=_keeps(verification, output))
         _write_exchanges(verification, output, keep=keep, replaces=replaces, outputs=outputs)
@@ -871,17 +869,13 @@ def _write_exchanges(
     record = verification.manifest.exchanges
     if output is None or kept is None or record is None:
         if keep and output is not None:
-            typer.echo(
-                "warning: nothing was kept — no rule finished a chat exchange in the plain pass",
-                err=True,
-            )
+            say("warning: nothing was kept — no rule finished a chat exchange in the plain pass")
         return
     path = exchanges_path(output)
     if is_file(path) and not is_link(path) and digest_of(path) != replaces:
-        typer.echo(
+        say(
             f"error: {path} changed while the probe ran and no run saved at {output} records "
-            f"it, so it was kept and this run's exchanges were not written",
-            err=True,
+            f"it, so it was kept and this run's exchanges were not written"
         )
         _save_without_exchanges(verification, output, outputs)
         outputs.end_unwritten(verification, "the run's kept exchanges could not be written")
@@ -889,7 +883,7 @@ def _write_exchanges(
         # Bytes, so no platform translates line endings away from what the digest covers.
         replace_whole(path, render_recording(kept).encode("utf-8"))
     except OSError as exc:
-        typer.echo(f"error: could not write the kept exchanges to {path}: {exc}", err=True)
+        say(f"error: could not write the kept exchanges to {path}: {exc}")
         if replaces is not None and digest_of(path) == replaces:
             with suppress(OSError):
                 path.unlink()
@@ -900,7 +894,7 @@ def _write_exchanges(
         if record.altered
         else ""
     )
-    typer.echo(f"kept {record.count} exchange(s) in {path}{altered}", err=True)
+    say(f"kept {record.count} exchange(s) in {path}{altered}")
 
 
 def _save_without_exchanges(verification: Verification, output: Path, outputs: RunOutputs) -> None:

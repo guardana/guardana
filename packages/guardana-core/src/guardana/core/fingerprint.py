@@ -21,8 +21,13 @@ def digest_of(*parts: str) -> str:
     naively makes `("ab", "c")` and `("a", "bc")` hash identically, so two
     different targets would claim one fingerprint and a comparison would treat
     them as the same deployment.
+
+    A lone surrogate, which a YAML or JSON escape can name, is hashed as the bytes
+    UTF-8 would give it, so text no file can hold still has a digest.
     """
-    digest = hashlib.sha256(_SEPARATOR.join(part.encode("utf-8") for part in parts))
+    digest = hashlib.sha256(
+        _SEPARATOR.join(part.encode("utf-8", "surrogatepass") for part in parts)
+    )
     return f"{_ALGORITHM}:{digest.hexdigest()}"
 
 
