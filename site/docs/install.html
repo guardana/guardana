@@ -212,7 +212,10 @@
 </nav>
 </details>
 <main id="main">
-<h1>Installing Guardana</h1><p class="lede">installing the CLI</p><p>Guardana requires <strong>Python <code>3.11</code> or later</strong>; supported and tested versions are <code>3.11</code>, <code>3.12</code>, <code>3.13</code> and <code>3.14</code>.</p>
+<h1>Installing Guardana</h1><p class="lede">installing the CLI</p><p>Guardana requires <strong>Python <code>3.11</code> or later</strong>; supported and tested versions are <code>3.11</code>, <code>3.12</code>, <code>3.13</code> and <code>3.14</code>.
+On an older interpreter, such as the Python 3.10 that Ubuntu 22.04 ships, <code>pip install guardana-cli</code> only reports
+<code>No matching distribution found for guardana-cli</code>: that means the interpreter is too old, not that the package is missing.
+Use <code>uvx</code> or <code>uv</code> (they can fetch a newer Python) or a newer interpreter.</p>
 <h2 id="install-from-pypi">Install from PyPI</h2>
 <p>All five packages are on PyPI (Apache-2.0). Install the CLI with any of these commands:</p>
 <pre><code class="language-bash">uvx --from guardana-cli guardana scan .   # zero-install run
