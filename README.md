@@ -31,6 +31,8 @@ uvx --from guardana-cli guardana scan .   # zero-install run (uv)
 uv add guardana-cli                       # or: pip install guardana-cli
 ```
 
+Guardana needs **Python 3.11 or newer** (3.11 to 3.14 are supported and tested). On an older interpreter, such as the Python 3.10 that Ubuntu 22.04 ships, `pip install guardana-cli` fails with `ERROR: No matching distribution found for guardana-cli` - the same message pip prints for a package that does not exist - so it reads as if the project were gone. Use `uvx` / `uv` or a newer interpreter instead.
+
 The command is `guardana`; the distribution is `guardana-cli`. An uncached `uvx` run or an install downloads the distribution. For a source checkout, clone and run `uv sync` as described in [`docs/install.md`](docs/install.md).
 
 Start with an offline result:

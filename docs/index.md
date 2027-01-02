@@ -11,7 +11,7 @@ Start with the root [README](../README.md). Before production use, read [Product
 
 ## Start here
 
-1. [Install](install.md) the CLI, or run it without installing: `uvx --from guardana-cli guardana`.
+1. [Install](install.md) the CLI (Python 3.11 or newer), or run it without installing: `uvx --from guardana-cli guardana`.
 2. Run the [offline starter](usage-init.md): a failure, its fix, the saved evidence and one check you edit, with no account, key or model.
 3. Read the result with [the table below](#reading-a-result), then follow the recipe for what you check:
    - the files you ship: [`recipe-local-scan.md`](recipe-local-scan.md)

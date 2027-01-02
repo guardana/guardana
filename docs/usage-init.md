@@ -7,6 +7,8 @@ status: stable
 
 # `guardana init` — a policy file, or a first run
 
+The command needs Guardana installed; it requires Python 3.11 or newer ([install guide](install.md)).
+
 ```bash
 guardana init                      # write ./guardana.yaml
 guardana init my-profile.yaml      # write it somewhere else

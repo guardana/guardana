@@ -8,6 +8,10 @@ status: stable
 # Installing Guardana
 
 Guardana requires **Python `3.11` or later**; supported and tested versions are `3.11`, `3.12`, `3.13` and `3.14`.
+On an older interpreter, such as the Python 3.10 that Ubuntu 22.04 ships, `pip install guardana-cli` prints the same
+`No matching distribution found for guardana-cli` that pip prints for a package that does not exist: that means the
+interpreter is too old, not that the package is missing.
+Use `uvx` or `uv` (they can fetch a newer Python) or a newer interpreter.
 
 ## Install from PyPI
 
